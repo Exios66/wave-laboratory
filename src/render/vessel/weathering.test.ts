@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { VesselTypeSchema } from '../../schema/experiment';
-import { applyHullWeathering, hullWeathering } from './weathering';
+import { applyHullWeathering, hullWeathering, sheerHeights } from './weathering';
 import { detailKit } from './detail';
 
 describe('hull weathering', () => {
@@ -25,14 +25,14 @@ describe('hull weathering', () => {
   it('leaves the validation hull and the submarine clean and untouched', () => {
     for (const type of ['wigley', 'submarine'] as const) {
       const mat = new THREE.MeshStandardMaterial();
-      applyHullWeathering(mat, -2, 4, hullWeathering(type));
+      applyHullWeathering(mat, -2, hullWeathering(type));
       expect(mat.customProgramCacheKey()).not.toBe('vessel-hull-weathering');
     }
   });
 
   it('injects its uniform and both shader hooks into a weathered hull', () => {
     const mat = new THREE.MeshStandardMaterial();
-    applyHullWeathering(mat, -3, 5, hullWeathering('cargo-ship'));
+    applyHullWeathering(mat, -3, hullWeathering('cargo-ship'));
     expect(mat.customProgramCacheKey()).toBe('vessel-hull-weathering');
     const shader = {
       uniforms: {} as Record<string, { value: unknown }>,
@@ -40,11 +40,26 @@ describe('hull weathering', () => {
       fragmentShader: THREE.ShaderLib.physical.fragmentShader,
     };
     mat.onBeforeCompile(shader as never, null as never);
-    expect(shader.uniforms.uWeather!.value).toEqual({ x: -3, y: 5, z: 0.8, w: 0.6 });
+    expect(shader.uniforms.uWeather!.value).toEqual({ x: -3, y: 0.8, z: 0.6 });
     expect(shader.vertexShader).toContain('vHullPos = position;');
     expect(shader.fragmentShader).toContain('wGrime');
     expect(shader.fragmentShader).toContain(
       'roughnessFactor = clamp(roughnessFactor + 0.3 * wGrime',
     );
+    expect(shader.vertexShader).toContain('attribute float aSheer;');
+  });
+
+  it('follows the local sheer along the hull', () => {
+    // Three stations (x = 0, 10, 20 m): a low waist between a raised stern and a high bow.
+    const p = [0, 6, 0, 0, -2, 0, 10, 4, 0, 10, -2, 0, 20, 9, 0, 20, -2, 0];
+    const s = sheerHeights(p, 1);
+    expect(Array.from(s)).toEqual([6, 6, 4, 4, 9, 9]);
+  });
+
+  it('smooths across neighbouring bins', () => {
+    const s = sheerHeights([0, 5, 0, 1.5, 1, 0, 3, 2, 0], 1);
+    // The middle vertex (bin 1) sees bins 0 and 2.
+    expect(s[1]).toBe(5);
+    expect(s[2]).toBe(2);
   });
 });

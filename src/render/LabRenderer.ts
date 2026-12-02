@@ -93,9 +93,10 @@ import {
   WINDOW_TILES,
   worldUvs,
 } from './vessel/detail';
-import { applyHullWeathering, hullWeathering } from './vessel/weathering';
+import { applyHullWeathering, hullWeathering, sheerHeights } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
 import { RainField, SMOKE_STYLE, SprayPool } from './scene/particles';
@@ -2015,7 +2016,6 @@ export class LabRenderer implements LabRendererApi {
     applyHullWeathering(
       hullMat,
       definition.designDraft - definition.kg,
-      hullTop,
       hullWeathering(definition.type),
     );
     materials.push(hullMat);
@@ -2034,6 +2034,9 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
+    // Boxes sharing a material are merged into one mesh: one draw call (and one shadow draw)
+    // per material instead of one per container, deckhouse and fitting.
+    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
     let deckSides: THREE.MeshStandardMaterial | null = null;
     let order = 0;
     let decks = 0;
@@ -2130,9 +2133,25 @@ export class LabRenderer implements LabRendererApi {
           for (let k = 0; k < uv.count; k++) uv.setXY(k, WALL_UV[0], WALL_UV[1]);
         }
       }
-      const mesh = new THREE.Mesh(geo, boxMat);
-      mesh.position.set(box.center.x, cz, -box.center.y);
-      if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
+      if (Array.isArray(boxMat)) {
+        // Per-face materials (the flight deck) keep a mesh of their own.
+        const mesh = new THREE.Mesh(geo, boxMat);
+        mesh.position.set(box.center.x, cz, -box.center.y);
+        if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
+        mesh.userData.pickKind = 'vessel';
+        mesh.userData.pickId = id;
+        group.add(mesh);
+        continue;
+      }
+      if (box.yawDeg) geo.rotateY(THREE.MathUtils.degToRad(box.yawDeg));
+      geo.translate(box.center.x, cz, -box.center.y);
+      const batch = batches.get(boxMat);
+      if (batch) batch.push(geo);
+      else batches.set(boxMat, [geo]);
+    }
+    for (const [batchMat, geos] of batches) {
+      const merged = mergeBoxes(geos);
+      const mesh = new THREE.Mesh(merged, batchMat);
       mesh.userData.pickKind = 'vessel';
       mesh.userData.pickId = id;
       group.add(mesh);
@@ -2237,6 +2256,8 @@ export class LabRenderer implements LabRendererApi {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Local deck-edge height, where rust streaks start (vessel/weathering.ts).
+    geo.setAttribute('aSheer', new THREE.BufferAttribute(sheerHeights(positions), 1));
     // Plating coordinates: metres along the hull and up its side, in plate tiles.
     const uvs = new Float32Array((src.length / 3) * 2);
     for (let i = 0, j = 0; i < src.length; i += 3, j += 2) {
@@ -2635,4 +2656,19 @@ export class LabRenderer implements LabRendererApi {
     );
     this.camera.lookAt(target);
   }
+}
+
+/**
+ * One geometry from several boxes in the same frame. Rounded and plain boxes differ in whether
+ * they are indexed, so a mixed set is merged unindexed. The inputs are disposed.
+ */
+export function mergeBoxes(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  if (geos.length === 1) return geos[0]!;
+  const indexed = geos.every((g) => g.index !== null);
+  const parts = indexed ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  for (const g of parts) g.clearGroups();
+  const merged = mergeGeometries(parts, false);
+  for (const g of new Set([...geos, ...parts])) g.dispose();
+  if (!merged) throw new Error('vessel boxes could not be merged');
+  return merged;
 }
