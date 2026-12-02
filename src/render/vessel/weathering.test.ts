@@ -25,14 +25,14 @@ describe('hull weathering', () => {
   it('leaves the validation hull and the submarine clean and untouched', () => {
     for (const type of ['wigley', 'submarine'] as const) {
       const mat = new THREE.MeshStandardMaterial();
-      applyHullWeathering(mat, -2, hullWeathering(type));
+      applyHullWeathering(mat, -2, hullWeathering(type), 0x4b5568);
       expect(mat.customProgramCacheKey()).not.toBe('vessel-hull-weathering');
     }
   });
 
   it('injects its uniform and both shader hooks into a weathered hull', () => {
     const mat = new THREE.MeshStandardMaterial();
-    applyHullWeathering(mat, -3, hullWeathering('cargo-ship'));
+    applyHullWeathering(mat, -3, hullWeathering('cargo-ship'), 0xffffff);
     expect(mat.customProgramCacheKey()).toBe('vessel-hull-weathering');
     const shader = {
       uniforms: {} as Record<string, { value: unknown }>,
@@ -47,6 +47,17 @@ describe('hull weathering', () => {
       'roughnessFactor = clamp(roughnessFactor + 0.3 * wGrime',
     );
     expect(shader.vertexShader).toContain('attribute float aSheer;');
+    expect(shader.uniforms.uDeck!.value).toEqual({ x: 1, y: 1, z: 1, w: 1 });
+    expect(shader.fragmentShader).toContain('material.clearcoat *= 1.0 - wDeck;');
+  });
+
+  it('paints a deck only on hulls that have one', () => {
+    expect(hullWeathering('cargo-ship').deck).toBe(true);
+    expect(hullWeathering('lifeboat').deck).toBe(false);
+    // A clean hull with a deck still gets the deck paint.
+    const mat = new THREE.MeshStandardMaterial();
+    applyHullWeathering(mat, -1, { grime: 0, rust: 0, deck: true }, 0x4b5568);
+    expect(mat.customProgramCacheKey()).toBe('vessel-hull-weathering');
   });
 
   it('follows the local sheer along the hull', () => {

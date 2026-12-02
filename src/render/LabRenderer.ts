@@ -2018,6 +2018,7 @@ export class LabRenderer implements LabRendererApi {
       hullMat,
       definition.designDraft - definition.kg,
       hullWeathering(definition.type),
+      palette.deck ?? HULL_COLORS.deck,
     );
     materials.push(hullMat);
     group.add(
