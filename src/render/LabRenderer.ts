@@ -93,6 +93,7 @@ import {
   WINDOW_TILES,
   worldUvs,
 } from './vessel/detail';
+import { applyHullWeathering, hullWeathering } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
@@ -2007,6 +2008,16 @@ export class LabRenderer implements LabRendererApi {
       hullMat.normalMap = detailTextures().plate;
       hullMat.normalScale.set(0.35, 0.35);
     }
+    // Top of the hull (sheer) in the body frame, so overhanging decks can be closed down to it.
+    let hullTop = -Infinity;
+    const hullPos = definition.renderHull.positions;
+    for (let i = 2; i < hullPos.length; i += 3) hullTop = Math.max(hullTop, hullPos[i]!);
+    applyHullWeathering(
+      hullMat,
+      definition.designDraft - definition.kg,
+      hullTop,
+      hullWeathering(definition.type),
+    );
     materials.push(hullMat);
     group.add(
       this.meshFromHull(
@@ -2023,10 +2034,6 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
-    // Top of the hull (sheer) in the body frame, so overhanging decks can be closed down to it.
-    let hullTop = -Infinity;
-    const hullPos = definition.renderHull.positions;
-    for (let i = 2; i < hullPos.length; i += 3) hullTop = Math.max(hullTop, hullPos[i]!);
     let deckSides: THREE.MeshStandardMaterial | null = null;
     let order = 0;
     let decks = 0;
