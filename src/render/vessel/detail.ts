@@ -194,29 +194,115 @@ export const CONTAINER_COLORS = [
   0xa8432d, 0x2f5d8a, 0x3a7a4a, 0xc98d26, 0x8a8f94, 0xd7d9db, 0x7b3f5e, 0x1f5e6f,
 ] as const;
 
-/** Colour of the container box at `center` on vessel `seed`: deterministic, varied. */
-export function containerColor(seed: string, center: { x: number; y: number; z: number }): number {
-  let h = 2166136261;
+function seedHash(seed: string, center: { x: number; y: number; z: number }, salt: number): number {
+  let h = 2166136261 ^ salt;
   const s = `${seed}:${center.x.toFixed(1)}:${center.y.toFixed(1)}:${center.z.toFixed(1)}`;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return CONTAINER_COLORS[(h >>> 0) % CONTAINER_COLORS.length]!;
+  // Finish with an avalanche: FNV's low bits depend only on the input's low bits, so draws that
+  // differ only by `salt` would otherwise be correlated.
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Colour of the container box at `center` on vessel `seed`: deterministic, varied. */
+export function containerColor(seed: string, center: { x: number; y: number; z: number }): number {
+  return CONTAINER_COLORS[Math.floor(seedHash(seed, center, 0) * CONTAINER_COLORS.length)]!;
 }
 
 /** Size of one container side as the container texture tiles it [m] (a 20 ft box). */
 export const CONTAINER_TILE: [number, number] = [6.06, 2.59];
 
-/** Paint a whole box in one colour through vertex colours. */
-export function paintBox(geo: THREE.BufferGeometry, hex: number): void {
+/** A 20 ft container [m]: length, width, height (body x, y, z). */
+export const CONTAINER_SIZE = { x: 6.06, y: 2.44, z: 2.59 } as const;
+
+export interface ContainerBox {
+  center: { x: number; y: number; z: number };
+  size: { x: number; y: number; z: number };
+  /** Paint brightness: sun-faded boxes are lighter, new ones darker (0.8–1.1). */
+  shade: number;
+  /** How far the paint has faded toward chalky grey (0–1). */
+  fade: number;
+}
+
+/**
+ * The containers a cargo block stands for (body frame, positioned like the block): a grid of whole boxes filling it with a hand's breadth between them, so a stack reads
+ * as boxes rather than one painted slab. Some top-tier boxes are missing (a stack is rarely
+ * full). A block one container in size comes back unchanged.
+ */
+export function containerGrid(
+  seed: string,
+  block: { center: { x: number; y: number; z: number }; size: { x: number; y: number; z: number } },
+): ContainerBox[] {
+  const n = {
+    x: Math.max(1, Math.round(block.size.x / CONTAINER_SIZE.x)),
+    y: Math.max(1, Math.round(block.size.y / CONTAINER_SIZE.y)),
+    z: Math.max(1, Math.round(block.size.z / CONTAINER_SIZE.z)),
+  };
+  // Gaps between neighbours [m]: lashing space along the ship, a sliver athwartships, the
+  // corner castings between tiers.
+  const gap = { x: n.x > 1 ? 0.12 : 0, y: n.y > 1 ? 0.08 : 0, z: n.z > 1 ? 0.03 : 0 };
+  const cell = { x: block.size.x / n.x, y: block.size.y / n.y, z: block.size.z / n.z };
+  const out: ContainerBox[] = [];
+  for (let i = 0; i < n.x; i++) {
+    for (let j = 0; j < n.y; j++) {
+      for (let k = 0; k < n.z; k++) {
+        const center = {
+          x: block.center.x - block.size.x / 2 + (i + 0.5) * cell.x,
+          y: block.center.y - block.size.y / 2 + (j + 0.5) * cell.y,
+          z: block.center.z - block.size.z / 2 + (k + 0.5) * cell.z,
+        };
+        // Leave gaps in the top tier, never in a single-tier load.
+        if (n.z > 1 && k === n.z - 1 && seedHash(seed, center, 1) < 0.14) continue;
+        const r = seedHash(seed, center, 2);
+        out.push({
+          center,
+          size: { x: cell.x - gap.x, y: cell.y - gap.y, z: cell.z - gap.z },
+          shade: 0.82 + 0.26 * r,
+          fade: seedHash(seed, center, 3) < 0.3 ? 0.15 + 0.35 * r : 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Paint a whole box in one colour through vertex colours. `shade` scales the colour, `fade`
+ * pales it toward chalky grey, and `ao` (0–1) darkens the sides toward the bottom, where a box
+ * sits in the shadow of its neighbours.
+ */
+export function paintBox(
+  geo: THREE.BufferGeometry,
+  hex: number,
+  { shade = 1, fade = 0, ao = 0 }: { shade?: number; fade?: number; ao?: number } = {},
+): void {
   const c = new THREE.Color(hex);
-  const n = geo.getAttribute('position').count;
+  const grey = 0.6 * (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722) + 0.18;
+  c.r = (c.r + (grey - c.r) * fade) * shade;
+  c.g = (c.g + (grey - c.g) * fade) * shade;
+  c.b = (c.b + (grey - c.b) * fade) * shade;
+  const pos = geo.getAttribute('position');
+  const n = pos.count;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < n; i++) {
+    minY = Math.min(minY, pos.getY(i));
+    maxY = Math.max(maxY, pos.getY(i));
+  }
   const col = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    col[i * 3] = c.r;
-    col[i * 3 + 1] = c.g;
-    col[i * 3 + 2] = c.b;
+    const up = maxY > minY ? (pos.getY(i) - minY) / (maxY - minY) : 1;
+    const k = 1 - ao * (1 - up);
+    col[i * 3] = c.r * k;
+    col[i * 3 + 1] = c.g * k;
+    col[i * 3 + 2] = c.b * k;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }

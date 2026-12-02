@@ -82,6 +82,7 @@ import {
   applyWindows,
   CONTAINER_TILE,
   containerColor,
+  containerGrid,
   DECK_HEIGHT,
   detailKit,
   detailTextures,
@@ -2092,6 +2093,28 @@ export class LabRenderer implements LabRendererApi {
       // millimetres more than the one before so coincident faces have a fixed winner instead
       // of flickering between the two every frame.
       const grow = 0.004 * ++order;
+      if (box.material === 'cargo') {
+        // A cargo block is drawn as the containers it stands for, each its own colour.
+        const yaw = box.yawDeg ? THREE.MathUtils.degToRad(box.yawDeg) : 0;
+        const geos: THREE.BufferGeometry[] = [];
+        for (const c of containerGrid(id, box)) {
+          const geo = new THREE.BoxGeometry(c.size.x + grow, c.size.z + grow, c.size.y + grow);
+          worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
+          paintBox(geo, containerColor(id, c.center), { shade: c.shade, fade: c.fade, ao: 0.3 });
+          geo.translate(
+            c.center.x - box.center.x,
+            c.center.z - box.center.z,
+            box.center.y - c.center.y,
+          );
+          if (yaw) geo.rotateY(yaw);
+          geo.translate(box.center.x, box.center.z, -box.center.y);
+          geos.push(geo);
+        }
+        const batch = batches.get(mat);
+        if (batch) batch.push(...geos);
+        else batches.set(mat, geos);
+        continue;
+      }
       let sz = box.size.z + grow;
       let cz = box.center.z;
       let boxMat: THREE.Material | THREE.Material[] = mat;
@@ -2120,10 +2143,7 @@ export class LabRenderer implements LabRendererApi {
       const geo = bevel
         ? new RoundedBoxGeometry(w, sz, d, 2, Math.min(0.25, 0.04 * minSide))
         : new THREE.BoxGeometry(w, sz, d);
-      if (box.material === 'cargo') {
-        worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
-        paintBox(geo, containerColor(id, box.center));
-      } else if (mat.map && box.material === 'superstructure') {
+      if (mat.map && box.material === 'superstructure') {
         // Window bays on real deckhouses; funnels, masts and lockers stay plain wall.
         const windows = box.size.z >= 2.2 && box.size.x >= 3 && box.size.y >= 3;
         if (windows) {

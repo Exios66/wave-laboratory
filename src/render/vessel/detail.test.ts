@@ -5,7 +5,9 @@ import { createVesselDefinition } from '../../vessel/definition';
 import {
   bridgeHouse,
   containerColor,
+  containerGrid,
   CONTAINER_COLORS,
+  paintBox,
   WALL_UV,
   WINDOW_TILES,
   deckRing,
@@ -82,6 +84,60 @@ describe('vessel detail', () => {
     for (let i = 0; i < 40; i++) seen.add(containerColor('ship', { x: i * 6.1, y: 0, z: 10 }));
     expect(seen.size).toBeGreaterThan(4);
     for (const s of seen) expect(CONTAINER_COLORS).toContain(s);
+  });
+
+  it('spreads every livery across a shipload of containers', () => {
+    const count = new Map<number, number>();
+    for (let i = 0; i < 12; i++) {
+      for (let j = 0; j < 7; j++) {
+        for (let k = 0; k < 3; k++) {
+          const c = containerColor('vessel-1', { x: i * 6.1, y: j * 2.44, z: 12 + k * 2.6 });
+          count.set(c, (count.get(c) ?? 0) + 1);
+        }
+      }
+    }
+    expect(count.size).toBe(CONTAINER_COLORS.length);
+    for (const n of count.values()) expect(n).toBeLessThan(252 * 0.25);
+  });
+
+  it('splits a cargo block into a grid of containers', () => {
+    const block = { center: { x: 10, y: 0, z: 13 }, size: { x: 12.2, y: 17.1, z: 7.8 } };
+    const boxes = containerGrid('ship', block);
+    // 2 × 7 × 3 slots, a few top-tier ones left empty.
+    expect(boxes.length).toBeLessThanOrEqual(42);
+    expect(boxes.length).toBeGreaterThan(36);
+    const lower = boxes.filter((b) => b.center.z < 15);
+    expect(lower.length).toBe(28);
+    for (const b of boxes) {
+      expect(b.size.x).toBeGreaterThan(5.9);
+      expect(b.size.x).toBeLessThan(6.1);
+      expect(b.size.y).toBeLessThan(2.44);
+      expect(Math.abs(b.center.x - 10) + b.size.x / 2).toBeLessThanOrEqual(6.1 + 1e-9);
+      expect(Math.abs(b.center.y) + b.size.y / 2).toBeLessThanOrEqual(8.55 + 1e-9);
+      expect(b.shade).toBeGreaterThanOrEqual(0.82);
+      expect(b.shade).toBeLessThanOrEqual(1.08);
+      expect(b.fade).toBeGreaterThanOrEqual(0);
+      expect(b.fade).toBeLessThan(0.5);
+    }
+    expect(containerGrid('ship', block)).toEqual(boxes);
+  });
+
+  it('keeps a single container whole', () => {
+    const block = { center: { x: 1, y: 2, z: 3 }, size: { x: 6.06, y: 2.44, z: 2.59 } };
+    const [only, ...rest] = containerGrid('barge', block);
+    expect(rest).toEqual([]);
+    expect(only!.center).toEqual(block.center);
+    expect(only!.size).toEqual(block.size);
+  });
+
+  it('shades a painted box darker toward its foot', () => {
+    const geo = new THREE.BoxGeometry(6, 2.6, 2.4);
+    paintBox(geo, 0xffffff, { ao: 0.3 });
+    const pos = geo.getAttribute('position');
+    const col = geo.getAttribute('color');
+    for (let i = 0; i < pos.count; i++) {
+      expect(col.getX(i)).toBeCloseTo(pos.getY(i) > 0 ? 1 : 0.7);
+    }
   });
 
   it('maps box UVs in metres and puts roofs on plain wall', () => {
