@@ -6,6 +6,8 @@ import {
   bridgeHouse,
   containerColor,
   CONTAINER_COLORS,
+  WALL_UV,
+  WINDOW_TILES,
   deckRing,
   detailKit,
   glowData,
@@ -22,6 +24,28 @@ import {
 const TYPES = VesselTypeSchema.options;
 
 describe('vessel detail', () => {
+  it('weathers deckhouse walls below the windows only', () => {
+    const size = 256;
+    const { color } = windowTextureData(size);
+    const tile = size / WINDOW_TILES;
+    const at = (u: number, v: number, t = 0) => {
+      const x = Math.floor(t * tile + u * tile);
+      const y = Math.floor(t * tile + v * tile);
+      return color[(y * size + x) * 4]!;
+    };
+    // Under the panes some columns carry grime; between the panes the wall stays clean.
+    let dirty = 0;
+    for (let t = 0; t < WINDOW_TILES; t++) {
+      for (let k = 0; k < 18; k++) if (at(0.14 + k * 0.015, 0.38, t) < 236) dirty++;
+    }
+    expect(dirty).toBeGreaterThan(8);
+    for (let t = 0; t < WINDOW_TILES; t++) expect(at(0.5, 0.3, t)).toBeGreaterThanOrEqual(236);
+    // The plain-wall texel that funnels and roofs sample is plain wall, not glass or grime.
+    const [wu, wv] = WALL_UV;
+    const plain = color[(Math.floor(wv * size) * size + Math.floor(wu * size)) * 4]!;
+    expect(plain).toBeGreaterThanOrEqual(236);
+  });
+
   it('the deck ring follows the deck edge inside the beam', () => {
     const def = createVesselDefinition('cargo-ship');
     const ring = deckRing(def, 0.3);

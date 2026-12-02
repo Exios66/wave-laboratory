@@ -270,33 +270,64 @@ export function windowTextureData(size = 256): { color: Uint8Array; glow: Uint8A
   const color = new Uint8Array(size * size * 4);
   const glow = new Uint8Array(size * size * 4);
   const tile = size / WINDOW_TILES;
+  // Glass and its frame in one tile (u across, v up): two windows per bay.
+  const GLASS_V: [number, number] = [0.45, 0.78];
+  const FRAME = 0.025;
+  const pane = (u: number) => (u > 0.12 && u < 0.42 ? 0 : u > 0.58 && u < 0.88 ? 1 : -1);
+  const framed = (u: number) =>
+    (u > 0.12 - FRAME && u < 0.42 + FRAME) || (u > 0.58 - FRAME && u < 0.88 + FRAME);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const tx = Math.floor(x / tile);
       const ty = Math.floor(y / tile);
       const u = (x % tile) / tile;
       const v = (y % tile) / tile;
-      const win = (u > 0.12 && u < 0.42) || (u > 0.58 && u < 0.88);
-      const inWin = win && v > 0.45 && v < 0.78;
+      const side = pane(u);
+      const inWin = side >= 0 && v > GLASS_V[0] && v < GLASS_V[1];
+      const inFrame = !inWin && framed(u) && v > GLASS_V[0] - FRAME && v < GLASS_V[1] + FRAME;
       const stripe = v < 0.04;
       const o = (y * size + x) * 4;
-      const wall = stripe ? 150 : 245;
       if (inWin) {
-        // Glass: dark, a touch bluer at the top where it catches the sky.
+        // Glass: dark, a touch bluer at the top where it catches the sky. Each pane reflects a
+        // little differently, and some have their curtains drawn.
+        const id = hash2(tx * 2 + side, ty);
         const sky = smooth(0.45, 0.78, v);
-        color[o] = 40 + 25 * sky;
-        color[o + 1] = 52 + 30 * sky;
-        color[o + 2] = 64 + 40 * sky;
-        const lit = hash2(tx * 2 + (u > 0.5 ? 1 : 0), ty) < 0.5;
-        if (lit) {
+        const tint = 0.85 + 0.3 * hash2(tx * 2 + side, ty + 17);
+        const curtain = id > 0.82 ? 1 : 0;
+        color[o] = Math.min(255, (40 + 25 * sky) * tint + curtain * 70);
+        color[o + 1] = Math.min(255, (52 + 30 * sky) * tint + curtain * 62);
+        color[o + 2] = Math.min(255, (64 + 40 * sky) * tint + curtain * 48);
+        if (id < 0.5) {
           glow[o] = 255;
           glow[o + 1] = 205;
           glow[o + 2] = 140;
         }
+      } else if (inFrame) {
+        // A light sill under the glass, a darker frame round the rest of it.
+        const sill = v < GLASS_V[0];
+        const f = sill ? 228 : 118;
+        color[o] = f;
+        color[o + 1] = f;
+        color[o + 2] = f + (sill ? 0 : 4);
       } else {
+        // Painted steel: a faint, broad unevenness in the paint, then grime washed down from
+        // each sill by rain, in thin streaks of different lengths.
+        let wall = stripe ? 150 : 244 - 7 * hash2(tx * 7 + Math.floor(u * 3), ty * 5);
+        let brown = 0;
+        if (!stripe && side >= 0 && v < GLASS_V[0] - FRAME) {
+          const col = hash2(x, ty * 31 + 3);
+          const len = 0.06 + 0.32 * hash2(x >> 1, ty * 13 + 11);
+          const below = GLASS_V[0] - FRAME - v;
+          if (col > 0.52 && below < len) {
+            const fade = 1 - below / len;
+            const dirt = 28 * fade * fade * (0.4 + col * 0.6);
+            wall -= dirt;
+            brown = dirt * 0.18;
+          }
+        }
         color[o] = wall;
-        color[o + 1] = wall;
-        color[o + 2] = wall;
+        color[o + 1] = wall - brown * 0.6;
+        color[o + 2] = wall - brown * 1.4;
       }
       color[o + 3] = 255;
       glow[o + 3] = 255;
