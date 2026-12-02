@@ -17,6 +17,7 @@ import {
   graphicsBudget,
   ResolutionGovernor,
 } from './deviceProfile';
+import { FramePacer, governorTarget, resolveFrameCap, watchBattery } from './framePacer';
 import { HealthNotifier } from './health';
 import { useLab } from './store';
 import { telemetry } from './telemetry';
@@ -33,6 +34,13 @@ export class LabRuntime {
   private resizeObserver: ResizeObserver | null = null;
   private lastLoaded: Extract<FromWorker, { type: 'loaded' }> | null = null;
   private readonly governor = new ResolutionGovernor();
+  private readonly pacer = new FramePacer();
+  /** Running on battery (Battery Status API; false where the browser does not say). */
+  private onBattery = false;
+  private stopBattery: () => void = () => {};
+  /** Whether any of the 3D view is on screen; off-screen frames skip the GPU entirely. */
+  private viewVisible = true;
+  private visibilityObserver: IntersectionObserver | null = null;
   private readonly healthNotices = new HealthNotifier();
   private canvas: HTMLCanvasElement | null = null;
   private visualQuality: string | null = null;
@@ -105,7 +113,10 @@ export class LabRuntime {
           this.renderer.setEnvironment(s.experiment.environment);
         }
         if (s.ambience !== prev.ambience) this.renderer.setAmbience(s.ambience);
-        if (s.display !== prev.display) this.pushPost();
+        if (s.display !== prev.display) {
+          this.pushPost();
+          if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
+        }
         if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
           // Someone set the clock (settings or reset): jump to it.
           this.clockHours = s.timeOfDay;
@@ -167,9 +178,14 @@ export class LabRuntime {
     const g = this.governor;
     g.maxScale = 1;
     g.minScale = budget.minScale;
-    g.targetFps = budget.targetFps;
+    g.targetFps = governorTarget(budget.targetFps, this.frameCap());
     g.scale = Math.min(Math.max(g.scale, g.minScale), g.maxScale);
     useLab.getState().setRenderScale(g.scale);
+  }
+
+  /** Frame-rate limit in force [fps], 0 for none. */
+  private frameCap(): number {
+    return resolveFrameCap(useLab.getState().display.frameCap, this.onBattery);
   }
 
   /**
@@ -217,9 +233,26 @@ export class LabRuntime {
     this.resizeObserver = new ResizeObserver(() => this.resize(canvas));
     this.resizeObserver.observe(parent);
     this.resize(canvas);
+    this.viewVisible = true;
+    if (typeof IntersectionObserver !== 'undefined') {
+      this.visibilityObserver = new IntersectionObserver((entries) => {
+        const last = entries[entries.length - 1];
+        if (last) this.viewVisible = last.isIntersecting;
+      });
+      this.visibilityObserver.observe(canvas);
+    }
+    this.stopBattery = watchBattery((onBattery) => {
+      if (onBattery === this.onBattery) return;
+      this.onBattery = onBattery;
+      this.configureGovernor();
+    });
     this.lastTime = performance.now();
+    this.pacer.reset();
     const loop = (now: number) => {
       this.raf = requestAnimationFrame(loop);
+      // Under a frame-rate limit skipped refreshes do nothing at all; the next drawn frame
+      // advances the simulation by the whole gap, so simulated time keeps pace with the clock.
+      if (!this.pacer.ready(now, this.frameCap())) return;
       this.tick(now);
     };
     this.raf = requestAnimationFrame(loop);
@@ -231,6 +264,10 @@ export class LabRuntime {
     this.raf = 0;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.visibilityObserver?.disconnect();
+    this.visibilityObserver = null;
+    this.stopBattery();
+    this.stopBattery = () => {};
     this.renderer?.dispose();
     this.renderer = null;
     this.canvas = null;
@@ -278,7 +315,9 @@ export class LabRuntime {
     this.advanceDisplayClock(wall, s.playing && s.status === 'ready', s.timeScale);
     this.renderer?.setVisualTime(this.displayT);
     this.advanceClock(now, wall, s);
-    if (document.hidden) return;
+    // Hidden tab, or the 3D view scrolled or folded out of sight: the simulation keeps running,
+    // but nothing is drawn (and the governor is not fed frames it never drew).
+    if (document.hidden || !this.viewVisible) return;
     if (this.renderer && this.governor.frame(wall) && this.canvas) {
       this.resize(this.canvas);
       s.setRenderScale(this.governor.scale);

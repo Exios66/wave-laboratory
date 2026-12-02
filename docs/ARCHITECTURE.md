@@ -43,6 +43,12 @@
   (a phone tab sent to the background) is rebuilt in `GpuOcean.restore()`. Phone-sized screens
   and software GPUs use a coarser ocean mesh; visual FFT resolution still comes from
   `ui/deviceProfile.ts` and does not change the physics grid.
+- **Power.** `ui/framePacer.ts` limits the frame rate (display preference `frameCap`: auto, no
+  limit, 60 or 30 fps). Auto caps to 30 fps while the Battery Status API reports the device
+  unplugged. Skipped refreshes do no work at all, and the next drawn frame advances the
+  simulation by the whole gap. The resolution governor aims just under the cap, so a capped frame
+  rate never reads as too slow. Nothing is drawn while the tab is hidden or the 3D view is out of
+  sight (an `IntersectionObserver` on the canvas), though the simulation keeps running.
 - **Post chain.** `render/post/PostStack.ts` draws the scene into a half-float target (with a
   depth texture for later passes), then runs bloom (threshold 1.2, so only the sun disc, the sharp
   sun glint and lightning glow), an optional vignette and film grain pass, and a final output pass

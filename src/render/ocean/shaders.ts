@@ -267,6 +267,25 @@ vec3 cloudColor(vec3 nd, vec3 sun, float d) {
   cloudCol *= lit * daylight();
   return cloudCol + vec3(0.8, 0.85, 1.0) * uFlash * (0.6 + 0.8 * d) * (1.0 + 0.5 * (uSunHdr - 1.0));
 }
+#ifdef SKY_CLOUD_LIGHT
+// Clouds as seen on the sky dome (not in the water's reflection, which blurs them anyway): one
+// step toward the sun through the layer. More cloud there means the light crossed more of it on
+// the way in (a shaded body); less means a sunlit edge. Thin cloud round the sun glows with
+// forward scattering (the silver lining), and a low sun warms the whole deck.
+vec3 cloudColorLit(vec3 dir, vec3 nd, vec3 sun, float d) {
+  vec3 base = cloudColor(nd, sun, d);
+  if (d < 0.01) return base;
+  float sunUp = smoothstep(-0.05, 0.1, sun.y) * (1.0 - smoothstep(0.6, 0.95, uCloud)) * (1.0 - uNight);
+  if (sunUp < 0.001) return base;
+  vec2 toSun = normalize(sun.xz + vec2(1.0e-5)) * 0.04 * max(dir.y, 0.05);
+  float ds = cloudDensity(vec3(dir.x + toSun.x, dir.y, dir.z + toSun.y));
+  float lit = mix(1.0, clamp(1.08 - (ds - d) * 1.8 - ds * 0.3, 0.42, 1.2), sunUp);
+  float mu = max(dot(nd, sun), 0.0);
+  float rim = min(pow(mu, 10.0) * (1.0 - smoothstep(0.1, 0.65, d)) * 1.6, 1.0) * sunUp * daylight();
+  vec3 rimCol = mix(vec3(1.0, 0.95, 0.86), vec3(1.0, 0.68, 0.42), uDusk) * uSunTint;
+  return base * lit * mix(vec3(1.0), uSunTint, 0.45 * sunUp) + rimCol * rim;
+}
+#endif
 // discs = 0 leaves out the sun and moon discs (the water draws their glitter itself).
 vec3 skyColorExt(vec3 dir, vec3 sun, float discs) {
   vec3 horizon = horizonColor();
@@ -275,6 +294,8 @@ vec3 skyColorExt(vec3 dir, vec3 sun, float discs) {
   float up = pow(clamp(dir.y, 0.0, 1.0), 0.55);
   vec3 col = dir.y >= 0.0 ? mix(horizon, zenith, up) : mix(horizon, below, clamp(-dir.y, 0.0, 1.0));
   vec3 nd = normalize(dir);
+  // One cloud lookup serves the moon, the sun disc and the cloud colour (6 noise octaves).
+  float d = cloudDensity(dir);
   float clear = 1.0 - overcastAmount();
   // Clear sky: the table adds what the zenith-horizon gradient lacks (glow round the sun, a warm
   // horizon toward it at golden hour, a cooler one away from it).
@@ -284,10 +305,9 @@ vec3 skyColorExt(vec3 dir, vec3 sun, float discs) {
     * (dir.y >= 0.0 ? 1.0 : 1.0 - clamp(-dir.y * 4.0, 0.0, 1.0));
   if (uNight > 0.001) {
     float md = max(dot(nd, uMoonDir), 0.0);
-    float moonUp = smoothstep(-0.04, 0.02, uMoonDir.y) * uNight * (1.0 - cloudDensity(dir)) * (1.0 - 0.8 * overcastAmount());
+    float moonUp = smoothstep(-0.04, 0.02, uMoonDir.y) * uNight * (1.0 - d) * (1.0 - 0.8 * overcastAmount());
     col += srgbToLinear(vec3(0.85, 0.90, 1.0)) * (smoothstep(0.99965, 0.99985, md) * 0.9 * discs + pow(md, 60.0) * 0.06) * moonUp;
   }
-  float d = cloudDensity(dir);
   float clearSun = 1.0 - smoothstep(0.55, 0.95, uCloud);
   float sunGate = 1.0 - uNight * (1.0 - smoothstep(-0.06, 0.0, sun.y));
   float sunDisc = pow(max(dot(nd, sun), 0.0), 1400.0) * (1.0 - d) * clearSun * sunGate * discs;
@@ -296,7 +316,11 @@ vec3 skyColorExt(vec3 dir, vec3 sun, float discs) {
   vec3 glowCol = mix(srgbToLinear(vec3(1.0, 0.85, 0.65)), srgbToLinear(vec3(1.0, 0.55, 0.25)), uDusk);
   col += srgbToLinear(vec3(1.0, 0.96, 0.88)) * uSunTint * sunDisc * 1.6 * uSunHdr;
   col += glowCol * glow * (0.28 + 0.35 * uDusk) * daylight() * (1.0 - uNight * (1.0 - smoothstep(-0.2, 0.0, sun.y)));
+#ifdef SKY_CLOUD_LIGHT
+  col = mix(col, cloudColorLit(dir, nd, sun, d), d * 0.92);
+#else
   col = mix(col, cloudColor(nd, sun, d), d * 0.92);
+#endif
   col += vec3(0.6, 0.65, 0.85) * uFlash * 0.25;
   return col;
 }
@@ -970,10 +994,18 @@ void main() {
   vec3 Rs = vec3(R.x, max(R.y, 0.0), R.z);
   Rs.y += alpha * 0.6 * (1.0 - Rs.y);
   Rs = normalize(Rs);
-  vec3 skyR = skyColorExt(Rs, uSunDir, 0.0);
-  skyR = mix(skyR, skyBlurred(Rs, uSunDir), smoothstep(0.08, 0.45, alpha));
+  // Each sky lookup is evaluated only where it carries weight: the sharp sky (clouds, LUT) is
+  // skipped for rays that only see the next wave, the blurred one on smooth water. Same image,
+  // far fewer noise octaves per pixel on calm seas and on the far, steep-grazing water.
   vec3 lowSea = mix(horizonColor() * 0.85, refracted, 0.55);
-  vec3 reflection = mix(skyR, lowSea, smoothstep(0.0, 0.25, -R.y));
+  float lowW = smoothstep(0.0, 0.25, -R.y);
+  vec3 skyR = vec3(0.0);
+  if (lowW < 1.0) {
+    float blurW = smoothstep(0.08, 0.45, alpha);
+    skyR = skyColorExt(Rs, uSunDir, 0.0);
+    if (blurW > 0.0) skyR = mix(skyR, skyBlurred(Rs, uSunDir), blurW);
+  }
+  vec3 reflection = mix(skyR, lowSea, lowW);
   // Ships, islands and structures mirrored in the mean sea level, displaced by the wave normal
   // and fading out as the water gets too rough to hold an image.
   if (uReflOn > 0.5) {
@@ -1039,15 +1071,19 @@ void main() {
     fresh = foamAcc;
   }
   // Streaks: long, narrow, wavy bands along the wind, faded where a pixel spans a band.
-  float alongW = dot(label, uWindDir);
-  float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
-  float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
-  float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+  // Below 16 m/s there are none: skip their four noise lookups (a uniform branch).
+  float streaks = 0.0;
   float bandFade = 1.0 - smoothstep(0.4, 1.2, foot);
-  float streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
-    * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
-    // Streaks come and go along their length instead of running unbroken for kilometres.
-    * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  if (uWind > 16.0 && bandFade > 0.0) {
+    float alongW = dot(label, uWindDir);
+    float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
+    float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
+    float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+    streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
+      * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
+      // Streaks come and go along their length instead of running unbroken for kilometres.
+      * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  }
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);
@@ -1138,6 +1174,7 @@ uniform mat3 uCelestial;
 uniform vec3 uGalPole;
 uniform vec3 uGalCentre;
 varying vec3 vDir;
+#define SKY_CLOUD_LIGHT
 ${SKY}
 float hash13(vec3 p) {
   p = fract(p * 0.1031);

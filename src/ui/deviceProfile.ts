@@ -6,6 +6,7 @@
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { PostSettings } from '../render/api';
 import type { OceanQuality } from '../schema/experiment';
+import { FRAME_CAPS, type FrameCap } from './framePacer';
 
 /** Graphics setting: automatic for this device, or an explicit level. */
 export type PerformanceMode = 'auto' | OceanQuality;
@@ -228,6 +229,8 @@ export interface DisplaySettings {
   taa: BloomPreference;
   /** Rain and spray drops on the camera lens in storms. */
   lensDroplets: boolean;
+  /** Frame-rate limit; `auto` caps to 30 fps on battery. */
+  frameCap: FrameCap;
 }
 
 export const DEFAULT_DISPLAY: DisplaySettings = {
@@ -236,6 +239,7 @@ export const DEFAULT_DISPLAY: DisplaySettings = {
   vignette: false,
   taa: 'auto',
   lensDroplets: true,
+  frameCap: 'auto',
 };
 
 function preference(v: unknown, fallback: BloomPreference): BloomPreference {
@@ -254,6 +258,10 @@ export function sanitizeDisplay(raw: unknown): DisplaySettings {
     taa: preference(r.taa, d.taa),
     // Settings saved before the wet lens existed have no key: they read as on.
     lensDroplets: typeof r.lensDroplets === 'boolean' ? r.lensDroplets : d.lensDroplets,
+    // Settings saved before the frame limiter existed have no key: they read as auto.
+    frameCap: (FRAME_CAPS as readonly unknown[]).includes(r.frameCap)
+      ? (r.frameCap as FrameCap)
+      : d.frameCap,
   };
 }
 

@@ -96,6 +96,7 @@ describe('resolvePostSettings', () => {
       vignette: true,
       taa: 'off' as const,
       lensDroplets: false,
+      frameCap: '30' as const,
     };
     expect(resolvePostSettings(on, 'low', desktop)).toEqual({
       bloom: false,
@@ -137,6 +138,7 @@ describe('sanitizeDisplay', () => {
         vignette: true,
         taa: 'off',
         lensDroplets: false,
+        frameCap: '60',
       }),
     ).toEqual({
       bloom: 'off',
@@ -144,6 +146,7 @@ describe('sanitizeDisplay', () => {
       vignette: true,
       taa: 'off',
       lensDroplets: false,
+      frameCap: '60',
     });
   });
   it('reads settings saved before temporal antialiasing existed as auto', () => {
@@ -155,6 +158,11 @@ describe('sanitizeDisplay', () => {
     expect(sanitizeDisplay({}).lensDroplets).toBe(true);
     expect(sanitizeDisplay({ bloom: 'on', taa: 'off' }).lensDroplets).toBe(true);
     expect(sanitizeDisplay({ lensDroplets: 'no' }).lensDroplets).toBe(true);
+  });
+  it('reads settings saved before the frame limiter existed as auto', () => {
+    expect(sanitizeDisplay({ bloom: 'on' }).frameCap).toBe('auto');
+    expect(sanitizeDisplay({ frameCap: 45 }).frameCap).toBe('auto');
+    expect(sanitizeDisplay({ frameCap: 'unlimited' }).frameCap).toBe('unlimited');
   });
 });
 

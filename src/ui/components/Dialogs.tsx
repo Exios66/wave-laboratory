@@ -7,6 +7,7 @@ import {
   type PerformanceMode,
 } from '../deviceProfile';
 import { DAY_LENGTH_RANGE } from '../../render/scenery/types';
+import type { FrameCap } from '../framePacer';
 import { useLab, type ThemePreference } from '../store';
 import { Dialog } from './Dialog';
 import { NumberField, SelectField, Switch } from './fields';
@@ -140,6 +141,7 @@ function HelpContent() {
 function SettingsContent() {
   const theme = useLab((s) => s.theme);
   const performance = useLab((s) => s.performance);
+  const frameCap = useLab((s) => s.display.frameCap);
   const lab = useLab.getState;
   return (
     <>
@@ -159,6 +161,18 @@ function SettingsContent() {
         options={PERFORMANCE_MODES.map((m) => ({ value: m, label: PERFORMANCE_LABELS[m] }))}
         onChange={(v) => lab().setPerformance(v)}
         hint={`Detected: ${detectDeviceProfile().description}. Higher levels draw a denser sea, finer ripples and more rain and spray at a higher resolution. The physics is identical at every level.`}
+      />
+      <SelectField<FrameCap>
+        label="Frame rate limit"
+        value={frameCap}
+        options={[
+          { value: 'auto', label: 'Auto (30 fps on battery)' },
+          { value: 'unlimited', label: 'No limit' },
+          { value: '60', label: '60 fps' },
+          { value: '30', label: '30 fps — saves the most power' },
+        ]}
+        onChange={(v) => lab().setDisplay({ frameCap: v })}
+        hint="Drawing fewer frames keeps laptops and phones cooler and their batteries going longer. The simulation runs at the same speed either way. Nothing is drawn while the 3D view is out of sight."
       />
       <fieldset className="fieldset">
         <legend>Layout</legend>
