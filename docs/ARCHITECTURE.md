@@ -43,6 +43,10 @@
   (a phone tab sent to the background) is rebuilt in `GpuOcean.restore()`. Phone-sized screens
   and software GPUs use a coarser ocean mesh; visual FFT resolution still comes from
   `ui/deviceProfile.ts` and does not change the physics grid.
+- **Power.** The display preference `frameCap` (Settings → Display: auto, no limit, 60 or 30 fps)
+  picks the frame-rate cap through `capForPreference` in `ui/framePacing.ts`; see Frame pacing
+  below. Skipped refreshes do no work, and the next drawn frame advances the simulation by the
+  whole gap.
 - **Post chain.** `render/post/PostStack.ts` draws the scene into a half-float target (with a
   depth texture for later passes), then runs bloom (threshold 1.2, so only the sun disc, the sharp
   sun glint and lightning glow), an optional vignette and film grain pass, and a final output pass
@@ -77,6 +81,23 @@
   (fast rise, slow fall) from heave, roll, speed and Hs. The foam collar, bow cushion and bow-wave
   crest are terms in the existing wake shader, driven by `WakeSource.contact` (1 for surface hulls,
   0 for a submerged submarine), so they add no draw calls.
+- **Hero water (High and Ultra).** `render/ocean/heroWater.ts` decides the ocean program's
+  defines from the device-capped quality and the Cinematic preference (`oceanDefines`):
+  `HERO_WATER` on High and Ultra, `HERO_CINEMATIC` on Ultra with Cinematic. `LabRenderer` sets
+  them on the ocean material and recompiles only when the set changes (`sameDefines`). Low and
+  Medium compile exactly the program they did before: `heroWater.test.ts` resolves the hero
+  `#ifdef`s away (`ocean/glslPreprocess.ts`) and pins the sha256 of each resulting source. Under
+  `HERO_WATER` the foam gets relief (a surface-gradient normal from screen derivatives of the foam
+  height), cavity darkening, light through thin foam and sun sparkle (`sparkleGain`, faded out
+  where a pixel covers too much water to hold a glint); fine ripple octaves fade in near the
+  camera in a wind (`fineRippleWeight`, a fourth octave under `HERO_CINEMATIC`) and take their
+  share out of the far mean-square slope so distant roughness does not change; each wake's bow
+  crest tilts the normal by `bowWaveLift(speed, length)` (`scene/wakes.ts`, zero below Froude
+  0.08, full at 0.3). Ultra doubles the surface detail texture to 512² with the same physical
+  ripple band (`foamTextureSize`, `GpuOcean.setSurfaceDetailSize`). A second GPU spray pool
+  compiled with `MIST` carries large, soft, sun-lit puffs (Henyey–Greenstein forward scattering,
+  `mistGlow`) after bow slams and heavy spray, budgeted by `MIST_BUDGET` in
+  `scene/particles.ts`; Cinematic on Ultra doubles the spray and mist pools (`sprayBudget`).
 - **Underwater view.** The renderer has no CPU ocean height, so the main thread sends the camera
   position with each `advance`/`step` message (`cameraProbe`, only while the camera is low enough
   to matter) and the worker answers with `SimFrame.cameraSurface` (`OceanField.surface`: η and
@@ -88,7 +109,12 @@
   internal reflection outside it, dark foam), `UnderwaterPass` in `PostStack` applies
   `c·e^(−K_d·d) + inscatter·(1 − e^(−K_d·d))` from the depth texture and forces the chain on even
   with every effect off, and the scene fog and rain are switched off. Without half-float targets
-  it falls back to a scalar `FogExp2` from the green-channel K_d.
+  it falls back to a scalar `FogExp2` from the green-channel K_d. Submerged extras by quality
+  (`underwaterExtras`): from High a hull-only shadow map along the refracted sun
+  (`hullShadow.ts`, vessel meshes on layer 3) carves the god rays and darkens the caustics; on
+  Ultra `UnderwaterAoPass` adds half-resolution ambient occlusion ahead of the absorption pass;
+  on Cinematic `UnderwaterDofPass` blurs by depth after it, reading the scene depth from the
+  composer's first buffer and copying its result back (neither swaps buffers).
 - **Ambient world.** Decorative scenery is a stack of `SceneryLayer`s updated once per frame with
   a read-only `SceneryFrame` (`calm`, `daylight`, `hs`, vessel positions, `underwater`,
   `waterType`, `tier`); nothing a layer does feeds back into the ocean or the hull forces.
@@ -121,7 +147,9 @@
 - **Frame pacing (`framePacing.ts`):** the runtime stops simulating and drawing while the tab is hidden
   or the canvas is scrolled off-screen (a `visibilitychange` listener restarts the frame clock, so a
   returning tab never advances the sim by the gap), and caps drawing at 30 fps
-  on software renderers, Save-Data connections and a low (<= 20 %) unplugged battery. The governor's
+  on software renderers, Save-Data connections and a low (<= 20 %) unplugged battery. That is the
+  `auto` frame-rate setting, which also caps at 30 fps whenever the device runs unplugged; an
+  explicit setting (no limit, 60, 30) is taken as given. The governor's
   fps target follows the cap so a deliberate cap never reads as slowness.
 - **Tier governor (auto only):** when the render scale is already at its floor and frames are still
   below ~85 % of the target for two seconds in a row, `ResolutionGovernor` steps the quality tier down

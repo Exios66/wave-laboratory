@@ -29,6 +29,28 @@ export function frameCapFor(s: PowerSignals): number {
   return 0;
 }
 
+/** Frame-rate limit preference (Settings → Display). */
+export type FrameCap = 'auto' | 'unlimited' | '60' | '30';
+
+export const FRAME_CAPS: readonly FrameCap[] = ['auto', 'unlimited', '60', '30'];
+
+/**
+ * Frame-rate cap [fps] for the viewer's preference; 0 = uncapped. `auto` applies the power rules
+ * above and also caps whenever the device runs unplugged; an explicit choice is taken as given.
+ */
+export function capForPreference(pref: FrameCap, s: PowerSignals): number {
+  switch (pref) {
+    case 'unlimited':
+      return 0;
+    case '60':
+      return 60;
+    case '30':
+      return 30;
+    default:
+      return s.batteryLevel !== null && !s.charging ? 30 : frameCapFor(s);
+  }
+}
+
 /**
  * Skips frames to hold a cap. Tolerates rAF jitter: a frame arriving up to 15 % early still
  * counts, so a 30 fps cap on a 60 Hz display alternates cleanly instead of drifting to 20 fps.

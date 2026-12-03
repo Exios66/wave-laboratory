@@ -6,6 +6,7 @@
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { PostSettings } from '../render/api';
 import type { OceanQuality } from '../schema/experiment';
+import { FRAME_CAPS, type FrameCap } from './framePacing';
 
 /** Graphics setting: automatic for this device, or an explicit level. */
 export type PerformanceMode = 'auto' | OceanQuality;
@@ -308,6 +309,13 @@ export interface DisplaySettings {
   taa: BloomPreference;
   /** Rain and spray drops on the camera lens in storms. */
   lensDroplets: boolean;
+  /** Frame-rate limit; `auto` caps to 30 fps on battery. */
+  frameCap: FrameCap;
+  /**
+   * Cinematic underwater rendering (depth of field, denser life, richer light): for screenshots,
+   * slow. Applies only while graphics run at Ultra (`cinematicAvailable`).
+   */
+  cinematic: boolean;
   /** Sun shafts through broken cloud; `auto` follows the same rule as bloom. */
   sunShafts: BloomPreference;
 }
@@ -318,6 +326,8 @@ export const DEFAULT_DISPLAY: DisplaySettings = {
   vignette: false,
   taa: 'auto',
   lensDroplets: true,
+  frameCap: 'auto',
+  cinematic: false,
   sunShafts: 'auto',
 };
 
@@ -337,9 +347,37 @@ export function sanitizeDisplay(raw: unknown): DisplaySettings {
     taa: preference(r.taa, d.taa),
     // Settings saved before the wet lens existed have no key: they read as on.
     lensDroplets: typeof r.lensDroplets === 'boolean' ? r.lensDroplets : d.lensDroplets,
+    // Settings saved before the frame limiter existed have no key: they read as auto.
+    frameCap: (FRAME_CAPS as readonly unknown[]).includes(r.frameCap)
+      ? (r.frameCap as FrameCap)
+      : d.frameCap,
+    // Settings saved before the cinematic mode existed have no key: they read as off.
+    cinematic: r.cinematic === true,
     // Settings saved before sun shafts existed have no key: they read as auto.
     sunShafts: preference(r.sunShafts, d.sunShafts),
   };
+}
+
+/** Whether the Cinematic setting can take effect at this resolved quality. */
+export function cinematicAvailable(quality: OceanQuality): boolean {
+  return quality === 'ultra';
+}
+
+/**
+ * Whether Cinematic pins the render scale at full resolution: whenever it is resolved on, above
+ * water as well as below (`underwater` no longer matters; kept so call sites say what they know).
+ */
+export function scalePinnedFor(cinematic: boolean, underwater: boolean): boolean {
+  void underwater;
+  return cinematic;
+}
+
+/**
+ * Lowest render scale the dynamic-resolution governor may choose: full resolution while
+ * Cinematic is on (`pinned`), the budget's floor otherwise.
+ */
+export function renderScaleFloor(budgetMin: number, pinned: boolean): number {
+  return pinned ? 1 : budgetMin;
 }
 
 /** What the renderer should draw: resolves bloom and TAA `auto` against the device and quality. */
@@ -360,6 +398,7 @@ export function resolvePostSettings(
     vignette: display.vignette,
     taa: resolve(display.taa),
     lens: display.lensDroplets,
+    cinematic: display.cinematic && cinematicAvailable(quality),
     shafts: resolve(display.sunShafts),
   };
 }

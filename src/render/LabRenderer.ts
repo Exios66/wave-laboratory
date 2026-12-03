@@ -46,6 +46,7 @@ import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
+import { foamTextureSize, oceanDefines, sameDefines } from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
 import { SeabirdLayer, SHIP_VESSELS } from './scenery/birds';
@@ -85,6 +86,7 @@ import {
   applyWindows,
   CONTAINER_TILE,
   containerColor,
+  containerGrid,
   DECK_HEIGHT,
   detailKit,
   detailTextures,
@@ -96,11 +98,32 @@ import {
   WINDOW_TILES,
   worldUvs,
 } from './vessel/detail';
+import {
+  applyHullWeathering,
+  hullWeathering,
+  setHullFouling,
+  sheerHeights,
+} from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  godRaySteps,
+  HULL_SHADOW_LAYER,
+  HullShadow,
+  underwaterExtras,
+} from './underwater/hullShadow';
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
+import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
-import { RainField, SMOKE_STYLE, SprayPool } from './scene/particles';
+import {
+  MIST_STYLE,
+  mistPuffs,
+  sprayBudget,
+  RainField,
+  SMOKE_STYLE,
+  SprayPool,
+} from './scene/particles';
 import { GpuSprayPool } from './scene/gpuSpray';
 import {
   drawCount,
@@ -219,6 +242,9 @@ const BUDGET: Record<
     shadow: 4096,
   },
 };
+
+/** mistPuffs counts per second of a sustained burst (a slam lasts a fraction of one). */
+const MIST_RATE = 3;
 
 /** Width of the square the sun's shadow map covers, centred on the camera's focus [m]. */
 const SHADOW_SPAN = 260;
@@ -375,6 +401,11 @@ const PLANE_LOOK = {
   chaseHalfLife: 0.25,
 } as const;
 
+/** Hull bottom fouling and underwater hull caustics: High and Ultra (the full scenery tier). */
+function hullFoulingOn(quality: OceanQuality): boolean {
+  return quality === 'high' || quality === 'ultra';
+}
+
 export class LabRenderer implements LabRendererApi {
   readonly stats: RendererStats = {
     fps: 0,
@@ -456,6 +487,8 @@ export class LabRenderer implements LabRendererApi {
   private quality: OceanQuality = 'high';
   private rain: RainField;
   private spray: GpuSprayPool;
+  /** Mist left hanging after bursts (High and Ultra only; null without a mist budget). */
+  private mist: GpuSprayPool | null = null;
   /** Fractional emission carried between frames (crest bursts, spindrift) and its generator. */
   private crestCarry = 0;
   private driftCarry = 0;
@@ -626,6 +659,8 @@ export class LabRenderer implements LabRendererApi {
       powerPreference: 'high-performance',
     });
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
+    // Fish share the scenery's caustic and hull-shadow uniforms.
+    this.marineLife.setUnderwaterUniforms(this.underwaterScenery.uniforms);
     const caps = decideCapabilities(readCapabilities(gl));
     this.capsMaxQuality = caps.maxQuality;
     const texType = oceanTextureType(caps);
@@ -701,10 +736,12 @@ export class LabRenderer implements LabRendererApi {
         uniforms: this.ocean.uniforms,
         vertexShader: OCEAN_VERT,
         fragmentShader: OCEAN_FRAG,
+        defines: oceanDefines(this.quality, false),
         side: THREE.DoubleSide,
         precision: 'highp',
       }),
     );
+    this.ocean.setSurfaceDetailSize(foamTextureSize(this.quality));
     this.oceanMesh.frustumCulled = false;
     this.scene.add(this.oceanMesh);
 
@@ -777,6 +814,7 @@ export class LabRenderer implements LabRendererApi {
     this.spray = new GpuSprayPool(budget.spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
 
     this.onLost = (ev: Event) => {
@@ -877,6 +915,12 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setPost(settings: PostSettings): void {
+    if (settings.cinematic !== this.cinematic) {
+      this.cinematic = settings.cinematic;
+      this.applyOceanDefines();
+      this.rebuildSpray();
+      this.rebuildMist();
+    }
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
     this.ocean.uniforms.uSunHdr!.value = this.post.bloomOn ? SUN_HDR : 1;
@@ -945,12 +989,51 @@ export class LabRenderer implements LabRendererApi {
     this.spray.dispose();
     this.smoke.dispose();
     this.rain = new RainField(budget.rain);
-    this.spray = new GpuSprayPool(budget.spray);
+    this.spray = new GpuSprayPool(sprayBudget(budget.spray, quality, this.cinematic).spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
+    this.applyOceanDefines();
+    this.ocean.setSurfaceDetailSize(foamTextureSize(quality));
     // The water's gust patches are switched off on low quality.
     this.uploadGusts();
+    for (const view of this.vessels.values()) {
+      for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
+    }
+  }
+
+  /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
+  private rebuildSpray(): void {
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).spray;
+    if (this.spray.capacity === n) return;
+    this.scene.remove(this.spray.object);
+    this.spray.dispose();
+    this.spray = new GpuSprayPool(n);
+    this.scene.add(this.spray.object);
+  }
+
+  /** (Re)make the mist pool for the quality's budget, freeing the old one; none without a budget. */
+  private rebuildMist(): void {
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).mist;
+    if (this.mist && this.mist.capacity === n) return;
+    if (this.mist) {
+      this.scene.remove(this.mist.object);
+      this.mist.dispose();
+      this.mist = null;
+    }
+    if (n <= 0) return;
+    this.mist = new GpuSprayPool(n, MIST_STYLE, { mist: true });
+    this.scene.add(this.mist.object);
+  }
+
+  /** Hero water defines for the quality and Cinematic; recompiles only when they change. */
+  private applyOceanDefines(): void {
+    const mat = this.oceanMesh.material as THREE.ShaderMaterial;
+    const next = oceanDefines(this.quality, this.cinematic);
+    if (sameDefines(mat.defines ?? {}, next)) return;
+    mat.defines = next;
+    mat.needsUpdate = true;
   }
 
   private applyQualityUniforms(): void {
@@ -1091,6 +1174,14 @@ export class LabRenderer implements LabRendererApi {
       this.fogColor,
     );
     this.spray.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    if (this.mist) {
+      this.mist.setLighting(
+        this.sprayDir,
+        this.daylight * (1 - 0.85 * smoothstep(0.3, 1, cloud)),
+        this.fogColor,
+      );
+      this.mist.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    }
     this.smoke.update(camDt, this.windThree, light, pixelScale);
 
     // Distant rain curtains, and rain and spindrift on the lens (neither on the lite tier).
@@ -1111,6 +1202,14 @@ export class LabRenderer implements LabRendererApi {
   }
 
   /** Scenery performance tier for the current quality. */
+  /** Cinematic underwater rendering (resolved by the UI: only at Ultra). */
+  private cinematic = false;
+  /** Hull-only shadow map for the underwater rays and caustics (High and up, while submerged). */
+  private hullShadow: HullShadow | null = null;
+  /** Whether the hull materials currently test against the hull shadow. */
+  private uwShadowOn = false;
+  private readonly sunTravel = new THREE.Vector3();
+
   private get sceneryTier(): SceneryTier {
     return this.quality === 'low' ? 'lite' : this.quality === 'medium' ? 'mid' : 'full';
   }
@@ -1167,6 +1266,29 @@ export class LabRenderer implements LabRendererApi {
           this.windThree.x,
           this.windThree.z,
         );
+        // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
+        if (this.mist) {
+          const kind = slam > 0 ? 'slam' : state.greenWater ? 'green' : 'bow';
+          const puffs = Math.floor(
+            mistPuffs(kind, intensity, this.mist.capacity) * MIST_RATE * dt + this.sprayRng(),
+          );
+          this.mist.emit(
+            {
+              x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
+              y: state.position.z + bow.z + 1,
+              z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
+              vx: v.x * 0.8,
+              vy: 1,
+              vz: -v.y * 0.8,
+              spread: 1.5,
+              size: 2 + 0.04 * def.beam,
+              life: 5.5,
+            },
+            puffs,
+            this.windThree.x,
+            this.windThree.z,
+          );
+        }
       }
     }
     this.sprayBursts.clear();
@@ -1812,13 +1934,21 @@ export class LabRenderer implements LabRendererApi {
     u.uReflOn!.value = level > 1 ? 1 : 0;
     if (level === 0) {
       this.spray.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
+      this.mist?.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
       return;
     }
     const cam = this.camera;
     this.renderer.getDrawingBufferSize(this.bufferSize);
     this.prepass.setSize(this.bufferSize.x, this.bufferSize.y);
     this.prepass.render(this.renderer, this.scene, cam, {
-      hide: [this.oceanMesh, this.sky, this.rain.object, this.spray.object, this.smoke.object],
+      hide: [
+        this.oceanMesh,
+        this.sky,
+        this.rain.object,
+        this.spray.object,
+        this.smoke.object,
+        ...(this.mist ? [this.mist.object] : []),
+      ],
       reflection: level > 1,
     });
     (u.uResolution!.value as THREE.Vector2).copy(this.bufferSize);
@@ -1827,6 +1957,11 @@ export class LabRenderer implements LabRendererApi {
     const tan = Math.tan((cam.fov * Math.PI) / 360);
     (u.uTanHalf!.value as THREE.Vector2).set(tan * cam.aspect, tan);
     this.spray.setSceneDepth(
+      this.prepass.refraction.depthTexture,
+      this.bufferSize,
+      u.uDepthParams!.value as THREE.Vector4,
+    );
+    this.mist?.setSceneDepth(
       this.prepass.refraction.depthTexture,
       this.bufferSize,
       u.uDepthParams!.value as THREE.Vector4,
@@ -1932,6 +2067,7 @@ export class LabRenderer implements LabRendererApi {
       waterDepth: this.env?.depth,
       islands: this.ambience.islands,
       tier: this.sceneryTier,
+      cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
     };
     for (const layer of this.layers) layer.update(frame);
@@ -2099,9 +2235,11 @@ export class LabRenderer implements LabRendererApi {
     (this.sky.material as THREE.Material).dispose();
     this.rain.dispose();
     this.spray.dispose();
+    this.mist?.dispose();
     this.smoke.dispose();
     this.wakes.dispose();
     this.post.dispose();
+    this.hullShadow?.dispose();
     this.renderer.dispose();
   }
 
@@ -2122,7 +2260,19 @@ export class LabRenderer implements LabRendererApi {
       hullMat.normalMap = detailTextures().plate;
       hullMat.normalScale.set(0.35, 0.35);
     }
-    // The sea climbs the topsides: a wet band above the moving waterline (vessel/hullWetting.ts).
+    // Top of the hull (sheer) in the body frame, so overhanging decks can be closed down to it.
+    let hullTop = -Infinity;
+    const hullPos = definition.renderHull.positions;
+    for (let i = 2; i < hullPos.length; i += 3) hullTop = Math.max(hullTop, hullPos[i]!);
+    applyHullWeathering(
+      hullMat,
+      definition.designDraft - definition.kg,
+      hullWeathering(definition.type),
+      palette.deck ?? HULL_COLORS.deck,
+      this.underwaterScenery.uniforms,
+    );
+    setHullFouling(hullMat, hullFoulingOn(this.quality));
+    // Chains after the weathering patch. The sea climbs the topsides: a wet band above the moving waterline (vessel/hullWetting.ts).
     const wetHandle = applyHullWetting(
       hullMat,
       this.ocean.uniforms,
@@ -2145,10 +2295,9 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
-    // Top of the hull (sheer) in the body frame, so overhanging decks can be closed down to it.
-    let hullTop = -Infinity;
-    const hullPos = definition.renderHull.positions;
-    for (let i = 2; i < hullPos.length; i += 3) hullTop = Math.max(hullTop, hullPos[i]!);
+    // Boxes sharing a material are merged into one mesh: one draw call (and one shadow draw)
+    // per material instead of one per container, deckhouse and fitting.
+    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
     let deckSides: THREE.MeshStandardMaterial | null = null;
     let order = 0;
     let decks = 0;
@@ -2204,6 +2353,28 @@ export class LabRenderer implements LabRendererApi {
       // millimetres more than the one before so coincident faces have a fixed winner instead
       // of flickering between the two every frame.
       const grow = 0.004 * ++order;
+      if (box.material === 'cargo') {
+        // A cargo block is drawn as the containers it stands for, each its own colour.
+        const yaw = box.yawDeg ? THREE.MathUtils.degToRad(box.yawDeg) : 0;
+        const geos: THREE.BufferGeometry[] = [];
+        for (const c of containerGrid(id, box)) {
+          const geo = new THREE.BoxGeometry(c.size.x + grow, c.size.z + grow, c.size.y + grow);
+          worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
+          paintBox(geo, containerColor(id, c.center), { shade: c.shade, fade: c.fade, ao: 0.3 });
+          geo.translate(
+            c.center.x - box.center.x,
+            c.center.z - box.center.z,
+            box.center.y - c.center.y,
+          );
+          if (yaw) geo.rotateY(yaw);
+          geo.translate(box.center.x, box.center.z, -box.center.y);
+          geos.push(geo);
+        }
+        const batch = batches.get(mat);
+        if (batch) batch.push(...geos);
+        else batches.set(mat, geos);
+        continue;
+      }
       let sz = box.size.z + grow;
       let cz = box.center.z;
       let boxMat: THREE.Material | THREE.Material[] = mat;
@@ -2232,10 +2403,7 @@ export class LabRenderer implements LabRendererApi {
       const geo = bevel
         ? new RoundedBoxGeometry(w, sz, d, 2, Math.min(0.25, 0.04 * minSide))
         : new THREE.BoxGeometry(w, sz, d);
-      if (box.material === 'cargo') {
-        worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
-        paintBox(geo, containerColor(id, box.center));
-      } else if (mat.map && box.material === 'superstructure') {
+      if (mat.map && box.material === 'superstructure') {
         // Window bays on real deckhouses; funnels, masts and lockers stay plain wall.
         const windows = box.size.z >= 2.2 && box.size.x >= 3 && box.size.y >= 3;
         if (windows) {
@@ -2245,9 +2413,25 @@ export class LabRenderer implements LabRendererApi {
           for (let k = 0; k < uv.count; k++) uv.setXY(k, WALL_UV[0], WALL_UV[1]);
         }
       }
-      const mesh = new THREE.Mesh(geo, boxMat);
-      mesh.position.set(box.center.x, cz, -box.center.y);
-      if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
+      if (Array.isArray(boxMat)) {
+        // Per-face materials (the flight deck) keep a mesh of their own.
+        const mesh = new THREE.Mesh(geo, boxMat);
+        mesh.position.set(box.center.x, cz, -box.center.y);
+        if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
+        mesh.userData.pickKind = 'vessel';
+        mesh.userData.pickId = id;
+        group.add(mesh);
+        continue;
+      }
+      if (box.yawDeg) geo.rotateY(THREE.MathUtils.degToRad(box.yawDeg));
+      geo.translate(box.center.x, cz, -box.center.y);
+      const batch = batches.get(boxMat);
+      if (batch) batch.push(geo);
+      else batches.set(boxMat, [geo]);
+    }
+    for (const [batchMat, geos] of batches) {
+      const merged = mergeBoxes(geos);
+      const mesh = new THREE.Mesh(merged, batchMat);
       mesh.userData.pickKind = 'vessel';
       mesh.userData.pickId = id;
       group.add(mesh);
@@ -2324,6 +2508,11 @@ export class LabRenderer implements LabRendererApi {
       wetting: { state: new HullWetState(), handle: wetHandle },
     };
     this.applyDuck(view);
+    // The underwater hull shadow draws the vessel alone, from its own render layer.
+    group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.layers.enable(HULL_SHADOW_LAYER);
+    });
+    if (this.uwShadowOn) setUnderwaterShadow(hullMat, true);
     return view;
   }
 
@@ -2353,6 +2542,8 @@ export class LabRenderer implements LabRendererApi {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Local deck-edge height, where rust streaks start (vessel/weathering.ts).
+    geo.setAttribute('aSheer', new THREE.BufferAttribute(sheerHeights(positions), 1));
     // Plating coordinates: metres along the hull and up its side, in plate tiles.
     const uvs = new Float32Array((src.length / 3) * 2);
     for (let i = 0, j = 0; i < src.length; i += 3, j += 2) {
@@ -2631,6 +2822,7 @@ export class LabRenderer implements LabRendererApi {
     u.uUnderwater!.value = this.underwater ? 1 : 0;
     if (!this.underwater || !this.env) {
       this.post.setUnderwater(null);
+      this.setUnderwaterShadow(null);
       return;
     }
     const optics = waterOptics(this.env.waterType);
@@ -2663,16 +2855,49 @@ export class LabRenderer implements LabRendererApi {
               optics.attenuation[1],
             )
           : null;
+      // The hull's shadow along the refracted sun carves the rays and darkens the caustics.
+      const extras = underwaterExtras(this.quality, this.cinematic, true);
+      const size = extras.shadow;
+      let shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null = null;
+      if (size > 0 && rays && rays.strength > 0) {
+        this.hullShadow ??= new HullShadow(size);
+        this.hullShadow.setSize(size);
+        this.sunTravel.fromArray(rays.dir);
+        this.hullShadow.render(this.renderer, this.scene, this.camera.position, this.sunTravel);
+        shadow = { texture: this.hullShadow.texture, matrix: this.hullShadow.matrix };
+      }
+      this.setUnderwaterShadow(shadow);
       this.post.setUnderwater({
         kd: optics.attenuation,
         inscatter: ins,
         depth: this.stats.cameraDepth,
         rays,
+        raySteps: godRaySteps(this.quality, this.cinematic),
+        shadow,
+        ao: extras.ao,
+        dof: extras.dof,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.
       this.fog.density = fallbackFogDensity(optics.attenuation);
       this.post.setUnderwater(null);
+      this.setUnderwaterShadow(null);
+    }
+  }
+
+  /** Point the scenery and hull caustics at this frame's hull shadow, or switch the test off. */
+  private setUnderwaterShadow(
+    shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null,
+  ): void {
+    this.underwaterScenery.setShadow(shadow);
+    this.marineLife.setShadow(shadow !== null);
+    const on = shadow !== null;
+    if (on === this.uwShadowOn) return;
+    this.uwShadowOn = on;
+    for (const view of this.vessels.values()) {
+      for (const mat of view.materials) {
+        if (mat.userData.hullFouling === true) setUnderwaterShadow(mat, on);
+      }
     }
   }
 
@@ -2751,4 +2976,19 @@ export class LabRenderer implements LabRendererApi {
     );
     this.camera.lookAt(target);
   }
+}
+
+/**
+ * One geometry from several boxes in the same frame. Rounded and plain boxes differ in whether
+ * they are indexed, so a mixed set is merged unindexed. The inputs are disposed.
+ */
+export function mergeBoxes(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  if (geos.length === 1) return geos[0]!;
+  const indexed = geos.every((g) => g.index !== null);
+  const parts = indexed ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  for (const g of parts) g.clearGroups();
+  const merged = mergeGeometries(parts, false);
+  for (const g of new Set([...geos, ...parts])) g.dispose();
+  if (!merged) throw new Error('vessel boxes could not be merged');
+  return merged;
 }

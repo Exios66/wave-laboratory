@@ -1,3 +1,15 @@
+import {
+  FINE_NEAR,
+  FINE_TILE_C,
+  FINE_TILE_D,
+  FINE_WIND,
+  SPARKLE_FOOT,
+  SPARKLE_SUN,
+} from './heroWater';
+
+/** A GLSL float literal. */
+const glf = (v: number): string => v.toFixed(4);
+
 /**
  * GLSL for the GPU ocean. Three.js compiles these as GLSL 3 and maps `gl_FragColor` /
  * `varying` for us. The FFT passes are a line-by-line port of `ifftPasses.ts`.
@@ -692,8 +704,16 @@ const float DETAIL_RANGE = 4.0;
 // Ripple tiles of the two detail octaves [m].
 const float DETAIL_TILE_A = 5.3;
 const float DETAIL_TILE_B = 1.37;
+#ifdef HERO_WATER
+const float FINE_TILE_C = ${glf(FINE_TILE_C)};
+const float FINE_TILE_D = ${glf(FINE_TILE_D)};
+#endif
 // Foam texture tiles [m].
 const float FOAM_TILE_A = 11.0;
+#ifdef HERO_WATER
+// Height of the foam's relief [m] (lace walls over the bubble hollows).
+const float FOAM_RELIEF = 0.02;
+#endif
 const float FOAM_TILE_B = 2.3;
 
 vec3 ramp5(float u, vec3 a, vec3 b, vec3 c, vec3 d, vec3 e) {
@@ -764,6 +784,43 @@ float hullContactFoam(vec2 p, int i, float L, float B, float contact) {
   return clamp(max(collar, max(0.7 * cushion, 0.85 * crest)) * contact, 0.0, 1.0);
 }
 
+#ifdef HERO_WATER
+// The bow-wave crest of hullContactFoam, lifted: its outer face tilts the normal away from the
+// hull, so the crest catches the light (bowWaveLift in scene/wakes.ts). Normals only, no
+// displacement; computed only inside a vessel's wake box. Returns a slope in label (x, y).
+vec2 bowWaveTilt(vec2 p) {
+  vec2 tilt = vec2(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (float(i) + 0.5 > uWakeCount) break;
+    vec4 box = uWakeBox[i];
+    if (p.x < box.x || p.y < box.y || p.x > box.z || p.y > box.w) continue;
+    vec4 ship = uWakeShip[i];
+    if (ship.z < 0.01) continue;
+    vec4 h0 = texelFetch(uWakeTex, ivec2(0, 2 * i), 0);
+    vec4 h1 = texelFetch(uWakeTex, ivec2(1, 2 * i), 0);
+    float u = max(texelFetch(uWakeTex, ivec2(0, 2 * i + 1), 0).x, 0.0);
+    vec2 hd = h1.xy - h0.xy;
+    float hl = max(length(hd), 1.0);
+    float fn = u / sqrt(9.81 * hl);
+    float lift = 0.25 * smoothstep(0.08, 0.3, fn);
+    if (lift <= 0.0) continue;
+    float B = max(ship.y, 1.0);
+    vec2 hdir = hd / hl;
+    vec2 rel = p - h0.xy;
+    float s = dot(rel, hdir);
+    vec2 perp = vec2(hdir.y, -hdir.x);
+    float cr = dot(rel, perp);
+    float hw = hullHalfWidth(s, hl, B);
+    // The same band as the crest's foam in hullContactFoam.
+    float band = (1.0 - smoothstep(0.0, 0.1 * B + 0.3, abs(abs(cr) - (hw + 0.15 * B * fn))))
+      * smoothstep(-0.03 * hl, 0.0, s) * (1.0 - smoothstep(0.15 * hl, 0.25 * hl, s));
+    // Height falls away from the hull on the crest's outer face: a negative slope outward.
+    tilt -= (cr < 0.0 ? -perp : perp) * lift * band * ship.z;
+  }
+  return tilt;
+}
+
+#endif
 // Ship wakes along each hull's recorded track (see render/scene/wakes.ts). Row 2i of uWakeTex
 // holds (x, y, time laid, odometer) in the water frame, bow first; row 2i + 1 the speed then.
 // p is the water-frame label, so the foam rides the orbital motion and drifts with the current.
@@ -1066,7 +1123,31 @@ void main() {
   vec2 ripB = (tb.rg - 0.5) * (2.0 * DETAIL_RANGE) * ampB;
   ripB = mat2(0.96, -0.28, 0.28, 0.96) * ripB;
   rip += ripB;
+#ifdef HERO_WATER
+  // Fine ripples on the near water (fineRippleWeight in ocean/heroWater.ts): a third octave and,
+  // with Cinematic, a fourth, each turned against the last so their tiles never line up. Skipped
+  // (a branch coherent over whole regions) where they would not show.
+  float fineW = smoothstep(${glf(FINE_WIND[0])}, ${glf(FINE_WIND[1])}, uWind)
+    * (1.0 - smoothstep(${glf(FINE_NEAR[0])}, ${glf(FINE_NEAR[1])}, dist));
+  float ampC = 0.035 * rough;
+  if (fineW > 0.0) {
+    vec2 qc = mat2(0.80, 0.60, -0.60, 0.80) * wq / FINE_TILE_C - vec2(uTime * 0.18 / FINE_TILE_C, 0.41);
+    vec2 ripC = (texture(uSurfaceTex, qc).rg - 0.5) * (2.0 * DETAIL_RANGE) * ampC * fineW;
+    rip += mat2(0.80, -0.60, 0.60, 0.80) * ripC;
+  }
+#ifdef HERO_CINEMATIC
+  float ampD = 0.02 * rough;
+  if (fineW > 0.0) {
+    vec2 qd = mat2(0.28, 0.96, -0.96, 0.28) * wq / FINE_TILE_D - vec2(uTime * 0.1 / FINE_TILE_D, 0.73);
+    vec2 ripD = (texture(uSurfaceTex, qd).rg - 0.5) * (2.0 * DETAIL_RANGE) * ampD * fineW;
+    rip += mat2(0.28, -0.96, 0.96, 0.28) * ripD;
+  }
+#endif
+#endif
   vec2 cap = rip.x * wd + rip.y * vec2(-wd.y, wd.x);
+#ifdef HERO_WATER
+  cap += bowWaveTilt(label);
+#endif
   if (uRain > 0.1 && near > 0.0) {
     cap += rainRipples(world, clamp(uRain / 20.0, 0.3, 3.0)) * 0.08 * near * clamp(uRain / 15.0, 0.2, 1.0);
   }
@@ -1088,6 +1169,16 @@ void main() {
   float lodA = log2(footAniso * 256.0 / DETAIL_TILE_A);
   float lodB = log2(footAniso * 256.0 / DETAIL_TILE_B);
   mss += 2.0 * (ampA * ampA * smoothstep(0.8, 5.9, lodA) + ampB * ampB * smoothstep(0.8, 5.9, lodB));
+#ifdef HERO_WATER
+  // The fine octaves resolve part of the capillary floor above: the share they draw comes out
+  // of the roughness, so far water (fineW = 0) keeps exactly the roughness it had.
+  float lodC = log2(footAniso * 256.0 / FINE_TILE_C);
+  mss -= 2.0 * ampC * ampC * fineW * (1.0 - smoothstep(0.8, 5.9, lodC));
+#ifdef HERO_CINEMATIC
+  float lodD = log2(footAniso * 256.0 / FINE_TILE_D);
+  mss -= 2.0 * ampD * ampD * fineW * (1.0 - smoothstep(0.8, 5.9, lodD));
+#endif
+#endif
   // Capped near the largest slope variance measured at sea (Cox and Munk at storm winds).
   float a2 = clamp(mss, 2.0e-4, 0.14);
   float alpha = sqrt(a2);
@@ -1201,15 +1292,22 @@ void main() {
   vec3 Rs = vec3(R.x, max(R.y, 0.0), R.z);
   Rs.y += alpha * 0.6 * (1.0 - Rs.y);
   Rs = normalize(Rs);
-  // One cloud sample for the reflection (a deliberate cost trade-off: the blurred, wave-broken
-  // reflection hides the coarser cloud, and a full march per water fragment is too dear).
-  gCloudOrigin = vThreePos;
-  gCloudOriginSet = 1.0;
-  vec3 skyR = skyColorSteps(Rs, uSunDir, 0.0, min(uCloudSteps, 1.0));
-  gCloudOriginSet = 0.0;
-  skyR = mix(skyR, skyBlurred(Rs, uSunDir), smoothstep(0.08, 0.45, alpha));
+  // Each sky lookup is evaluated only where it carries weight: the sky (one cloud sample, a
+  // deliberate cost trade-off: the blurred, wave-broken reflection hides the coarser cloud, and a
+  // full march per water fragment is too dear) is skipped for rays that only see the next wave,
+  // the blurred one on smooth water.
   vec3 lowSea = mix(horizonColor() * 0.85, refracted, 0.55);
-  vec3 reflection = mix(skyR, lowSea, smoothstep(0.0, 0.25, -R.y));
+  float lowW = smoothstep(0.0, 0.25, -R.y);
+  vec3 skyR = vec3(0.0);
+  if (lowW < 1.0) {
+    float blurW = smoothstep(0.08, 0.45, alpha);
+    gCloudOrigin = vThreePos;
+    gCloudOriginSet = 1.0;
+    skyR = skyColorSteps(Rs, uSunDir, 0.0, min(uCloudSteps, 1.0));
+    gCloudOriginSet = 0.0;
+    if (blurW > 0.0) skyR = mix(skyR, skyBlurred(Rs, uSunDir), blurW);
+  }
+  vec3 reflection = mix(skyR, lowSea, lowW);
   // Ships, islands and structures mirrored in the mean sea level, displaced by the wave normal
   // and fading out as the water gets too rough to hold an image.
   if (uReflOn > 0.5) {
@@ -1275,15 +1373,19 @@ void main() {
     fresh = foamAcc;
   }
   // Streaks: long, narrow, wavy bands along the wind, faded where a pixel spans a band.
-  float alongW = dot(label, uWindDir);
-  float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
-  float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
-  float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+  // Below 16 m/s there are none: skip their four noise lookups (a uniform branch).
+  float streaks = 0.0;
   float bandFade = 1.0 - smoothstep(0.4, 1.2, foot);
-  float streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
-    * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
-    // Streaks come and go along their length instead of running unbroken for kilometres.
-    * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  if (uWind > 16.0 && bandFade > 0.0) {
+    float alongW = dot(label, uWindDir);
+    float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
+    float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
+    float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+    streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
+      * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
+      // Streaks come and go along their length instead of running unbroken for kilometres.
+      * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  }
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);
@@ -1314,6 +1416,37 @@ void main() {
   vec3 spec = glint * sunSpec + moonCol * moonSpec;
   col += spec * (1.0 - foam);
 
+#ifdef HERO_WATER
+  // Foam as a material. Its lace and body give it relief: a normal of its own (a surface
+  // gradient of the foam height through screen derivatives), lit on the sun side and dark in the
+  // hollows between bubbles. Fresh foam glints where its wet walls face the sun, and thin foam
+  // lets the water's colour through. All of it fades to the plain mean as the texture filters
+  // away with distance. The sun term already carries the hull shadow (sunE).
+  float fh = lace * 0.6 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4;
+  float reliefOn = 1.0 - texFar;
+  vec3 dpdx = dFdx(vThreePos);
+  vec3 dpdy = dFdy(vThreePos);
+  vec3 r1 = cross(dpdy, N);
+  vec3 r2 = cross(N, dpdx);
+  float det = dot(dpdx, r1);
+  vec3 fgrad = sign(det) * (dFdx(fh) * r1 + dFdy(fh) * r2) / max(abs(det), 1.0e-8);
+  vec3 Nf = normalize(N - fgrad * FOAM_RELIEF * reliefOn);
+  float wrap = clamp((dot(Nf, L) + 0.3) / 1.3, 0.0, 1.0);
+  float foamAo = mix(mix(0.55, 1.0, smoothstep(0.15, 0.6, fh)), 1.0, texFar);
+  vec3 foamAlb = mix(srgbToLinear(vec3(0.90, 0.94, 0.96)), scatter * 6.0,
+    (1.0 - smoothstep(0.15, 0.5, foam)) * 0.5);
+  vec3 foamCol = foamAlb * foamAo
+    * ((sunE * sunCol * wrap + moonE * moonCol * clamp((dot(Nf, uMoonDir) + 0.3) / 1.3, 0.0, 1.0)) / PI
+      + ambient * (1.3 + 0.4 * Nf.y) + vec3(uFlash * 0.5));
+  col = mix(col, foamCol, foam * 0.95);
+  // Wet glints on fresh foam (sparkleGain in ocean/heroWater.ts).
+  float sparkleK = smoothstep(${glf(SPARKLE_SUN[0])}, ${glf(SPARKLE_SUN[1])}, L.y)
+    * (1.0 - smoothstep(${glf(SPARKLE_FOOT[0])}, ${glf(SPARKLE_FOOT[1])}, foot));
+  if (sparkleK > 0.0 && fresh > 0.0) {
+    float sparkle = ggx(Nf, V, L, 0.002) * sunE * sunVis * fresh * step(0.75, lace) * sparkleK;
+    col += glint * softCap(sparkle * uSunHdr, 1.0 + (uSunHdr - 1.0) * 1.5) * foam;
+  }
+#else
   // Foam is a rough white scatterer lit by the sun (softened Lambert) and the sky: at night only
   // a faint grey, not a glowing band.
   float wrap = clamp((dot(N, L) + 0.3) / 1.3, 0.0, 1.0);
@@ -1321,6 +1454,7 @@ void main() {
     * ((sunE * sunCol * wrap + moonE * moonCol * clamp((dot(N, uMoonDir) + 0.3) / 1.3, 0.0, 1.0)) / PI
       + ambient * (1.3 + 0.4 * N.y) + vec3(uFlash * 0.5));
   col = mix(col, foamCol, foam * 0.95);
+#endif
 
   if (uOverlay > 0.5 && uOverlay < 1.5) {
     float u = clamp(vEta / max(0.25, uHs * 0.75) * 0.5 + 0.5, 0.0, 1.0);
@@ -1605,12 +1739,24 @@ void main() {
   vDir = dot(d, d) > 1e-12 ? normalize(d) : vec2(1.0, 0.0);
   vStretch = clamp(length(v) * 0.05 - 0.2, 0.0, 2.5);
   float size = aMisc.y * (1.0 + uGrowth * u) * (1.0 + 0.8 * vStretch);
+#ifdef MIST
+  gl_PointSize = clamp(size * uPixelScale / max(-mv.z, 0.5), 1.0, 256.0);
+#else
   gl_PointSize = clamp(size * uPixelScale / max(-mv.z, 0.5), 1.0, 64.0);
+#endif
   vAlpha = uAlpha * min(1.0, u * 8.0) * (1.0 - u) * (1.0 - u);
   // Forward scattering: droplets glow when the sun is behind them, never past the bloom threshold.
   vec3 view = normalize(p - cameraPosition);
   float fs = pow(max(dot(view, uSunDir), 0.0), 4.0);
+#ifdef MIST
+  // Mist: Henyey-Greenstein forward scattering (g = 0.7), normalised to its peak (mistGlow in
+  // scene/particles.ts), so it glows toward the sun and stays under the bloom threshold.
+  float cosSun = dot(view, uSunDir);
+  float hgK = 1.0 + 0.49 - 1.4 * cosSun;
+  vLit = 0.8 + 0.9 * (0.027 / (hgK * sqrt(hgK))) * uSunK;
+#else
   vLit = 0.82 + 0.28 * fs * uSunK;
+#endif
   gl_Position = clip;
 }
 `;
@@ -1630,10 +1776,16 @@ void main() {
   vec2 c = (gl_PointCoord - 0.5) * 2.0;
   c.y = -c.y;
   vec2 q = vec2(dot(c, vDir), dot(c, vec2(-vDir.y, vDir.x)));
+#ifdef MIST
+  float r = dot(c, c);
+  if (r > 1.0) discard;
+  float soft = (1.0 - r) * (1.0 - r);
+#else
   q.y *= 1.0 + 0.8 * vStretch;
   float r = dot(q, q);
   if (r > 1.0) discard;
   float soft = (1.0 - r) * sqrt(1.0 - r);
+#endif
   // Soft particles: fade out over the last 0.8 m in front of whatever the prepass drew (hulls,
   // islands) instead of being cut off along a hard line.
   if (uSoft > 0.5) {

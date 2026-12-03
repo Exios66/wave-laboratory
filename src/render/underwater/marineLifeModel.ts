@@ -239,14 +239,17 @@ export interface MarinePlan {
  * each species filled up to its cap for the tier. Reef sites are supplied by the caller (the
  * scenery layer owns the site list); open-water schools come from the hash grid. Camera
  * coordinates are in meters, with x east and y north. Schools exactly at the range are included.
+ * `cinematic` doubles every school and every cap (still one draw call per species).
  */
 export function planMarineLife(
   camX: number,
   camY: number,
   tier: SceneryTier,
   reefSites: readonly ReefSite[],
+  cinematic = false,
 ): MarinePlan {
   const caps = MARINE_BUDGET[tier].caps;
+  const k = cinematic ? 2 : 1;
   const cand: { s: SchoolSpec; d: number }[] = [];
   const reach = MARINE_RANGE + MARINE_CELL;
   const ix0 = Math.floor((camX - reach) / MARINE_CELL);
@@ -276,9 +279,9 @@ export function planMarineLife(
   };
   const schools: SchoolSpec[] = [];
   for (const { s } of cand) {
-    const room = (caps[s.species] ?? 0) - totals[s.species];
+    const room = k * (caps[s.species] ?? 0) - totals[s.species];
     if (room <= 0) continue;
-    const count = Math.min(room, s.count);
+    const count = Math.min(room, k * s.count);
     totals[s.species] += count;
     schools.push(count === s.count ? s : { ...s, count });
   }

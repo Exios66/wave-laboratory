@@ -26,6 +26,8 @@ export interface PostSettings {
   taa: boolean;
   /** Rain and spray drops on the lens in storms (never on the lite tier). */
   lens: boolean;
+  /** Cinematic underwater rendering (resolved: only at Ultra). */
+  cinematic: boolean;
   /** Sun shafts through broken cloud and past rigging (never on the lite tier). */
   shafts: boolean;
 }
@@ -36,6 +38,7 @@ export const DEFAULT_POST: PostSettings = {
   vignette: false,
   taa: false,
   lens: false,
+  cinematic: false,
   shafts: false,
 };
 
