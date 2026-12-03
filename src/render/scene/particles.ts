@@ -146,6 +146,19 @@ export const MIST_BUDGET: Readonly<Record<OceanQuality, number>> = {
 };
 
 /**
+ * Spray and mist capacities for a quality, given its base spray budget: both doubled on Ultra
+ * with Cinematic, as given everywhere else.
+ */
+export function sprayBudget(
+  spray: number,
+  quality: OceanQuality,
+  cinematic: boolean,
+): { spray: number; mist: number } {
+  const k = quality === 'ultra' && cinematic ? 2 : 1;
+  return { spray: spray * k, mist: MIST_BUDGET[quality] * k };
+}
+
+/**
  * Mist puffs to emit with a burst of `kind` and `intensity` (0–1): none for a weak burst or
  * without a mist budget, at most 6, most after a slam.
  */
