@@ -96,6 +96,7 @@ describe('display preferences', () => {
       taa: 'auto',
       lensDroplets: true,
       frameCap: 'auto',
+      cinematic: false,
     });
   });
 
@@ -108,6 +109,7 @@ describe('display preferences', () => {
       taa: 'auto',
       lensDroplets: true,
       frameCap: 'auto',
+      cinematic: false,
     });
     expect(JSON.parse(saved.get('wave-lab:display')!)).toEqual(lab().display);
     expect(readDisplay()).toEqual(lab().display);
@@ -123,6 +125,7 @@ describe('display preferences', () => {
       taa: 'auto',
       lensDroplets: true,
       frameCap: 'auto',
+      cinematic: false,
     });
     saved.set('wave-lab:display', JSON.stringify({ bloom: 7, grain: true }));
     expect(readDisplay()).toEqual({
@@ -132,6 +135,7 @@ describe('display preferences', () => {
       taa: 'auto',
       lensDroplets: true,
       frameCap: 'auto',
+      cinematic: false,
     });
   });
 });

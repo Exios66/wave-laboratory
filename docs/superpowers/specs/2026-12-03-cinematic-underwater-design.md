@@ -108,7 +108,7 @@ The owner chose to reconcile the two like this (their decision):
     counts.
   - The owner checks real frame rates on their own machine.
 - **Visual checks:** each piece is verified with before/after screenshots at three fixed views.
-  *(My call.)*
+  _(My call.)_
   - **Scene:** the app's default experiment (the feeder container ship over the home reef,
     `HOME_REEF` at the origin, 8–14 m crest), with ambience `startHour: 15`.
   - **Settings:** loaded with `?gfx=full` (SwiftShader otherwise caps to Low) and performance mode
@@ -141,17 +141,17 @@ The owner chose to reconcile the two like this (their decision):
 Tier names: **H** = High, **U** = Ultra, **C** = Cinematic, a flag on top of Ultra. Unless a piece
 says otherwise, H and U behave the same (both are the `full` scenery tier).
 
-| # | Piece | On | What it adds |
-|---|-------|----|--------------|
-| 1 | Cinematic setting | C | A display preference, off by default. See "Cinematic setting". |
-| 2 | Seabed material | H, U, C | In the seabed's shader, from world xz with no textures: (a) sand ripples, value-noise ridges running across the swell direction (the experiment's dominant wave direction), so their wavelength and look follow the sea state; (b) grain at a few cm and colour variation over metres; (c) darker, rougher patches near rocks and plants. Rock and coral get a detail normal from 3D noise. |
-| 3 | Plants | H, U, C | Per-blade hue and brightness variation; a darker midrib; back-lit translucency, a transmission term toward the refracted sun direction, so blades glow green-gold with the light behind them. |
-| 4 | Hull bottom from below | H, U, C | On the vessel hull shader (`src/render/vessel/weathering.ts`), only below the waterline: a band of light green-brown slime up to about 1.5 m below the waterline, fine speckle, and caustics on the bottom paint. Visible from above too, faintly through the water; that's correct. |
-| 5 | Hull-shadowed god rays | H, U, C | While submerged, render a **hull-only** shadow depth map (vessel meshes only; 1024 on High, 2048 on Ultra and Cinematic) aimed along the **refracted** sun direction and centred on the camera. `UnderwaterPass` samples it at each ray-march step so the hull carves dark shafts. The same map masks the **caustics** on the seabed, plants and fish (caustics are the direct sun underwater), so the sand under the hull goes dark too. Steps per tier are the builder's call (rough guide: H 12, U 20, C 32). God rays already run on High; this piece adds the shadowing and tunes their look. *(My call, after the review found the existing map is off underwater.)* |
-| 6 | Lit particles | H, U, C | Marine snow gets per-particle size and brightness, a sparkle where a particle sits inside a lit shaft (the same shaft term as piece 5), and soft round sprites. |
-| 7 | Ambient occlusion underwater | U, C | A half-resolution screen-space AO pass (SAO or GTAO style), only while submerged, blurred so it doesn't crawl without TAA. |
-| 8 | Fish | H, U, C | Switch from Lambert to a lit material with countershading (dark back, pale belly by local normal), caustics from the shared patch, and slight specular. Keep one draw call per species. |
-| 9 | Cinematic extras | C | Depth-of-field (bokeh) focused on what's at screen centre, ramping in over about 0.3 s; plant and fish counts doubled; more god-ray steps; render scale pinned at 1.0. |
+| #   | Piece                        | On      | What it adds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --- | ---------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Cinematic setting            | C       | A display preference, off by default. See "Cinematic setting".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 2   | Seabed material              | H, U, C | In the seabed's shader, from world xz with no textures: (a) sand ripples, value-noise ridges running across the swell direction (the experiment's dominant wave direction), so their wavelength and look follow the sea state; (b) grain at a few cm and colour variation over metres; (c) darker, rougher patches near rocks and plants. Rock and coral get a detail normal from 3D noise.                                                                                                                                                                                                                                                                                |
+| 3   | Plants                       | H, U, C | Per-blade hue and brightness variation; a darker midrib; back-lit translucency, a transmission term toward the refracted sun direction, so blades glow green-gold with the light behind them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 4   | Hull bottom from below       | H, U, C | On the vessel hull shader (`src/render/vessel/weathering.ts`), only below the waterline: a band of light green-brown slime up to about 1.5 m below the waterline, fine speckle, and caustics on the bottom paint. Visible from above too, faintly through the water; that's correct.                                                                                                                                                                                                                                                                                                                                                                                       |
+| 5   | Hull-shadowed god rays       | H, U, C | While submerged, render a **hull-only** shadow depth map (vessel meshes only; 1024 on High, 2048 on Ultra and Cinematic) aimed along the **refracted** sun direction and centred on the camera. `UnderwaterPass` samples it at each ray-march step so the hull carves dark shafts. The same map masks the **caustics** on the seabed, plants and fish (caustics are the direct sun underwater), so the sand under the hull goes dark too. Steps per tier are the builder's call (rough guide: H 12, U 20, C 32). God rays already run on High; this piece adds the shadowing and tunes their look. _(My call, after the review found the existing map is off underwater.)_ |
+| 6   | Lit particles                | H, U, C | Marine snow gets per-particle size and brightness, a sparkle where a particle sits inside a lit shaft (the same shaft term as piece 5), and soft round sprites.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 7   | Ambient occlusion underwater | U, C    | A half-resolution screen-space AO pass (SAO or GTAO style), only while submerged, blurred so it doesn't crawl without TAA.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 8   | Fish                         | H, U, C | Switch from Lambert to a lit material with countershading (dark back, pale belly by local normal), caustics from the shared patch, and slight specular. Keep one draw call per species.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 9   | Cinematic extras             | C       | Depth-of-field (bokeh) focused on what's at screen centre, ramping in over about 0.3 s; plant and fish counts doubled; more god-ray steps; render scale pinned at 1.0.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Low and Medium get none of the above. Their shaders and draw counts must be unchanged, and the
 budget tests should assert it.
@@ -165,10 +165,10 @@ budget tests should assert it.
 - **When it applies:** whenever the **resolved** quality (`effectiveQuality()`) is Ultra. That
   includes Ultra picked by hand on a device whose automatic cap is lower: that user has already
   chosen the cost. Otherwise the toggle shows as unavailable with the reason "Needs Ultra graphics",
-  and a saved `true` is ignored (not cleared). *(My call.)*
+  and a saved `true` is ignored (not cleared). _(My call.)_
 - **Scope in this project:** Cinematic changes **only the submerged view**. Above water it does
   nothing, so the zero-cost-when-surfaced test must also pass with Cinematic on. The surface and
-  ship projects will decide later what Cinematic adds above water. *(My call.)*
+  ship projects will decide later what Cinematic adds above water. _(My call.)_
 - **UI:** a toggle under the existing graphics setting in Settings. Suggested label "Cinematic
   (for screenshots: slow)", with help text saying it can drop to 20–30 fps.
 - **Old saves:** settings without the field read as `false`, via `sanitizeDisplay`, with a test.
@@ -197,6 +197,7 @@ budget tests should assert it.
 procedural.
 
 **What:**
+
 1. Model a small hero set in Blender (a few coral heads, rocks, a kelp frond), rendered or baked
    headless on Modal GPUs using the owner's free credits.
 2. Export as compressed GLB with baked normal and AO maps.
@@ -204,6 +205,7 @@ procedural.
    `check-models`).
 
 **Needs:**
+
 - the owner's Modal token, entered through the environment's secure credential form, never in chat
 - network access to Modal's API host
 - a decision on raising the 300 kB per-model limit for these assets

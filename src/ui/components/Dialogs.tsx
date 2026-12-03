@@ -1,6 +1,8 @@
 import { PRESETS, presetExperiment } from '../../schema/presets';
 import {
+  cinematicAvailable,
   detectDeviceProfile,
+  effectiveQuality,
   type BloomPreference,
   PERFORMANCE_LABELS,
   PERFORMANCE_MODES,
@@ -142,6 +144,11 @@ function SettingsContent() {
   const theme = useLab((s) => s.theme);
   const performance = useLab((s) => s.performance);
   const frameCap = useLab((s) => s.display.frameCap);
+  const cinematic = useLab((s) => s.display.cinematic);
+  const requested = useLab((s) => s.experiment.quality);
+  const canCinematic = cinematicAvailable(
+    effectiveQuality(requested, performance, detectDeviceProfile()),
+  );
   const lab = useLab.getState;
   return (
     <>
@@ -161,6 +168,17 @@ function SettingsContent() {
         options={PERFORMANCE_MODES.map((m) => ({ value: m, label: PERFORMANCE_LABELS[m] }))}
         onChange={(v) => lab().setPerformance(v)}
         hint={`Detected: ${detectDeviceProfile().description}. Higher levels draw a denser sea, finer ripples and more rain and spray at a higher resolution. The physics is identical at every level.`}
+      />
+      <Switch
+        label="Cinematic (for screenshots: slow)"
+        checked={cinematic && canCinematic}
+        disabled={!canCinematic}
+        onChange={(v) => lab().setDisplay({ cinematic: v })}
+        hint={
+          canCinematic
+            ? 'Richer underwater light and depth of field. Can drop to 20–30 fps.'
+            : 'Needs Ultra graphics'
+        }
       />
       <SelectField<FrameCap>
         label="Frame rate limit"

@@ -259,9 +259,11 @@ interface SwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   hint?: string;
+  /** Shown but not operable (the hint says why). */
+  disabled?: boolean;
 }
 
-export function Switch({ label, checked, onChange, hint }: SwitchProps) {
+export function Switch({ label, checked, onChange, hint, disabled }: SwitchProps) {
   const id = useId();
   return (
     <div className="field">
@@ -271,6 +273,7 @@ export function Switch({ label, checked, onChange, hint }: SwitchProps) {
         className="switch"
         aria-checked={checked}
         aria-describedby={hint ? `${id}-hint` : undefined}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
       >
         <span className="switch__track" aria-hidden="true">

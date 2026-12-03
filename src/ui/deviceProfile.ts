@@ -231,6 +231,11 @@ export interface DisplaySettings {
   lensDroplets: boolean;
   /** Frame-rate limit; `auto` caps to 30 fps on battery. */
   frameCap: FrameCap;
+  /**
+   * Cinematic underwater rendering (depth of field, denser life, richer light): for screenshots,
+   * slow. Applies only while graphics run at Ultra (`cinematicAvailable`).
+   */
+  cinematic: boolean;
 }
 
 export const DEFAULT_DISPLAY: DisplaySettings = {
@@ -240,6 +245,7 @@ export const DEFAULT_DISPLAY: DisplaySettings = {
   taa: 'auto',
   lensDroplets: true,
   frameCap: 'auto',
+  cinematic: false,
 };
 
 function preference(v: unknown, fallback: BloomPreference): BloomPreference {
@@ -262,7 +268,22 @@ export function sanitizeDisplay(raw: unknown): DisplaySettings {
     frameCap: (FRAME_CAPS as readonly unknown[]).includes(r.frameCap)
       ? (r.frameCap as FrameCap)
       : d.frameCap,
+    // Settings saved before the cinematic mode existed have no key: they read as off.
+    cinematic: r.cinematic === true,
   };
+}
+
+/** Whether the Cinematic setting can take effect at this resolved quality. */
+export function cinematicAvailable(quality: OceanQuality): boolean {
+  return quality === 'ultra';
+}
+
+/**
+ * Lowest render scale the dynamic-resolution governor may choose: full resolution while a
+ * cinematic underwater shot is framed (`pinned`), the budget's floor otherwise.
+ */
+export function renderScaleFloor(budgetMin: number, pinned: boolean): number {
+  return pinned ? 1 : budgetMin;
 }
 
 /** What the renderer should draw: resolves bloom and TAA `auto` against the device and quality. */
@@ -283,5 +304,6 @@ export function resolvePostSettings(
     vignette: display.vignette,
     taa: resolve(display.taa),
     lens: display.lensDroplets,
+    cinematic: display.cinematic && cinematicAvailable(quality),
   };
 }

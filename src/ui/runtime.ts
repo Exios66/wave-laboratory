@@ -15,6 +15,7 @@ import {
   effectiveQuality,
   resolvePostSettings,
   graphicsBudget,
+  renderScaleFloor,
   ResolutionGovernor,
 } from './deviceProfile';
 import { FramePacer, governorTarget, resolveFrameCap, watchBattery } from './framePacer';
@@ -44,6 +45,8 @@ export class LabRuntime {
   private readonly healthNotices = new HealthNotifier();
   private canvas: HTMLCanvasElement | null = null;
   private visualQuality: string | null = null;
+  /** Render scale held at 1 for a cinematic underwater shot. */
+  private scalePinned = false;
   /** Smoothed time the picture is drawn at. Physics frames arrive in bursts; this glides. */
   private displayT = 0;
   private simT = 0;
@@ -177,7 +180,7 @@ export class LabRuntime {
     const budget = graphicsBudget(useLab.getState().performance, detectDeviceProfile());
     const g = this.governor;
     g.maxScale = 1;
-    g.minScale = budget.minScale;
+    g.minScale = renderScaleFloor(budget.minScale, this.scalePinned);
     g.targetFps = governorTarget(budget.targetFps, this.frameCap());
     g.scale = Math.min(Math.max(g.scale, g.minScale), g.maxScale);
     useLab.getState().setRenderScale(g.scale);
@@ -318,6 +321,15 @@ export class LabRuntime {
     // Hidden tab, or the 3D view scrolled or folded out of sight: the simulation keeps running,
     // but nothing is drawn (and the governor is not fed frames it never drew).
     if (document.hidden || !this.viewVisible) return;
+    // A cinematic underwater shot holds full resolution; the pin lifts on surfacing.
+    const pinned =
+      !!this.renderer?.stats.underwater &&
+      resolvePostSettings(s.display, this.targetQuality(), detectDeviceProfile()).cinematic;
+    if (pinned !== this.scalePinned) {
+      this.scalePinned = pinned;
+      this.configureGovernor();
+      if (this.canvas) this.resize(this.canvas);
+    }
     if (this.renderer && this.governor.frame(wall) && this.canvas) {
       this.resize(this.canvas);
       s.setRenderScale(this.governor.scale);

@@ -115,6 +115,8 @@ export interface SceneryFrame {
   waterType?: WaterType;
   /** Scenery performance tier ('full' | 'mid' | 'lite'). */
   tier?: SceneryTier;
+  /** Cinematic underwater rendering is on (resolved: only at Ultra). */
+  cinematic?: boolean;
   /** Whether opt-in hostiles (pirates and recon passes) are enabled. */
   hostiles?: boolean;
 }

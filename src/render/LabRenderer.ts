@@ -830,6 +830,7 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setPost(settings: PostSettings): void {
+    this.cinematic = settings.cinematic;
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
     this.ocean.uniforms.uSunHdr!.value = this.post.bloomOn ? SUN_HDR : 1;
@@ -1056,6 +1057,9 @@ export class LabRenderer implements LabRendererApi {
   }
 
   /** Scenery performance tier for the current quality. */
+  /** Cinematic underwater rendering (resolved by the UI: only at Ultra). */
+  private cinematic = false;
+
   private get sceneryTier(): SceneryTier {
     return this.quality === 'low' ? 'lite' : this.quality === 'medium' ? 'mid' : 'full';
   }
@@ -1838,6 +1842,7 @@ export class LabRenderer implements LabRendererApi {
       waterDepth: this.env?.depth,
       islands: this.ambience.islands,
       tier: this.sceneryTier,
+      cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
     };
     for (const layer of this.layers) layer.update(frame);

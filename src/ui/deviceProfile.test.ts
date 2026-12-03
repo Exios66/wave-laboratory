@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cinematicAvailable,
   DEFAULT_DISPLAY,
   effectiveQuality,
+  renderScaleFloor,
   parsePerformanceMode,
   resolvePostSettings,
   ResolutionGovernor,
@@ -97,6 +99,7 @@ describe('resolvePostSettings', () => {
       taa: 'off' as const,
       lensDroplets: false,
       frameCap: '30' as const,
+      cinematic: false,
     };
     expect(resolvePostSettings(on, 'low', desktop)).toEqual({
       bloom: false,
@@ -104,6 +107,7 @@ describe('resolvePostSettings', () => {
       vignette: true,
       taa: false,
       lens: false,
+      cinematic: false,
     });
   });
   it('turns temporal antialiasing on in auto exactly where bloom is', () => {
@@ -139,6 +143,7 @@ describe('sanitizeDisplay', () => {
         taa: 'off',
         lensDroplets: false,
         frameCap: '60',
+        cinematic: true,
       }),
     ).toEqual({
       bloom: 'off',
@@ -147,6 +152,7 @@ describe('sanitizeDisplay', () => {
       taa: 'off',
       lensDroplets: false,
       frameCap: '60',
+      cinematic: true,
     });
   });
   it('reads settings saved before temporal antialiasing existed as auto', () => {
@@ -176,5 +182,30 @@ describe('wet lens setting', () => {
         mobile: false,
       }).lens,
     ).toBe(false);
+  });
+});
+
+describe('cinematic setting', () => {
+  it('reads old display settings as not cinematic', () => {
+    expect(sanitizeDisplay({ bloom: 'on' }).cinematic).toBe(false);
+    expect(sanitizeDisplay({ cinematic: 'yes' }).cinematic).toBe(false);
+    expect(sanitizeDisplay({ cinematic: true }).cinematic).toBe(true);
+    expect(DEFAULT_DISPLAY.cinematic).toBe(false);
+  });
+
+  it('resolves cinematic only at ultra', () => {
+    const d = { ...DEFAULT_DISPLAY, cinematic: true };
+    const gpu = { software: false, mobile: false };
+    expect(resolvePostSettings(d, 'ultra', gpu).cinematic).toBe(true);
+    expect(resolvePostSettings(d, 'high', gpu).cinematic).toBe(false);
+    expect(resolvePostSettings(DEFAULT_DISPLAY, 'ultra', gpu).cinematic).toBe(false);
+    expect(cinematicAvailable('ultra')).toBe(true);
+    expect(cinematicAvailable('high')).toBe(false);
+    expect(cinematicAvailable('medium')).toBe(false);
+  });
+
+  it('pins the render scale only while cinematic underwater', () => {
+    expect(renderScaleFloor(0.5, true)).toBe(1);
+    expect(renderScaleFloor(0.5, false)).toBe(0.5);
   });
 });

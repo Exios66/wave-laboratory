@@ -28,7 +28,7 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import type { PostSettings } from '../api';
+import { DEFAULT_POST, type PostSettings } from '../api';
 import { UnderwaterPass, type UnderwaterParams } from '../underwater/UnderwaterPass';
 import { jitterOffset } from './taa';
 import { LensPass } from './LensPass';
@@ -111,13 +111,7 @@ export class PostStack {
   private lensDrops: readonly Droplet[] = [];
   private readonly sceneDone = new MarkerPass();
   private underwater: UnderwaterParams | null = null;
-  private settings: PostSettings = {
-    bloom: false,
-    grain: false,
-    vignette: false,
-    taa: false,
-    lens: false,
-  };
+  private settings: PostSettings = { ...DEFAULT_POST };
   private taaAllowed = true;
   private taaFrame = 0;
   private jittered = false;

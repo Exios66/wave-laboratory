@@ -5,6 +5,7 @@
 **Goal:** Make the Underwater camera read like an offline render on High and Ultra, with an opt-in Cinematic setting above Ultra, leaving Low/Medium and the surfaced view untouched.
 
 **Architecture:**
+
 - Every new effect is a shader **define** switched on per tier, so Low/Medium programs stay
   byte-identical.
 - Material detail goes into the existing `patchUnderwaterMaterial` patch and the hull's
@@ -30,6 +31,7 @@ vitest, Playwright under SwiftShader.
   - Cinematic unlimited
 
   Over a limit: fewer samples, or move the piece up a tier.
+
 - Entry chunk stays under 520 kB (`pnpm run check-bundle`). No new texture or model files.
 - Physics untouched. Scenery reads `SceneryFrame` only (`docs/AMBIENCE.md` rule 1).
 - Cinematic is active only when resolved quality (`effectiveQuality()`) is `ultra`. Unavailable
@@ -45,28 +47,30 @@ vitest, Playwright under SwiftShader.
 ## Review Focus
 
 1. **Tier switching while submerged** (Ultra → Medium in Settings): all detail defines come off and
-   programs recompile, with no stale shadow map or AO pass left running. *Test: Task 2 Step 1,
-   Task 5 Step 1.*
+   programs recompile, with no stale shadow map or AO pass left running. _Test: Task 2 Step 1,
+   Task 5 Step 1._
 2. **Night and dusk underwater:** sparkle, translucency and shadowed shafts scale to zero with
-   `daylight`, never glowing in the dark (bioluminescence excepted). *Test: Task 3 Step 1, Task 6
-   Step 1.*
+   `daylight`, never glowing in the dark (bioluminescence excepted). _Test: Task 3 Step 1, Task 6
+   Step 1._
 3. **Blue water (no floor):** seabed and plant work costs nothing, and the hull shadow and rays
-   still behave. *Test: Task 5 Step 1.*
+   still behave. _Test: Task 5 Step 1._
 4. **No vessel, or a vessel type with no hull weathering** (Wigley, submarine): the hull shadow
-   renders nothing and fouling does not apply where weathering is off. *Test: Task 4 Step 1,
-   Task 5 Step 1.*
+   renders nothing and fouling does not apply where weathering is off. _Test: Task 4 Step 1,
+   Task 5 Step 1._
 5. **Cinematic on, then quality capped below Ultra** (or leaving the water): the render-scale pin
-   releases and DOF switches off. *Test: Task 1 Step 1, Task 9 Step 1.*
+   releases and DOF switches off. _Test: Task 1 Step 1, Task 9 Step 1._
 
 ---
 
 ### Task 0: Baseline views and benchmark (scratchpad only)
 
 **Files:**
+
 - Create: `$SCRATCH/prof/views.cjs`, `$SCRATCH/prof/bench-uw.cjs`, where `$SCRATCH` is the
   session scratchpad. These are not committed.
 
 **Interfaces:**
+
 - Produces: `node views.cjs <url> <outPrefix> <perf>` writes `<outPrefix>-seabed.png`,
   `-hull.png` and `-kelp.png`. `node bench-uw.cjs <url> <perf>` prints `fps <n>` for the seabed
   view. `<perf>` is `high` or `ultra`.
@@ -80,16 +84,17 @@ vitest, Playwright under SwiftShader.
     half. Kelp: drag down and wheel in toward the nearest kelp.
   - Fix the drag amounts in the script so every run is identical.
 - [ ] **Step 2:** Write `bench-uw.cjs`: the same setup, seabed view, then count RAF frames over 15 s
-  as `prof/bench.cjs` does.
+      as `prof/bench.cjs` does.
 - [ ] **Step 3:** Build the current HEAD to `$SCRATCH/prof/base`, serve it with
-  `vite preview --outDir`, and run both scripts for `high` and `ultra`. Record the fps in
-  `$SCRATCH/prof/baseline.txt`. Expected: six PNGs and two fps lines.
+      `vite preview --outDir`, and run both scripts for `high` and `ultra`. Record the fps in
+      `$SCRATCH/prof/baseline.txt`. Expected: six PNGs and two fps lines.
 
 ---
 
 ### Task 1: Cinematic setting
 
 **Files:**
+
 - Modify: `src/ui/deviceProfile.ts` (`DisplaySettings`, `DEFAULT_DISPLAY`, `sanitizeDisplay`,
   `resolvePostSettings`)
 - Modify: `src/render/api.ts` (`PostSettings`, `DEFAULT_POST`)
@@ -101,6 +106,7 @@ vitest, Playwright under SwiftShader.
 - Test: `src/ui/deviceProfile.test.ts`, `src/ui/store.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `DisplaySettings.cinematic: boolean`, default `false`.
   - `PostSettings.cinematic: boolean`, true only when `display.cinematic && quality === 'ultra'`.
@@ -131,7 +137,7 @@ it('pins the render scale only while cinematic underwater', () => {
 ```
 
 - [ ] **Step 2:** Run `npx vitest run --project unit src/ui/deviceProfile.test.ts`. Expected:
-  FAIL (missing exports or fields).
+      FAIL (missing exports or fields).
 - [ ] **Step 3:** Implement the fields and helpers above.
   - Runtime: keep `private scalePinned = false`. Each `tick`, compute
     `pinned = post.cinematic && renderer.stats.underwater`. On change, call `configureGovernor()`,
@@ -147,12 +153,14 @@ it('pins the render scale only while cinematic underwater', () => {
 ### Task 2: Detail plumbing and the seabed material
 
 **Files:**
+
 - Modify: `src/render/underwater/uwMaterials.ts`
 - Modify: `src/render/underwater/scenery.ts` (pass `surface`, call `setDetail`)
 - Create: `src/render/underwater/ripples.ts`
 - Test: `src/render/underwater/ripples.test.ts`, `src/render/scenery/budget.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `UwUniforms` gains `uUwRipple: { value: THREE.Vector3 }` (x, z direction across the crests,
     wavelength in metres) and `uUwSunTravel: { value: THREE.Vector3 }` (refracted sun travel,
@@ -176,6 +184,7 @@ it('pins the render scale only while cinematic underwater', () => {
   - For tiers `mid` and `lite`, no underwater scenery material has `UW_DETAIL` in `defines`.
   - For `full`, the seabed, plant and hard materials do.
   - Switching `full → mid` removes it again.
+
 - [ ] **Step 2:** Run both tests. Expected: FAIL.
 - [ ] **Step 3:** Implement. Under `#if defined(UW_DETAIL) && defined(UW_SEABED)` in the fragment:
   - Sand ripples: noise-warped `sin` across `uUwRipple.xy` at `uUwRipple.z`, as a normal
@@ -188,24 +197,27 @@ it('pins the render scale only while cinematic underwater', () => {
 
   Each frame, `update` sets `uUwRipple` from `sandRipple(frame.windDirectionDeg, frame.wavePeriod)`
   and `uUwSunTravel` from `refractedSunDirection` (in `seafloor.ts`).
+
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Build, run `views.cjs` for `high` and `ultra` against Task 0, and post the
-  seabed comparison to the owner. Run `bench-uw.cjs`. Record the running totals in
-  `$SCRATCH/prof/budget.txt`.
+      seabed comparison to the owner. Run `bench-uw.cjs`. Record the running totals in
+      `$SCRATCH/prof/budget.txt`.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Give the seabed sand ripples, grain and rock
-  detail" and push.
+      detail" and push.
 
 ---
 
 ### Task 3: Plants
 
 **Files:**
+
 - Modify: `src/render/underwater/uwGeometry.ts` (`buildPlantGeometry` adds the attribute
   `aAcross`, −1 to 1 across each ribbon)
 - Modify: `src/render/underwater/uwMaterials.ts` (the `UW_PLANT` branch)
 - Test: `src/render/underwater/scenery.test.ts`
 
 **Interfaces:**
+
 - Consumes: `uUwSunTravel` and `setUnderwaterDetail` from Task 2.
 - Produces: the plant geometry has `aAcross`.
 
@@ -224,13 +236,14 @@ it('pins the render scale only while cinematic underwater', () => {
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the kelp view comparison. Run the benchmark and update `budget.txt`.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Light the kelp from behind and vary each
-  blade" and push.
+      blade" and push.
 
 ---
 
 ### Task 4: Hull bottom fouling and caustics
 
 **Files:**
+
 - Modify: `src/render/vessel/weathering.ts`
 - Modify: `src/render/underwater/uwMaterials.ts` (export `CAUSTIC_GLSL`)
 - Modify: `src/render/LabRenderer.ts` (`buildVessel` passes the scenery layer's `uniforms`;
@@ -238,6 +251,7 @@ it('pins the render scale only while cinematic underwater', () => {
 - Test: `src/render/vessel/weathering.test.ts`
 
 **Interfaces:**
+
 - Consumes: `UnderwaterSceneryLayer.uniforms` (Task 2).
 - Produces:
   - `applyHullWeathering(mat, waterline, w, deck, uw?: UwUniforms)`.
@@ -258,16 +272,18 @@ it('pins the render scale only while cinematic underwater', () => {
     the branch costs one uniform test above water).
 
   `setQuality` enables fouling for `high` and `ultra`.
+
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the hull view comparison. Run the benchmark and update `budget.txt`.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Foul the hull bottom and let caustics play on
-  it" and push.
+      it" and push.
 
 ---
 
 ### Task 5: Hull-shadowed god rays and caustics
 
 **Files:**
+
 - Create: `src/render/underwater/hullShadow.ts`
 - Modify: `src/render/underwater/UnderwaterPass.ts`
 - Modify: `src/render/underwater/uwMaterials.ts`
@@ -276,6 +292,7 @@ it('pins the render scale only while cinematic underwater', () => {
 - Test: `src/render/underwater/hullShadow.test.ts`, `src/render/scenery/budget.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `HULL_SHADOW_LAYER = 3`. Every vessel hull and superstructure mesh enables this layer in
     `buildVessel`.
@@ -315,21 +332,23 @@ it('pins the render scale only while cinematic underwater', () => {
   - When surfaced or below High, skip the shadow render and remove `UW_SHADOW`.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the hull and seabed comparisons (the shafts and the dark sand under the hull
-  should show). Run the benchmark and update `budget.txt`. If High is over +25% in total, drop High
-  to 512 or 8 steps before moving on.
+      should show). Run the benchmark and update `budget.txt`. If High is over +25% in total, drop High
+      to 512 or 8 steps before moving on.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Let the hull cast its shadow through the god
-  rays and caustics" and push.
+      rays and caustics" and push.
 
 ---
 
 ### Task 6: Lit particles
 
 **Files:**
+
 - Modify: `src/render/underwater/uwParticles.ts`
 - Modify: `src/render/underwater/scenery.ts`
 - Test: `src/render/underwater/scenery.test.ts`
 
 **Interfaces:**
+
 - Consumes: `uUwSunTravel`, plus the shadow uniforms from Task 5.
 - Produces:
   - `MarineParticles.setDetail(on: boolean)` toggles define `UW_PARTICLE_DETAIL`.
@@ -350,19 +369,21 @@ it('pins the render scale only while cinematic underwater', () => {
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the seabed view comparison. Run the benchmark and update `budget.txt`.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Make marine snow sparkle in the shafts" and
-  push.
+      push.
 
 ---
 
 ### Task 7: Underwater ambient occlusion (Ultra, Cinematic)
 
 **Files:**
+
 - Create: `src/render/underwater/UnderwaterAoPass.ts`
 - Modify: `src/render/post/PostStack.ts` (insert before `UnderwaterPass`)
 - Modify: `src/render/LabRenderer.ts`
 - Test: `src/render/underwater/UnderwaterAoPass.test.ts`, `budget.test.ts`
 
 **Interfaces:**
+
 - Consumes: `underwaterExtras(...).ao` (Task 5).
 - Produces:
   - `class UnderwaterAoPass extends Pass`, with:
@@ -380,24 +401,26 @@ it('pins the render scale only while cinematic underwater', () => {
   - `new UnderwaterAoPass(cam)` allocates half-size targets on `setSize(800, 600)`, giving 400×300.
 - [ ] **Step 2:** Run the tests. Expected: FAIL.
 - [ ] **Step 3:** Implement SAO-style sampling with 8 taps and a rotating per-pixel pattern on the
-  half-res depth, then a 4×4 depth-aware blur, then a multiply into the colour. Skip it in the sky,
-  at the far plane.
+      half-res depth, then a 4×4 depth-aware blur, then a multiply into the colour. Skip it in the sky,
+      at the far plane.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the kelp and seabed comparisons for `ultra`. Run the benchmark: Ultra total
-  must stay at most +50%.
+      must stay at most +50%.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Ground the seabed scenery with ambient
-  occlusion on Ultra" and push.
+      occlusion on Ultra" and push.
 
 ---
 
 ### Task 8: Fish
 
 **Files:**
+
 - Modify: `src/render/underwater/marineLife.ts`
 - Modify: `src/render/LabRenderer.ts` (hand it the scenery layer's `uniforms`)
 - Test: `src/render/underwater/marineLife.test.ts`
 
 **Interfaces:**
+
 - Consumes: `UwUniforms` (Task 2), `CAUSTIC_GLSL` (Task 4) and the shadow uniforms (Task 5).
 - Produces: `MarineLifeLayer.setUnderwaterUniforms(u: UwUniforms): void`. On the `full` tier each
   species uses a `MeshStandardMaterial` (roughness 0.45) with the existing wiggle, countershading
@@ -414,13 +437,14 @@ it('pins the render scale only while cinematic underwater', () => {
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post the seabed and kelp comparisons. Run the benchmark and update `budget.txt`.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Light the fish: countershading and caustics"
-  and push.
+      and push.
 
 ---
 
 ### Task 9: Cinematic extras
 
 **Files:**
+
 - Create: `src/render/underwater/UnderwaterDofPass.ts`
 - Modify: `src/render/post/PostStack.ts` (after `UnderwaterPass`)
 - Modify: `src/render/underwater/scenery.ts` (`MAX_PLANTS` becomes 5600; feature counts ×2 when
@@ -433,6 +457,7 @@ it('pins the render scale only while cinematic underwater', () => {
   `budget.test.ts`
 
 **Interfaces:**
+
 - Consumes: `SceneryFrame.cinematic` (Task 1) and `underwaterExtras(...).dof` (Task 5).
 - Produces:
   - `class UnderwaterDofPass extends Pass`, with:
@@ -460,17 +485,17 @@ it('pins the render scale only while cinematic underwater', () => {
   - Ray steps go to 32 via Task 5's `raySteps` when cinematic.
 - [ ] **Step 4:** Run the tests. Expected: PASS.
 - [ ] **Step 5:** Post all three views with Cinematic on, next to Ultra. Run the benchmark (for
-  information only; Cinematic has no limit). Write the final totals for High and Ultra into
-  `budget.txt` and report them to the owner.
+      information only; Cinematic has no limit). Write the final totals for High and Ultra into
+      `budget.txt` and report them to the owner.
 - [ ] **Step 6:** Run `pnpm run check`, then commit "Cinematic underwater: depth of field, denser
-  life, richer rays" and push.
+      life, richer rays" and push.
 
 ---
 
 ### Task 10: Close-out
 
 - [ ] **Step 1:** Run the full e2e suite with `--trace off` against the local Chromium (temporary
-  config, as before). Expected: no new failures beyond the two known SwiftShader timeouts.
+      config, as before). Expected: no new failures beyond the two known SwiftShader timeouts.
 - [ ] **Step 2:** Report to the owner:
   - final before/after sheets
   - High and Ultra totals against the limits
