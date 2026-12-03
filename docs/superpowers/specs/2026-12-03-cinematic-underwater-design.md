@@ -1,6 +1,6 @@
 # Cinematic underwater: design
 
-Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: awaiting owner approval
+Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: approved by the owner
 
 ## Intent
 
