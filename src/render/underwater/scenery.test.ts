@@ -218,3 +218,19 @@ describe('plant detail', () => {
     expect(backlitGain(0.5, 1)).toBeLessThan(backlitGain(1, 1));
   });
 });
+
+describe('shared underwater uniforms', () => {
+  it('zeroes the caustic light when the camera surfaces, so hulls show none from above', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.setEnabled(true);
+    layer.update(makeFrame({ underwater: true }));
+    expect(layer.uniforms.uUwCaustic.value).toBeGreaterThan(0);
+    layer.update(makeFrame({ underwater: false }));
+    expect(layer.uniforms.uUwCaustic.value).toBe(0);
+    layer.update(makeFrame({ underwater: true }));
+    layer.setEnabled(false);
+    layer.update(makeFrame({ underwater: true }));
+    expect(layer.uniforms.uUwCaustic.value).toBe(0);
+    layer.dispose();
+  });
+});

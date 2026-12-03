@@ -487,6 +487,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   update(frame: SceneryFrame): void {
     if (!this.enabled || !frame.underwater) {
       this.object.visible = false;
+      // Shared with the vessel hulls: no caustic light on them from above the surface.
+      this.uniforms.uUwCaustic.value = 0;
       return;
     }
     this.object.visible = true;

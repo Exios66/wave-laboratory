@@ -46,7 +46,8 @@ export function createUwUniforms(): UwUniforms {
   };
 }
 
-const CAUSTIC_GLSL = /* glsl */ `
+/** Caustic helpers (and the detail branch's noise), shared with the vessel hull's fouling. */
+export const CAUSTIC_GLSL = /* glsl */ `
 varying vec3 vUwWorld;
 uniform float uUwTime;
 uniform float uUwCaustic;

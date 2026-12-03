@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import type { VesselType } from '../../schema/experiment';
+import { CAUSTIC_GLSL, type UwUniforms } from '../underwater/uwMaterials';
 
 export interface HullWeathering {
   /** Waterline grime, 0 (clean) to 1 (a working barge). */
@@ -75,7 +76,10 @@ const VERT_DECL = /* glsl */ `
 attribute float aSheer;
 varying vec3 vHullPos;
 varying vec3 vHullNrm;
-varying float vSheer;`;
+varying float vSheer;
+#ifdef HULL_FOULING
+varying vec3 vUwWorld;
+#endif`;
 
 const FRAG_DECL = /* glsl */ `
 uniform vec3 uWeather; // (waterline z [m] in the hull frame, grime, rust)
@@ -126,6 +130,46 @@ const FRAG_WEATHER = /* glsl */ `
   float wDeck = uDeck.w * smoothstep(0.75, 0.85, abs(wFace.y)) * step(0.5, wUp);`;
 
 /**
+ * Bottom fouling (High and Ultra): a green-brown slime film from the boot top to about 1.5 m below
+ * the waterline, its lower edge ragged, and a speckle of barnacle and weed at about 5 cm.
+ */
+const FRAG_FOULING = /* glsl */ `
+#ifdef HULL_FOULING
+  float wBelow = -wUp;
+  float wFoulRag = wNoise(vec2(wAcross * 0.7, 9.3)) * 0.6 + wNoise(vec2(wAcross, vHullPos.y) * 2.7) * 0.4;
+  float wFoul = (0.4 + 0.6 * uWeather.y) * smoothstep(0.0, 0.12, wBelow)
+    * (1.0 - smoothstep(0.3, 0.9 + 0.6 * wFoulRag, wBelow));
+  float wFilm = 0.8 + 0.4 * wNoise(vec2(wAcross, vHullPos.y) * 1.3 + 5.1);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.2, 0.09) * wFilm, wFoul * 0.75);
+  // Round specks 3–5 cm across, one chance per 7 cm cell, gathered in clusters.
+  vec2 wSp = vec2(wAcross, vHullPos.y) * 15.0;
+  vec2 wCell = floor(wSp);
+  vec2 wOff = vec2(wHash(wCell), wHash(wCell + 7.3)) * 0.5 + 0.25;
+  float wR = 0.2 + 0.18 * wHash(wCell + 3.1);
+  float wSpeck = (1.0 - smoothstep(wR * 0.5, wR, length(fract(wSp) - wOff)))
+    * step(0.6, wHash(wCell + 11.7)) * smoothstep(0.35, 0.65, wNoise(wSp * 0.08 + 2.3))
+    * (1.0 - smoothstep(0.15, 0.5, fwidth(wSp.x))) * smoothstep(0.0, 0.05, wBelow)
+    * (0.4 + 0.6 * wFoul);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.28, 0.22), wSpeck * 0.5);
+#endif`;
+
+/**
+ * Caustics on the hull below the waterline while the camera is underwater (\`uUwCaustic\` is 0
+ * above it). Full on the sides; on the flat of the bottom, only what the sand reflects back up.
+ */
+const FRAG_HULL_CAUSTICS = /* glsl */ `
+#ifdef HULL_FOULING
+if (uUwCaustic > 0.0) {
+  float wSub = smoothstep(0.0, 0.1, -(vHullPos.y - uWeather.x));
+  float wFacing = mix(0.35, 1.0, smoothstep(-0.85, -0.3, wFace.y));
+  // Sunlight that has come down to this depth: red goes first, so the light is blue-green.
+  vec3 wFade = exp(-uUwKd * max(0.0, -vUwWorld.y));
+  float wC = uwCaustic(vUwWorld.xz * 0.28, uUwTime * 0.5);
+  totalEmissiveRadiance += diffuseColor.rgb * wC * uUwCaustic * wFade * wFacing * wSub * 0.9;
+}
+#endif`;
+
+/**
  * Add the weathering to a hull material. `waterline` is the body-frame height [m] of the design
  * waterline relative to the centre of gravity; the hull geometry carries an `aSheer` attribute
  * (`sheerHeights`). `deck` is the deck paint (sRGB hex). Does nothing for an unweathered type.
@@ -135,22 +179,33 @@ export function applyHullWeathering(
   waterline: number,
   w: HullWeathering,
   deck: number,
+  uw?: UwUniforms,
 ): void {
   if (w.grime <= 0 && w.rust <= 0 && !w.deck) return;
+  // Fouling needs the underwater layer's caustic uniforms; `setHullFouling` switches it.
+  mat.userData.hullFouling = uw !== undefined;
   const uWeather = { value: { x: waterline, y: w.grime, z: w.rust } };
   const c = new THREE.Color(deck);
   const uDeck = { value: { x: c.r, y: c.g, z: c.b, w: w.deck ? 1 : 0 } };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWeather = uWeather;
     shader.uniforms.uDeck = uDeck;
+    if (uw) {
+      shader.uniforms.uUwTime = uw.uUwTime;
+      shader.uniforms.uUwCaustic = uw.uUwCaustic;
+      shader.uniforms.uUwKd = uw.uUwKd;
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${VERT_DECL}`)
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvHullPos = position;\nvHullNrm = normal;\nvSheer = aSheer;',
+        '#include <begin_vertex>\nvHullPos = position;\nvHullNrm = normal;\nvSheer = aSheer;\n#ifdef HULL_FOULING\nvUwWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif',
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>${FRAG_DECL}`)
+      .replace(
+        '#include <common>',
+        `#include <common>${FRAG_DECL}\n#ifdef HULL_FOULING\n${CAUSTIC_GLSL}\n#endif`,
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>${FRAG_WEATHER}
@@ -159,21 +214,46 @@ export function applyHullWeathering(
   diffuseColor.rgb = mix(diffuseColor.rgb, uDeck.rgb * (0.86 + 0.24 * wScuff), wDeck);
   diffuseColor.rgb *= mix(vec3(1.0), vec3(0.55, 0.6, 0.5), wGrime * 0.6);
   // Iron oxide (linear): brighter than dark hull paint, darker than white, so it reads on both.
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.12, 0.04), wRust * 0.75);`,
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.12, 0.04), wRust * 0.75);${FRAG_FOULING}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
   roughnessFactor = clamp(roughnessFactor + 0.3 * wGrime + 0.4 * wRust, 0.0, 1.0);
-  roughnessFactor = mix(roughnessFactor, 0.8, wDeck);`,
+  roughnessFactor = mix(roughnessFactor, 0.8, wDeck);
+  #ifdef HULL_FOULING
+  roughnessFactor = mix(roughnessFactor, 0.9, wFoul);
+  #endif`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>${FRAG_HULL_CAUSTICS}`,
       )
       .replace(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
   #ifdef USE_CLEARCOAT
   material.clearcoat *= 1.0 - wDeck;
+  #ifdef HULL_FOULING
+  material.clearcoat *= 1.0 - wFoul;
+  #endif
   #endif`,
       );
   };
-  mat.customProgramCacheKey = () => 'vessel-hull-weathering';
+  mat.customProgramCacheKey = () =>
+    `vessel-hull-weathering${'HULL_FOULING' in (mat.defines ?? {}) ? '-fouling' : ''}`;
+}
+
+/**
+ * Switch bottom fouling and underwater caustics on a weathered hull (High and Ultra). A no-op on a
+ * material that `applyHullWeathering` left unpatched or patched without underwater uniforms.
+ */
+export function setHullFouling(mat: THREE.MeshStandardMaterial, on: boolean): void {
+  if (mat.userData.hullFouling !== true) return;
+  const defines: Record<string, unknown> = { ...(mat.defines ?? {}) };
+  if ('HULL_FOULING' in defines === on) return;
+  if (on) defines.HULL_FOULING = '';
+  else delete defines.HULL_FOULING;
+  mat.defines = defines;
+  mat.needsUpdate = true;
 }

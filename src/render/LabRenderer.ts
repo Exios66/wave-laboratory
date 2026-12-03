@@ -94,7 +94,12 @@ import {
   WINDOW_TILES,
   worldUvs,
 } from './vessel/detail';
-import { applyHullWeathering, hullWeathering, sheerHeights } from './vessel/weathering';
+import {
+  applyHullWeathering,
+  hullWeathering,
+  setHullFouling,
+  sheerHeights,
+} from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -352,6 +357,11 @@ const PLANE_LOOK = {
   /** How quickly the chase seat settles after the aircraft wanders or the view is turned [s]. */
   chaseHalfLife: 0.25,
 } as const;
+
+/** Hull bottom fouling and underwater hull caustics: High and Ultra (the full scenery tier). */
+function hullFoulingOn(quality: OceanQuality): boolean {
+  return quality === 'high' || quality === 'ultra';
+}
 
 export class LabRenderer implements LabRendererApi {
   readonly stats: RendererStats = {
@@ -900,6 +910,9 @@ export class LabRenderer implements LabRendererApi {
     this.applyQualityUniforms();
     // The water's gust patches are switched off on low quality.
     this.uploadGusts();
+    for (const view of this.vessels.values()) {
+      for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
+    }
   }
 
   private applyQualityUniforms(): void {
@@ -2024,7 +2037,9 @@ export class LabRenderer implements LabRendererApi {
       definition.designDraft - definition.kg,
       hullWeathering(definition.type),
       palette.deck ?? HULL_COLORS.deck,
+      this.underwaterScenery.uniforms,
     );
+    setHullFouling(hullMat, hullFoulingOn(this.quality));
     materials.push(hullMat);
     group.add(
       this.meshFromHull(

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { VesselTypeSchema } from '../../schema/experiment';
-import { applyHullWeathering, hullWeathering, sheerHeights } from './weathering';
+import { applyHullWeathering, hullWeathering, setHullFouling, sheerHeights } from './weathering';
+import { createUwUniforms } from '../underwater/uwMaterials';
 import { detailKit } from './detail';
 
 describe('hull weathering', () => {
@@ -72,5 +73,48 @@ describe('hull weathering', () => {
     // The middle vertex (bin 1) sees bins 0 and 2.
     expect(s[1]).toBe(5);
     expect(s[2]).toBe(2);
+  });
+});
+
+describe('hull fouling', () => {
+  const compile = (mat: THREE.MeshStandardMaterial) => {
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mat.onBeforeCompile(shader as never, null as never);
+    return shader;
+  };
+
+  it('adds the fouling film and underwater caustics to a weathered hull', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    const uw = createUwUniforms();
+    applyHullWeathering(mat, -3, hullWeathering('cargo-ship'), 0xffffff, uw);
+    setHullFouling(mat, true);
+    expect(mat.defines).toHaveProperty('HULL_FOULING');
+    const shader = compile(mat);
+    expect(shader.fragmentShader).toContain('#ifdef HULL_FOULING');
+    expect(shader.fragmentShader).toContain('wFoul');
+    expect(shader.uniforms.uUwCaustic).toBe(uw.uUwCaustic);
+  });
+
+  it('leaves a hull that is not weathered alone', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyHullWeathering(mat, -2, hullWeathering('wigley'), 0x4b5568, createUwUniforms());
+    setHullFouling(mat, true);
+    expect(mat.defines ?? {}).not.toHaveProperty('HULL_FOULING');
+  });
+
+  it('compiles a separate program with fouling on, and goes back with it off', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyHullWeathering(mat, -3, hullWeathering('trawler'), 0xffffff, createUwUniforms());
+    const off = mat.customProgramCacheKey();
+    setHullFouling(mat, true);
+    const on = mat.customProgramCacheKey();
+    expect(on).not.toBe(off);
+    setHullFouling(mat, false);
+    expect(mat.customProgramCacheKey()).toBe(off);
+    expect(mat.defines ?? {}).not.toHaveProperty('HULL_FOULING');
   });
 });
