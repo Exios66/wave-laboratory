@@ -37,21 +37,21 @@
 
 ## File map
 
-| File | Change |
-| --- | --- |
-| `src/render/ocean/heroWater.ts` (new) | `oceanDefines`, `foamTextureSize`, `fineRippleWeight`, `sparkleGain`; the CPU mirrors of the hero GLSL constants |
-| `src/render/ocean/heroWater.test.ts` (new) | Tests for the above, plus program-identity hash tests |
-| `src/render/ocean/glslPreprocess.ts` (new) | `resolveIfdefs(src, defined)`: evaluates `#ifdef`/`#ifndef`/`#else`/`#endif` for given names only. Used by tests |
-| `src/render/ocean/shaders.ts` | `#ifdef HERO_WATER` / `HERO_CINEMATIC` blocks in `OCEAN_FRAG`; `#ifdef MIST` in `GPU_SPRAY_VERT/FRAG` |
-| `src/render/scene/textures.ts` | `rippleSlopes` band fixed at 256-tile cells, so a 512² texture keeps the same ripple spectrum |
-| `src/render/ocean/GpuOcean.ts` | `setSurfaceDetailSize(size)` |
-| `src/render/scene/wakes.ts` | `collarWidth`, `bowWaveStrength`; `WakeSource.pitchRate?`; pack them into `ship.z` and `info.y` |
-| `src/render/scene/particles.ts` | `MIST_STYLE`, `mistPuffs` |
-| `src/render/scene/gpuSpray.ts` | constructor option `{ mist?: boolean }` (sets the `MIST` define) |
-| `src/render/LabRenderer.ts` | apply the defines in `setQuality` and on Cinematic changes; `BUDGET.mist`; mist emission in `emitSpray`; pitch rate into `WakeSource` |
-| `src/render/ocean/foamSim.ts` | only if Task 1 retunes: `foamTuning(quality)` |
-| `src/ui/runtime.ts`, `src/ui/deviceProfile.ts` | Task 7: render-scale pin above water with Cinematic |
-| `docs/ARCHITECTURE.md`, `docs/AMBIENCE.md` | one paragraph each in Task 8 |
+| File                                           | Change                                                                                                                                |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/render/ocean/heroWater.ts` (new)          | `oceanDefines`, `foamTextureSize`, `fineRippleWeight`, `sparkleGain`; the CPU mirrors of the hero GLSL constants                      |
+| `src/render/ocean/heroWater.test.ts` (new)     | Tests for the above, plus program-identity hash tests                                                                                 |
+| `src/render/ocean/glslPreprocess.ts` (new)     | `resolveIfdefs(src, defined)`: evaluates `#ifdef`/`#ifndef`/`#else`/`#endif` for given names only. Used by tests                      |
+| `src/render/ocean/shaders.ts`                  | `#ifdef HERO_WATER` / `HERO_CINEMATIC` blocks in `OCEAN_FRAG`; `#ifdef MIST` in `GPU_SPRAY_VERT/FRAG`                                 |
+| `src/render/scene/textures.ts`                 | `rippleSlopes` band fixed at 256-tile cells, so a 512² texture keeps the same ripple spectrum                                         |
+| `src/render/ocean/GpuOcean.ts`                 | `setSurfaceDetailSize(size)`                                                                                                          |
+| `src/render/scene/wakes.ts`                    | `collarWidth`, `bowWaveStrength`; `WakeSource.pitchRate?`; pack them into `ship.z` and `info.y`                                       |
+| `src/render/scene/particles.ts`                | `MIST_STYLE`, `mistPuffs`                                                                                                             |
+| `src/render/scene/gpuSpray.ts`                 | constructor option `{ mist?: boolean }` (sets the `MIST` define)                                                                      |
+| `src/render/LabRenderer.ts`                    | apply the defines in `setQuality` and on Cinematic changes; `BUDGET.mist`; mist emission in `emitSpray`; pitch rate into `WakeSource` |
+| `src/render/ocean/foamSim.ts`                  | only if Task 1 retunes: `foamTuning(quality)`                                                                                         |
+| `src/ui/runtime.ts`, `src/ui/deviceProfile.ts` | Task 7: render-scale pin above water with Cinematic                                                                                   |
+| `docs/ARCHITECTURE.md`, `docs/AMBIENCE.md`     | one paragraph each in Task 8                                                                                                          |
 
 Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d92832-e63d-59c6-be03-7ce430f3b563/scratchpad/prof`.
 
@@ -60,9 +60,11 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
 ### Task 0: Views, benchmark and whitecap measurement (scratch, no commit)
 
 **Files:**
+
 - Create: `$P/water.cjs`, `$P/bench-water.cjs`, `$P/whitecap.cjs`, `$P/water-budget.txt`
 
 **Interfaces:**
+
 - Produces:
   - `node $P/water.cjs <url> <prefix> <perf> [bridge|follow|bow|top]` writes `<prefix>-<perf>-<view>.png`. With env `CINEMATIC=1` it turns Cinematic on. It exits non-zero on any console error or page error.
   - `node $P/bench-water.cjs <url> <perf>` prints `bridge <fps> follow <fps>` (median of 3 × 20 s windows after warm-up, render scale pinned by `?gfx=full` and a fixed viewport).
@@ -84,18 +86,20 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - **Measuring:** Top view, 60 s warm-up, foam overlay (`uOverlay` 3 via the app's overlay control). Coverage is the share of water pixels whose overlay value is above 0.5. A pixel's value is its blend fraction between the overlay's two end colours (`#08306b` → `#f7fbff` in sRGB); drop pixels that are not on that line, such as the ship and sky.
   - **Reference:** `whitecapFraction(u10)`.
 - [ ] **Step 5: Run the before set.** Run `water.cjs` for all four views at `high` and `ultra` into `$P/before/`, and `bench-water.cjs` at `high` and `ultra`.
-  Expected: eight images, no console errors, two fps lines per tier. Write them to `water-budget.txt` as `BASE high bridge … follow …` and `BASE ultra …`.
+      Expected: eight images, no console errors, two fps lines per tier. Write them to `water-budget.txt` as `BASE high bridge … follow …` and `BASE ultra …`.
 - [ ] **Step 6: Measure whitecaps.** Run `whitecap.cjs` at `high` and `ultra` for 8, 11 and 15. Write six lines to `water-budget.txt`.
-  Expected: a ratio per run. The decision for Task 1: every ratio within [1/1.5, 1.5] means skip; any outside means retune.
+      Expected: a ratio per run. The decision for Task 1: every ratio within [1/1.5, 1.5] means skip; any outside means retune.
 - [ ] **Step 7: Post** the before sheet (`sheet.py`) and the whitecap table to the owner.
 
 ### Task 1: Whitecap coverage (only if Task 0 found a ratio outside [0.667, 1.5])
 
 **Files:**
+
 - Modify: `src/render/ocean/foamSim.ts` (`FOAM_TAU` use at ~189 becomes per tier), `src/render/LabRenderer.ts` (`applyQualityUniforms` sets `uFoamMargin`). Both knobs are already uniforms (`uDecay` in the sim, `uFoamMargin` in the ocean), so no shader text changes.
 - Test: `src/render/ocean/foamSim.test.ts`
 
 **Interfaces:**
+
 - Produces: `foamTuning(quality: OceanQuality): { tau: readonly [number, number, number]; margin: readonly [number, number, number] }`. Low and Medium return today's `FOAM_TAU [5, 3.5, 2]` and `FOAM_MARGIN [0.3, 0.16, 0.1]`; High and Ultra return their own values.
 
 - [ ] **If every ratio is in tolerance:** add the ledger line `Task 1: complete (within tolerance: <six ratios>)` and go to Task 2. Do not commit.
@@ -103,22 +107,24 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `keeps Low and Medium on today's foam constants`: `expect(foamTuning('low')).toEqual({ tau: [5, 3.5, 2], margin: [0.3, 0.16, 0.1] })`, and the same for `'medium'`.
   - `tunes High and Ultra separately`: the High and Ultra values equal the ones chosen in Step 3 (write them after the measurement).
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/ocean/foamSim.test.ts`
-  Expected: FAIL, `foamTuning` is not exported.
+      Run: `pnpm exec vitest run src/render/ocean/foamSim.test.ts`
+      Expected: FAIL, `foamTuning` is not exported.
 - [ ] **Step 3: Implement `foamTuning`.** Feed it to the foam sim's per-cascade decay (`uDecay`), and to `uFoamMargin` through `applyQualityUniforms`.
   - Tune only `margin` first (it moves coverage most directly); then `tau`.
   - Re-run `whitecap.cjs` on the fresh build after each change until all six ratios are in tolerance.
 - [ ] **Step 4: Run the tests** and `git diff --stat -- src/render/ocean/shaders.ts`.
-  Expected: tests PASS; the shader diff is empty; six ratios in tolerance written to `water-budget.txt`.
+      Expected: tests PASS; the shader diff is empty; six ratios in tolerance written to `water-budget.txt`.
 - [ ] **Step 5: Wrap up.** Post the top view before and after, then run `pnpm run check`, commit "Match whitecap coverage to the wind on High and Ultra" and push.
 
 ### Task 2: Hero tiers plumbing and the foam material
 
 **Files:**
+
 - Create: `src/render/ocean/heroWater.ts`, `src/render/ocean/heroWater.test.ts`, `src/render/ocean/glslPreprocess.ts`
 - Modify: `src/render/ocean/shaders.ts` (`OCEAN_FRAG` foam shading, about lines 1024–1123), `src/render/scene/textures.ts:99-124` (`rippleSlopes`), `src/render/scene/textures.test.ts`, `src/render/ocean/GpuOcean.ts:101,293`, `src/render/LabRenderer.ts` (`setQuality` ~905, Cinematic change ~852, the ocean material at 677)
 
 **Interfaces:**
+
 - Produces:
   - `oceanDefines(quality: OceanQuality, cinematic: boolean): Record<string, string>`: `{}` for low/medium; `{ HERO_WATER: '' }` for high and ultra; adds `HERO_CINEMATIC: ''` for ultra with cinematic only. A cinematic flag on High is ignored.
   - `foamTextureSize(quality: OceanQuality): 256 | 512`: 512 only on ultra.
@@ -141,8 +147,8 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
     - monotone non-increasing in `foot`
   - In `textures.test.ts`, `keeps the ripple spectrum when the texture is 512²`: the mean of `sx² + sy²` over `surfaceDetailData(512)` decoded equals the 256² value within 10%, and `surfaceDetailData(256)` is byte-identical to its current output (hash constant recorded now).
 - [ ] **Step 3: Run them.**
-  Run: `pnpm exec vitest run src/render/ocean/heroWater.test.ts src/render/scene/textures.test.ts`
-  Expected: identity hashes PASS (shaders untouched). `oceanDefines`, `foamTextureSize`, `sparkleGain` and `resolveIfdefs` FAIL as not exported, and the 512² spectrum test FAILS, because the band grows with size today (`mMax = size / 5`).
+      Run: `pnpm exec vitest run src/render/ocean/heroWater.test.ts src/render/scene/textures.test.ts`
+      Expected: identity hashes PASS (shaders untouched). `oceanDefines`, `foamTextureSize`, `sparkleGain` and `resolveIfdefs` FAIL as not exported, and the 512² spectrum test FAILS, because the band grows with size today (`mMax = size / 5`).
 - [ ] **Step 4: Implement the pure functions** in `heroWater.ts` and `glslPreprocess.ts`. In `rippleSlopes`, replace `size / 5` with the constant `256 / 5`. This keeps 256² byte-identical, and gives 512² the same physical band.
 - [ ] **Step 5: Implement the plumbing:**
   - `setSurfaceDetailSize` in `GpuOcean`.
@@ -155,23 +161,25 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - **(d) Thin foam:** where `foam < 0.5`, mix the foam albedo toward `scatter * 6.0` by `(1 - smoothstep(0.15, 0.5, foam)) * 0.5`.
   - **(e) Shadow:** multiply the foam's sun term by `oceanShadow(vThreePos)` (already computed for the water as `sunVis`; reuse it, no second lookup).
 - [ ] **Step 7: Run the tests.**
-  Run: `pnpm exec vitest run src/render/ocean src/render/scene`
-  Expected: all PASS; the identity hashes still PASS, because every change is inside `HERO_WATER`.
+      Run: `pnpm exec vitest run src/render/ocean src/render/scene`
+      Expected: all PASS; the identity hashes still PASS, because every change is inside `HERO_WATER`.
 - [ ] **Step 8: Check views and benchmark.**
   - Rebuild to `$P/cur2`, serve it on 4182, and run `water.cjs` for all four views at high and ultra into `$P/t2-*`, plus `bench-water.cjs` at both.
   - Expected: no console errors; foam with visible relief and darker hollows in the bridge and bow views.
   - Write `T2 …` with the frame-time change in % against BASE to `water-budget.txt`. Totals must stay under +25% (High) and +50% (Ultra).
   - Post the before/after sheet and the totals to the owner.
 - [ ] **Step 9: Run `pnpm run check`.**
-  Expected: all checks pass, including `check-bundle` under 520 kB.
+      Expected: all checks pass, including `check-bundle` under 520 kB.
 - [ ] **Step 10: Commit** "Foam with relief, hollows and wet sparkle on High and Ultra" and push.
 
 ### Task 3: Fine ripples
 
 **Files:**
+
 - Modify: `src/render/ocean/heroWater.ts`, `heroWater.test.ts`, `src/render/ocean/shaders.ts` (ripples, about lines 848–890)
 
 **Interfaces:**
+
 - Consumes: `oceanDefines` (Task 2).
 - Produces: `fineRippleWeight(distance: number, wind: number): number`. It is 1 within 40 m and 0 beyond 60 m (smoothstep between), times `smoothstep(1.0, 2.5, wind)`, so it is 0 at or below 1 m/s, negligible near 2 m/s and full above 2.5 m/s. Exported constants: `FINE_TILE_C = 0.37`, `FINE_TILE_D = 0.1` (Cinematic).
 
@@ -182,26 +190,28 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `0 < fineRippleWeight(50, 11) < 1`
   - monotone non-increasing in distance
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/ocean/heroWater.test.ts`
-  Expected: FAIL, not exported.
+      Run: `pnpm exec vitest run src/render/ocean/heroWater.test.ts`
+      Expected: FAIL, not exported.
 - [ ] **Step 3: Implement it,** then the GLSL inside `#ifdef HERO_WATER`:
   - A third octave `qc` at `FINE_TILE_C`, rotated about 37° against `qb` and drifting at `uTime * 0.18 / FINE_TILE_C`, with amplitude `ampC = 0.035 * rough * w`, where `w` is the GLSL mirror of `fineRippleWeight(dist, uWind)`.
   - The texture lookup is skipped when `w == 0` (a branch on distance, coherent per region).
   - Add `2.0 * ampC*ampC * smoothstep(0.8, 5.9, lodC)` to `mss`. This also folds the filtered-away share into roughness where `w` is 0. Use `ampC` computed without `w` for that share, so the roughness stays continuous across the 60 m cutoff.
   - `#ifdef HERO_CINEMATIC`: the same for a fourth octave at `FINE_TILE_D`, with `ampD = 0.02 * rough * w`.
 - [ ] **Step 4: Run the tests and the identity hashes.**
-  Run: `pnpm exec vitest run src/render/ocean`
-  Expected: PASS.
+      Run: `pnpm exec vitest run src/render/ocean`
+      Expected: PASS.
 - [ ] **Step 5: Check views and benchmark.** Run them as in Task 2 Step 8 (`t3-*`, line `T3`), with the bridge and bow views judged for crisp near water and no crawl. Then run `water.cjs` with `CINEMATIC=1` for the bow view on ultra.
-  Expected: no errors; totals within limits. Post to the owner.
+      Expected: no errors; totals within limits. Post to the owner.
 - [ ] **Step 6: Wrap up.** Run `pnpm run check`, commit "Fine ripples near the camera on High and Ultra" and push.
 
 ### Task 4: Hull collar
 
 **Files:**
+
 - Modify: `src/render/scene/wakes.ts` (`WakeSource`, `pack` ~208–257), `src/render/scene/wakes.test.ts`, `src/render/ocean/shaders.ts` (`wakeFoam` ~586–680 and the coverage line ~1090), `src/render/LabRenderer.ts` (where `WakeSource`s are built)
 
 **Interfaces:**
+
 - Produces:
   - `WakeSource.pitchRate?: number` [rad/s], absent → 0.
   - `collarWidth(speed: number, pitchRate: number, beam: number): number` [m]: `0.15·beam`-scaled base `max(0.6, 0.06·beam)` plus `0.35·max(speed,0)` plus `1.5·|pitchRate|·beam·0.1`, clamped to `[0, 0.6·beam]`. It is 0 for `beam ≤ 0`, and finite for any finite input.
@@ -216,8 +226,8 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `packs the collar width into ship.z`: a `WakeField` updated with one source at 6 m/s has `ship[0].z === collarWidth(6, 0, beam)`.
   - `survives a zero-length hull segment`: bow = stern packs a finite `ship.z`, and `collarMask` with `length` 0 returns 0, not NaN.
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/scene/wakes.test.ts`
-  Expected: FAIL, not exported.
+      Run: `pnpm exec vitest run src/render/scene/wakes.test.ts`
+      Expected: FAIL, not exported.
 - [ ] **Step 3: Implement the CPU side.**
   - Implement `collarWidth` and `collarMask`, and pack `ship.z`.
   - In `LabRenderer`, fill `pitchRate` from the vessel state's angular velocity about its transverse axis, where the `WakeSource` list is built.
@@ -227,8 +237,8 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - Return the collar through a new `out float collarOut` parameter of `wakeFoam`, so the call site adds `collarOut * 0.8` to `coverage` and to `solid`.
   - The shore `contact` term stays as today. The collar replaces it only where `collarOut > 0`: `contact *= 1.0 - step(0.01, collarOut)`.
 - [ ] **Step 5: Run the tests.**
-  Run: `pnpm exec vitest run src/render/scene src/render/ocean`
-  Expected: PASS, identity hashes included.
+      Run: `pnpm exec vitest run src/render/scene src/render/ocean`
+      Expected: PASS, identity hashes included.
 - [ ] **Step 6: Check views and benchmark.**
   - Run them as in Task 2 Step 8 (`t4-*`, line `T4`). Add one `bench-water.cjs` run on a traffic preset, recorded as `T4 traffic` against a BASE traffic run taken now from `$P/cur`.
   - Expected: a churned band along the waterline in the bow, bridge and follow views; none at island shores; totals within limits.
@@ -238,9 +248,11 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
 ### Task 5: Bow wave
 
 **Files:**
+
 - Modify: `src/render/scene/wakes.ts`, `wakes.test.ts`, `src/render/ocean/shaders.ts` (`wakeFoam`, and normal tilt at the call site)
 
 **Interfaces:**
+
 - Consumes: the bow and stern texels and `ship.z` from Task 4.
 - Produces:
   - `bowWaveStrength(speed: number, length: number): number` in [0, 1]. It is 0 at or below 4 kn (2.06 m/s), then rises with the Froude number `Fn = speed/√(g·length)` as `smoothstep(0.05, 0.3, Fn)`, and is 0 for `length ≤ 0`.
@@ -256,8 +268,8 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `bowWaveLength(6.2) ≈ 14.8` (within 0.2)
   - `packs the bow wave strength into info.y`
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/scene/wakes.test.ts`
-  Expected: FAIL, not exported.
+      Run: `pnpm exec vitest run src/render/scene/wakes.test.ts`
+      Expected: FAIL, not exported.
 - [ ] **Step 3: Implement the CPU side and pack `info.y`.**
 - [ ] **Step 4: Implement the GLSL** inside `#ifdef HERO_WATER`, in the per-vessel loop, only when `info.y > 0`:
   - **Placement:** in the bow frame (`along` from the stem, `lat` from the centreline), a crest line leaving each side of the stem at a widening angle. It starts at about 30° and bends toward the Kelvin 19.47° at `along = bowWaveLength`, then fades into the existing Kelvin arm.
@@ -265,19 +277,21 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - **Lift:** a slope term `tilt` (vec2, the outward normal of the crest line × `0.25·info.y`), returned through a second `out vec2` of `wakeFoam`. The call site adds it to `cap` before the normal is built, so the curl catches light.
   - No displacement.
 - [ ] **Step 5: Run the tests.**
-  Run: `pnpm exec vitest run src/render/scene src/render/ocean`
-  Expected: PASS.
+      Run: `pnpm exec vitest run src/render/scene src/render/ocean`
+      Expected: PASS.
 - [ ] **Step 6: Check views and benchmark.** Run them as in Task 2 Step 8 (`t5-*`, line `T5`).
-  Expected: a foam-crested wave curling off each side of the stem in the bow and bridge views, meeting the Kelvin arms; totals within limits.
-  Post to the owner.
+      Expected: a foam-crested wave curling off each side of the stem in the bow and bridge views, meeting the Kelvin arms; totals within limits.
+      Post to the owner.
 - [ ] **Step 7: Wrap up.** Run `pnpm run check`, commit "Curling bow wave that grows with speed" and push.
 
 ### Task 6: Mist
 
 **Files:**
+
 - Modify: `src/render/scene/particles.ts`, `src/render/scene/particles.test.ts`, `src/render/scene/gpuSpray.ts`, `src/render/scene/gpuSpray.test.ts`, `src/render/ocean/shaders.ts` (`GPU_SPRAY_VERT/FRAG`), `src/render/ocean/heroWater.test.ts`, `src/render/LabRenderer.ts` (`BUDGET` 171–215, `setQuality` ~905, `emitSpray` ~1098–1260), `src/render/budget.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `MIST_STYLE: ParticleStyle`: gravity −0.01, drag 0.4, colour `[0.9, 0.92, 0.94]`, night 0.35, alpha 0.12, growth 5.
   - `mistPuffs(kind: 'bow' | 'slam' | 'green', intensity: number, budget: number): number`: an integer ≥ 0. It is 0 when `intensity < 0.2` or `budget === 0`, and is at most 6 per call.
@@ -299,27 +313,29 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `gpuSpray.test.ts`: `new GpuSprayPool(8, MIST_STYLE, { mist: true })` has `material.defines.MIST === ''`; a plain pool has no `MIST` define.
   - `heroWater.test.ts`: the identity hashes of `GPU_SPRAY_VERT/FRAG` still hold (written in Task 2).
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/scene src/render/budget.test.ts`
-  Expected: FAIL on the new exports and budget fields.
+      Run: `pnpm exec vitest run src/render/scene src/render/budget.test.ts`
+      Expected: FAIL on the new exports and budget fields.
 - [ ] **Step 3: Implement.**
   - **Shaders:** under `#ifdef MIST` in `GPU_SPRAY_VERT`, the point-size clamp rises from 64 to 256, and `vLit` uses the `mistGlow` mirror. Under `#ifdef MIST` in `GPU_SPRAY_FRAG`, the falloff becomes `(1 - r)²` (softer), with no streak stretch.
   - **Pool:** expose `material` read-only for the test.
   - **`LabRenderer`:** create, dispose and add the mist pool in `setQuality` when `BUDGET[q].mist > 0`, and update and light it next to `spray`.
   - **Emission:** next to each bow-burst, slam and green-water `spray.emit` in `emitSpray`, emit `mistPuffs(...)` puffs. They have the burst's position, the ship velocity × 0.8 plus 1 m/s up, spread 1.5, size `2 + 0.04·beam`, and life 5–8 s.
 - [ ] **Step 4: Run the tests.**
-  Run: `pnpm exec vitest run src/render`
-  Expected: PASS.
+      Run: `pnpm exec vitest run src/render`
+      Expected: PASS.
 - [ ] **Step 5: Check views and benchmark.** Run them as in Task 2 Step 8 (`t6-*`, line `T6`). Also run one bridge view on a heavier preset with slamming, so mist appears; name the preset in the ledger.
-  Expected: soft mist hanging after bursts, glowing against the low sun; totals within limits.
-  Post to the owner.
+      Expected: soft mist hanging after bursts, glowing against the low sun; totals within limits.
+      Post to the owner.
 - [ ] **Step 6: Wrap up.** Run `pnpm run check`, commit "Backlit mist after bow bursts and slams" and push.
 
 ### Task 7: Cinematic above water
 
 **Files:**
+
 - Modify: `src/render/LabRenderer.ts` (Cinematic change ~852, `setQuality`), `src/render/budget.test.ts`, `src/ui/runtime.ts:324-332`, `src/ui/deviceProfile.ts:280-288` and its test
 
 **Interfaces:**
+
 - Consumes: `oceanDefines` (Task 2), `BUDGET.mist` (Task 6).
 - Produces:
   - `sprayBudget(quality: OceanQuality, cinematic: boolean): { spray: number; mist: number }`: the `BUDGET` values, ×2 only when `quality === 'ultra' && cinematic`.
@@ -332,15 +348,15 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - `sprayBudget('low', true).mist === 0`.
   - In the runtime/device-profile test: `scalePinnedFor(cinematic: boolean, underwater: boolean): boolean` returns `cinematic`, whatever the value of `underwater`. Extract it from `runtime.ts:325` so it is testable.
 - [ ] **Step 2: Run them.**
-  Run: `pnpm exec vitest run src/render/budget.test.ts src/ui`
-  Expected: FAIL, not exported.
+      Run: `pnpm exec vitest run src/render/budget.test.ts src/ui`
+      Expected: FAIL, not exported.
 - [ ] **Step 3: Implement.**
   - `setQuality` and the Cinematic change rebuild the spray and mist pools from `sprayBudget`. The Cinematic change rebuilds only if the budget actually changed.
   - `runtime.ts` uses `scalePinnedFor`.
   - The `HERO_CINEMATIC` octave already arrived in Task 3; verify it compiles here.
 - [ ] **Step 4: Run the tests.**
-  Run: `pnpm exec vitest run src/render src/ui`
-  Expected: PASS.
+      Run: `pnpm exec vitest run src/render src/ui`
+      Expected: PASS.
 - [ ] **Step 5: Check views.**
   - Run `water.cjs` with `CINEMATIC=1` at ultra, all four views (`t7-cine-*`), and `bench-water.cjs` ultra with Cinematic on (recorded, with no limit).
   - Re-run the three underwater views from `views.cjs` at ultra.
@@ -351,6 +367,7 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
 ### Task 8: Close-out
 
 **Files:**
+
 - Modify: `docs/ARCHITECTURE.md` (the ocean shading section: hero defines, collar and bow-wave packing, mist pool), `docs/AMBIENCE.md` (the extras table: Cinematic above water)
 
 - [ ] **Step 1: Write the docs paragraphs** listed above.
@@ -360,6 +377,6 @@ Scratch only, not committed: `$P = /tmp/claude-0/-home-user-wave-laboratory/d8d9
   - Final Low and Medium `bench-water.cjs` against a BASE Low and Medium run from `$P/cur`.
   - Expected: High ≤ +25%, Ultra ≤ +50%; whitecaps in tolerance; Low and Medium within noise (±5%).
 - [ ] **Step 3: Run the e2e suite.**
-  Run: `npx playwright test -c $SCRATCH/pw.local.config.ts --trace off --reporter=line > $P/e2e.log 2>&1; tail -5 $P/e2e.log`
-  Expected: all pass.
+      Run: `npx playwright test -c $SCRATCH/pw.local.config.ts --trace off --reporter=line > $P/e2e.log 2>&1; tail -5 $P/e2e.log`
+      Expected: all pass.
 - [ ] **Step 4: Wrap up.** Run `pnpm run check`, commit "Document hero water" and push. Post the final before/after sheet and numbers to the owner.
