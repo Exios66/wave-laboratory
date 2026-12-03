@@ -1,6 +1,6 @@
 # Hero water: design
 
-Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: draft for the owner
+Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: draft for the owner (builder check folded in)
 
 ## Intent
 
@@ -106,9 +106,10 @@ The standing rules from the underwater project still hold (owner's decisions):
 
 ## Anti-goals (a failure even if it works)
 
-- Low or Medium gets slower or changes in look, with one exception: the whitecap coverage fix in
-  piece 1, if it is needed. Coverage is a physical quantity the lab reports, so it should be right
-  on every tier. _(My call; the owner may want it High and up only.)_
+- Low or Medium gets slower or changes in look. That includes piece 1: a whitecap retune applies to
+  High and Ultra only, through their own per-tier values, and Low and Medium keep today's
+  constants. Low has no foam maps at all, and Medium has one cascade, so one set of constants could
+  not fit every tier anyway. _(My call, after the builder check.)_
 - Foam everywhere. White water beyond what the wind justifies reads as cartoonish.
 - Glints, ripples or foam detail that shimmer or crawl in motion. Fine detail must fade out as a
   pixel grows, as the existing ripple octaves already do.
@@ -135,6 +136,17 @@ The standing rules from the underwater project still hold (owner's decisions):
     4. the Top camera after a 60 s warm-up, for whitecap coverage
   - The builder writes one Playwright script in the scratchpad for these views, and takes the
     **before** set from `82d9961` before any piece lands.
+- **Whitecap measurement** (pieces 0 and 1). _(My call, after the builder check.)_
+  - Monahan's formula describes a sea in balance with its wind, so each run uses a single wind-sea
+    system that follows the weather, with its spectrum built from that wind. The default preset's
+    fixed 2.5 m sea is not used for this.
+  - Gustiness is set to 0, so the gate uses the mean wind (W grows with U^3.41, and ±10 % gusts
+    would be ±35 % in W).
+  - Measured on High and on Ultra (2 and 3 foam cascades), each against `whitecapFraction(U10)`.
+- **Owner review:** as in the underwater project, the builder works through the pieces without
+  stopping for approval. Before/after images and the running frame-time total go to the owner in
+  the conversation after each piece. Each commit is pushed as it lands. _(Owner's earlier
+  decision, carried over.)_
 - **Commits:** each piece ships as its own commit on `claude/loving-planck-jf5rho`, with
   `pnpm run check` passing. That branch carries the open PR
   ([Exios66/wave-laboratory#85](https://github.com/Exios66/wave-laboratory/pull/85)), so this work
@@ -159,16 +171,16 @@ The standing rules from the underwater project still hold (owner's decisions):
 
 **H** = High, **U** = Ultra, **C** = Cinematic (on top of Ultra).
 
-| #   | Piece                 | On             | What it adds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --- | --------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0   | Views and measurement | n/a            | Scratch only: the view script, the before set, and a whitecap-coverage measurement. Coverage is the fraction of water pixels in the foam overlay (`uOverlay` 3) above 0.5 in the Top view after a 60 s warm-up, at 8, 11 and 15 m/s, compared with `whitecapFraction`.                                                                                                                                                                                                                                                     |
-| 1   | Whitecap coverage     | all, if needed | Only if piece 0 finds measured coverage off from Monahan by more than a factor of 1.5 at any of the three winds: retune the gate or decay constants (`foamSim.ts` and `FOAM_GLSL` together) until it is within that factor. Otherwise record "within tolerance" and skip.                                                                                                                                                                                                                                                  |
-| 2   | Foam material         | H, U, C        | Foam stops being flat paint. (a) A height derived from the lace texture gives the foam its own normal, lit by the sun with wrap. (b) Cavities between bubbles darken (AO from the same height). (c) Fresh foam gets small wet specular sparkles, LOD-faded so they never shimmer. (d) Thin foam over water is tinted by the water's scatter colour instead of pure white. (e) Foam respects the sun shadow map, as the water already does. On Ultra the foam texture is generated at 512² instead of 256², in the browser. |
-| 3   | Fine ripples          | H, U, C        | A third ripple octave (tile about 0.37 m), wind-aligned and fading in within about 15 m of the camera, folded into the roughness beyond. It gets no weight below about 2 m/s of wind. On C, a fourth octave at about 0.1 m.                                                                                                                                                                                                                                                                                                |
-| 4   | Hull collar           | H, U, C        | Along the waterline (where the existing `contact` term is), a band of churned foam whose width grows with speed and pitch motion. Its texture streams aft at the ship's speed relative to the water. Read from the existing wake track for each vessel (speed and heading); no new geometry.                                                                                                                                                                                                                               |
-| 5   | Bow wave              | H, U, C        | At speeds above about 4 kn: a foam-crested wave curling away from each side of the stem, shaded with a normal tilt so it catches light. Its length and foam grow with speed (Froude scaling), and it joins the Kelvin arms already drawn by the wake shader. No displacement.                                                                                                                                                                                                                                              |
-| 6   | Mist                  | H, U, C        | With each bow burst, slam or green water already emitted: a few large, soft, long-lived mist puffs. They scatter forward, so they glow when backlit by the sun and grey under cloud, and they are soft against the scene depth like the spray. They count toward the spray budget, or a small separate pool.                                                                                                                                                                                                               |
-| 7   | Cinematic above water | C              | Piece 3's fourth octave, spray and mist budgets ×2, and the render-scale pin extended above water. Cinematic still changes nothing on Low, Medium, High, or Ultra without the flag.                                                                                                                                                                                                                                                                                                                                        |
+| #   | Piece                 | On              | What it adds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --- | --------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0   | Views and measurement | n/a             | Scratch only: the view script, the before set, and a whitecap-coverage measurement. Coverage is the fraction of water pixels in the foam overlay (`uOverlay` 3) above 0.5 in the Top view after a 60 s warm-up, at 8, 11 and 15 m/s, compared with `whitecapFraction`.                                                                                                                                                                                                                                                     |
+| 1   | Whitecap coverage     | H, U, if needed | Only if piece 0 finds measured coverage off from Monahan by more than a factor of 1.5 at any of the three winds: retune the gate or decay constants (`foamSim.ts` and `FOAM_GLSL` together) until it is within that factor. Otherwise record "within tolerance" and skip.                                                                                                                                                                                                                                                  |
+| 2   | Foam material         | H, U, C         | Foam stops being flat paint. (a) A height derived from the lace texture gives the foam its own normal, lit by the sun with wrap. (b) Cavities between bubbles darken (AO from the same height). (c) Fresh foam gets small wet specular sparkles, LOD-faded so they never shimmer. (d) Thin foam over water is tinted by the water's scatter colour instead of pure white. (e) Foam respects the sun shadow map, as the water already does. On Ultra the foam texture is generated at 512² instead of 256², in the browser. |
+| 3   | Fine ripples          | H, U, C         | A third ripple octave (tile about 0.37 m), wind-aligned. It fades by pixel footprint, like the existing octaves, and is also cut off beyond about 60 m from the camera to bound its cost; beyond that it folds into the roughness. The Bridge eye is about 20 m above the water, so the nearest water it sees is already about 20–40 m away. It gets no weight below about 2 m/s of wind. On C, a fourth octave at about 0.1 m. _(Fade rule: my call, after the builder check.)_                                           |
+| 4   | Hull collar           | H, U, C         | Along the waterline (where the existing `contact` term is), a band of churned foam whose width grows with speed and pitch motion. Its texture streams aft at the ship's speed relative to the water. Read from the existing wake track for each vessel (speed and heading); no new geometry.                                                                                                                                                                                                                               |
+| 5   | Bow wave              | H, U, C         | At speeds above about 4 kn: a foam-crested wave curling away from each side of the stem, shaded with a normal tilt so it catches light. Its length and foam grow with speed (Froude scaling), and it joins the Kelvin arms already drawn by the wake shader. No displacement.                                                                                                                                                                                                                                              |
+| 6   | Mist                  | H, U, C         | With each bow burst, slam or green water already emitted: a few large, soft, long-lived mist puffs. They scatter forward, so they glow when backlit by the sun and grey under cloud, and they are soft against the scene depth like the spray. They count toward the spray budget, or a small separate pool.                                                                                                                                                                                                               |
+| 7   | Cinematic above water | C               | Piece 3's fourth octave, spray and mist budgets ×2, and the render-scale pin extended above water. Cinematic still changes nothing on Low, Medium, High, or Ultra without the flag.                                                                                                                                                                                                                                                                                                                                        |
 
 Low and Medium get none of pieces 2–7. Their ocean and spray programs must be byte-identical, and
 tests must assert it, as the underwater budget tests do.
@@ -176,8 +188,10 @@ tests must assert it, as the underwater budget tests do.
 ## Success criteria
 
 - **Looks:** at the four fixed views, the after-screenshots read as rendered water. The owner judges
-  this from before/after images posted after each piece.
-- **Whitecaps:** measured coverage within a factor of 1.5 of Monahan at 8, 11 and 15 m/s.
+  this from before/after images posted after each piece. The fine ripples (piece 3) are judged in
+  the Bridge view and the close bow orbit.
+- **Whitecaps:** on High and on Ultra, measured coverage within a factor of 1.5 of Monahan at 8, 11
+  and 15 m/s, with the measurement set up as in Constraints.
 - **Low/Medium:** programs and draw counts identical; frame time within noise.
 - **High/Ultra above water:** a **total** frame-time budget across this project's pieces, measured
   under SwiftShader at the Bridge and Follow views against `82d9961`: **High at most +25%, Ultra
@@ -202,4 +216,7 @@ in the ship close-up project, and still only with the owner's go-ahead.
 - whether mist shares the spray pool or has its own
 - plumbing per tier (prefer shader defines that keep Low and Medium programs byte-identical)
 - test structure for pure helpers
+- limiting the collar to hulls (the `contact` term also fires at shores), and whether pitch feeds
+  it
+- pinning the render scale while benchmarking
 - retuning or dropping any piece whose look turns out wrong in the screenshots, before moving on
