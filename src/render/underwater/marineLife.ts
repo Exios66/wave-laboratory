@@ -288,6 +288,7 @@ export class MarineLifeLayer implements SceneryLayer {
   private planX = Number.NaN;
   private planY = Number.NaN;
   private planTier = '';
+  private planCinematic = false;
   /** Water depth and island state the plan was made for (as the underwater scenery sees them). */
   private planDepth = Number.NaN;
   private planIslands = false;
@@ -340,8 +341,8 @@ export class MarineLifeLayer implements SceneryLayer {
       { sp: 'jelly', geo: jellyGeo, mat: this.jellyMat, lit: null },
     ];
     for (const d of defs) {
-      // Full-tier caps are the largest; lower tiers just use fewer slots.
-      const cap = MARINE_BUDGET.full.caps[d.sp] ?? 0;
+      // Full-tier caps are the largest (doubled on Cinematic); lower tiers use fewer slots.
+      const cap = 2 * (MARINE_BUDGET.full.caps[d.sp] ?? 0);
       const mesh = new THREE.InstancedMesh(d.geo, d.mat, cap);
       mesh.name = `marine-${d.sp}`;
       mesh.count = 0;
@@ -402,13 +403,15 @@ export class MarineLifeLayer implements SceneryLayer {
     tier: SceneryFrame['tier'],
     envDepth: number,
     islands: boolean,
+    cinematic: boolean,
   ): void {
     const t = tier ?? 'full';
+    this.planCinematic = cinematic;
     this.planDepth = envDepth;
     this.planIslands = islands;
     this.reefs = reefsNear(wx, wy, { islands });
     this.gatherSites(wx, wy);
-    this.plan = planMarineLife(wx, wy, t, this.sites);
+    this.plan = planMarineLife(wx, wy, t, this.sites, cinematic);
     this.planX = wx;
     this.planY = wy;
     this.planTier = t;
@@ -439,7 +442,7 @@ export class MarineLifeLayer implements SceneryLayer {
 
   /**
    * Hide the layer when disabled or above water; otherwise update the visible instances.
-   * Replans when the tier, water depth or island toggle changes, or the camera moves more than
+   * Replans when the tier, Cinematic, water depth or island toggle changes, or the camera moves more than
    * 20 m horizontally.
    */
   update(frame: SceneryFrame): void {
@@ -455,14 +458,16 @@ export class MarineLifeLayer implements SceneryLayer {
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
+    const cinematic = frame.cinematic === true;
     if (
       this.plan === null ||
       tier !== this.planTier ||
+      cinematic !== this.planCinematic ||
       envDepth !== this.planDepth ||
       islands !== this.planIslands ||
       Math.hypot(wx - this.planX, wy - this.planY) > REPLAN_DISTANCE
     ) {
-      this.replan(wx, wy, tier, envDepth, islands);
+      this.replan(wx, wy, tier, envDepth, islands, cinematic);
     }
 
     // Lit fish on the full tier; the lower tiers keep their Lambert programs.

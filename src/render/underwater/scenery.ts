@@ -369,7 +369,8 @@ function vertexHash(x: number, y: number): number {
   return s - Math.floor(s);
 }
 
-const MAX_PLANTS = 2800;
+/** Plant instances: the full tier's dense beds, doubled again on Cinematic. */
+export const MAX_PLANTS = 5600;
 const MAX_HARD = 260;
 const MAX_WRECKS = 16;
 const MAX_PARTICLES = 1500;
@@ -396,6 +397,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private floraX = Number.NaN;
   private floraY = Number.NaN;
   private floraKey = '';
+  /** Plants per feature count: 2 on Cinematic (denser beds, the same draw call). */
+  private plantDensity = 1;
   /** Island reefs near the camera, refreshed as it moves; `reefVersion` keys the rebuilds. */
   private reefs: ReefSource[] = [];
   private reefX = Number.NaN;
@@ -490,6 +493,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     if (!enabled) this.object.visible = false;
   }
 
+  /** Plant instances placed (kelp and seagrass). */
+  get plantCount(): number {
+    return this.plantMesh.count;
+  }
+
   /** Number of active draw calls in the current frame (0 when surfaced). */
   get activeDrawCalls(): number {
     if (!this.object.visible) return 0;
@@ -562,7 +570,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     this.wreckMesh.visible = draws.wrecks;
     if (draws.plants || draws.hard || draws.wrecks) {
       const moved = Math.hypot(worldX - this.floraX, worldY - this.floraY) > 10;
-      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}`;
+      this.plantDensity = frame.cinematic === true && tier === 'full' ? 2 : 1;
+      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}`;
       if (moved || key !== this.floraKey || Number.isNaN(this.floraX)) {
         this.floraX = worldX;
         this.floraY = worldY;
@@ -642,6 +651,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     const features = underwaterFeaturesNear(worldX, worldY, UW_FLORA_RANGE, envDepth, reefs);
     let plantIdx = 0;
     let hardIdx = 0;
+    // High and Ultra keep half the slots; Cinematic may fill them all.
+    const plantCap = (MAX_PLANTS / 2) * this.plantDensity;
     let wreckIdx = 0;
     const up = new THREE.Vector3(0, 1, 0);
     for (const f of features) {
@@ -660,8 +671,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       const plant = f.kind === 'kelp' || f.kind === 'grass';
       if (plant ? !draws.plants : !draws.hard) continue;
       const rnd = mulberry32(f.seed);
-      for (let k = 0; k < f.count; k++) {
-        if (plant ? plantIdx >= MAX_PLANTS : hardIdx >= MAX_HARD) break;
+      const n = plant ? f.count * this.plantDensity : f.count;
+      for (let k = 0; k < n; k++) {
+        if (plant ? plantIdx >= plantCap : hardIdx >= MAX_HARD) break;
         const r = f.spread * Math.sqrt(rnd());
         const a = rnd() * Math.PI * 2;
         const ox = f.x + Math.cos(a) * r;

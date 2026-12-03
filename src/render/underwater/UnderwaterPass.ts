@@ -146,6 +146,8 @@ export interface UnderwaterParams {
   raySteps: number;
   /** Multiply in the ambient occlusion of `UnderwaterAoPass` (Ultra and Cinematic). */
   ao?: boolean;
+  /** Blur by depth after this pass (`UnderwaterDofPass`, Cinematic). Read by `PostStack`. */
+  dof?: boolean;
   /** The hull shadow map, to darken the rays beneath the hull. Omitted or null: none. */
   shadow?: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null;
 }

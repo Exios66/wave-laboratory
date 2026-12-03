@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { underwaterExtras } from '../underwater/hullShadow';
-import { UNDERWATER_BUDGET, UnderwaterSceneryLayer } from '../underwater/scenery';
+import { MAX_PLANTS, UNDERWATER_BUDGET, UnderwaterSceneryLayer } from '../underwater/scenery';
 import { IslandLayer } from './islands';
 import { SURF_RING_CAP, SURF_RING_RANGE, SurfRingLayer, type SurfAnchor } from './surfRings';
 import {
@@ -295,6 +295,26 @@ describe('underwater budget enforced on the real layer', () => {
     expect(full.every((d) => d)).toBe(true);
     layer.update(makeFrame(cam, { underwater: true, tier: 'mid', cameraDepth: 8, daylight: 0.9 }));
     expect(detailDefines(layer, 'UW_DETAIL').every((d) => !d)).toBe(true);
+    layer.dispose();
+  });
+
+  it('doubles the plants on Cinematic, within the instance cap', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const at = { underwater: true, tier: 'full' as const, cameraDepth: 8, daylight: 0.9 };
+    layer.update(makeFrame(cam, at));
+    const plain = layer.plantCount;
+    expect(plain).toBeGreaterThan(0);
+    layer.update(makeFrame(cam, { ...at, cinematic: true }));
+    const cine = layer.plantCount;
+    expect(cine).toBeGreaterThan(plain);
+    expect(cine).toBeLessThanOrEqual(Math.min(2 * plain, MAX_PLANTS));
+    expect(MAX_PLANTS).toBe(5600);
+    // Without Cinematic, High and Ultra keep the old cap.
+    expect(plain).toBeLessThanOrEqual(MAX_PLANTS / 2);
+    // Still the same draw calls: more instances, not more meshes.
+    expect(drawCalls(layer.object)).toBe(UNDERWATER_BUDGET.full - 1);
+    layer.update(makeFrame(cam, at));
+    expect(layer.plantCount).toBe(plain);
     layer.dispose();
   });
 

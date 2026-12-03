@@ -150,3 +150,23 @@ describe('PostStack underwater ambient occlusion', () => {
     expect(post.aoRunning).toBe(false);
   });
 });
+
+describe('PostStack underwater depth of field', () => {
+  it('runs only while submerged with Cinematic depth of field asked for', () => {
+    const { post } = setup();
+    expect(post.dofRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    expect(post.dofRunning).toBe(true);
+    post.setUnderwater({ ...UNDER, dof: false });
+    expect(post.dofRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    post.setUnderwater(null);
+    expect(post.dofRunning).toBe(false);
+  });
+
+  it('is off without the half-float chain', () => {
+    const { post } = setup(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    expect(post.dofRunning).toBe(false);
+  });
+});

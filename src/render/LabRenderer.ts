@@ -2650,6 +2650,7 @@ export class LabRenderer implements LabRendererApi {
         raySteps: godRaySteps(this.quality, this.cinematic),
         shadow,
         ao: extras.ao,
+        dof: extras.dof,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.

@@ -70,7 +70,12 @@
   internal reflection outside it, dark foam), `UnderwaterPass` in `PostStack` applies
   `c·e^(−K_d·d) + inscatter·(1 − e^(−K_d·d))` from the depth texture and forces the chain on even
   with every effect off, and the scene fog and rain are switched off. Without half-float targets
-  it falls back to a scalar `FogExp2` from the green-channel K_d.
+  it falls back to a scalar `FogExp2` from the green-channel K_d. Submerged extras by quality
+  (`underwaterExtras`): from High a hull-only shadow map along the refracted sun
+  (`hullShadow.ts`, vessel meshes on layer 3) carves the god rays and darkens the caustics; on
+  Ultra `UnderwaterAoPass` adds half-resolution ambient occlusion ahead of the absorption pass;
+  on Cinematic `UnderwaterDofPass` blurs by depth after it, reading the scene depth from the
+  composer's first buffer and copying its result back (neither swaps buffers).
 - **Ambient world.** Decorative scenery is a stack of `SceneryLayer`s updated once per frame with
   a read-only `SceneryFrame` (`calm`, `daylight`, `hs`, vessel positions, `underwater`,
   `waterType`, `tier`); nothing a layer does feeds back into the ocean or the hull forces.
