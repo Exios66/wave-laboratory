@@ -1739,12 +1739,24 @@ void main() {
   vDir = dot(d, d) > 1e-12 ? normalize(d) : vec2(1.0, 0.0);
   vStretch = clamp(length(v) * 0.05 - 0.2, 0.0, 2.5);
   float size = aMisc.y * (1.0 + uGrowth * u) * (1.0 + 0.8 * vStretch);
+#ifdef MIST
+  gl_PointSize = clamp(size * uPixelScale / max(-mv.z, 0.5), 1.0, 256.0);
+#else
   gl_PointSize = clamp(size * uPixelScale / max(-mv.z, 0.5), 1.0, 64.0);
+#endif
   vAlpha = uAlpha * min(1.0, u * 8.0) * (1.0 - u) * (1.0 - u);
   // Forward scattering: droplets glow when the sun is behind them, never past the bloom threshold.
   vec3 view = normalize(p - cameraPosition);
   float fs = pow(max(dot(view, uSunDir), 0.0), 4.0);
+#ifdef MIST
+  // Mist: Henyey-Greenstein forward scattering (g = 0.7), normalised to its peak (mistGlow in
+  // scene/particles.ts), so it glows toward the sun and stays under the bloom threshold.
+  float cosSun = dot(view, uSunDir);
+  float hgK = 1.0 + 0.49 - 1.4 * cosSun;
+  vLit = 0.8 + 0.9 * (0.027 / (hgK * sqrt(hgK))) * uSunK;
+#else
   vLit = 0.82 + 0.28 * fs * uSunK;
+#endif
   gl_Position = clip;
 }
 `;
@@ -1764,10 +1776,16 @@ void main() {
   vec2 c = (gl_PointCoord - 0.5) * 2.0;
   c.y = -c.y;
   vec2 q = vec2(dot(c, vDir), dot(c, vec2(-vDir.y, vDir.x)));
+#ifdef MIST
+  float r = dot(c, c);
+  if (r > 1.0) discard;
+  float soft = (1.0 - r) * (1.0 - r);
+#else
   q.y *= 1.0 + 0.8 * vStretch;
   float r = dot(q, q);
   if (r > 1.0) discard;
   float soft = (1.0 - r) * sqrt(1.0 - r);
+#endif
   // Soft particles: fade out over the last 0.8 m in front of whatever the prepass drew (hulls,
   // islands) instead of being cut off along a hard line.
   if (uSoft > 0.5) {
