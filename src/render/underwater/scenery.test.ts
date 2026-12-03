@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
 import { HOME_REEF, HOME_REEF_CREST } from './seafloor';
+import { buildPlantGeometry } from './uwGeometry';
+import { backlitGain } from './uwMaterials';
 import {
   kelpSwayAngle,
   reefsNear,
@@ -193,5 +195,26 @@ describe('home reef under the default start', () => {
     layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full' }));
     expect(layer.activeDrawCalls).toBeGreaterThanOrEqual(4);
     layer.dispose();
+  });
+});
+
+describe('plant detail', () => {
+  it('marks each vertex with its position across the blade, from -1 to 1', () => {
+    const geo = buildPlantGeometry();
+    const across = geo.getAttribute('aAcross');
+    expect(across).toBeDefined();
+    expect(across.itemSize).toBe(1);
+    expect(across.count).toBe(geo.getAttribute('position').count);
+    const v = Array.from(across.array as Float32Array);
+    expect(Math.min(...v)).toBe(-1);
+    expect(Math.max(...v)).toBe(1);
+  });
+
+  it('lights blades from behind only in daylight, toward the sun', () => {
+    expect(backlitGain(0, 1)).toBe(0);
+    expect(backlitGain(1, 0)).toBe(0);
+    expect(backlitGain(1, 1)).toBeGreaterThan(0);
+    expect(backlitGain(1, 1)).toBeLessThanOrEqual(1);
+    expect(backlitGain(0.5, 1)).toBeLessThan(backlitGain(1, 1));
   });
 });

@@ -23,6 +23,15 @@ export interface UwUniforms {
   uUwSunTravel: { value: THREE.Vector3 };
 }
 
+/**
+ * Strength of the light a blade passes on when the sun is behind it: daylight caustic brightness
+ * (0–1) times how squarely the eye looks into the refracted sun (0–1). Mirrored by `uwBacklit`.
+ */
+export function backlitGain(daylightCaustic: number, towardSun: number): number {
+  return Math.min(1, Math.max(0, daylightCaustic * towardSun * BACKLIT_STRENGTH));
+}
+const BACKLIT_STRENGTH = 0.8;
+
 /** Which surface a patched material draws: picks its detail branch. */
 export type UwSurface = 'seabed' | 'plant' | 'hard';
 
@@ -56,9 +65,15 @@ float uwCaustic(vec2 p, float t) {
   c = 1.17 - pow(c, 1.4);
   return clamp(pow(abs(c), 8.0), 0.0, 1.5);
 }
+#if defined(UW_DETAIL) && defined(UW_PLANT)
+varying vec3 vUwPlant;
+#endif
 #ifdef UW_DETAIL
 uniform vec3 uUwRipple;
 uniform vec3 uUwSunTravel;
+float uwBacklit(float daylightCaustic, float towardSun) {
+  return clamp(daylightCaustic * towardSun * ${BACKLIT_STRENGTH.toFixed(2)}, 0.0, 1.0);
+}
 float uwHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -101,6 +116,13 @@ const SEABED_COLOR_GLSL = /* glsl */ `
   // Darker, finer silt in the hollows of the relief noise.
   float uwSilt = smoothstep(0.55, 0.85, uwNoise(uwP * 0.07 + 11.0));
   diffuseColor.rgb *= uwShade * mix(1.0, 0.8, uwSilt);
+#endif
+#if defined(UW_DETAIL) && defined(UW_PLANT)
+  // Each blade its own green: up to 8% toward yellow or blue-green, and a little brighter or darker.
+  float uwHue = vUwPlant.y * 2.0 - 1.0;
+  diffuseColor.rgb *= vec3(1.0 + 0.08 * uwHue, 1.0, 1.0 - 0.08 * uwHue) * (0.92 + 0.16 * vUwPlant.z);
+  // A darker midrib down the centre of each ribbon.
+  diffuseColor.rgb *= mix(0.75, 1.0, smoothstep(0.06, 0.12, abs(vUwPlant.x)));
 #endif
 `;
 
@@ -146,7 +168,11 @@ export function patchUnderwaterMaterial(
         `#include <common>
 varying vec3 vUwWorld;
 uniform float uUwTime;
-uniform float uUwSway;`,
+uniform float uUwSway;
+#if defined(UW_DETAIL) && defined(UW_PLANT)
+attribute float aAcross;
+varying vec3 vUwPlant;
+#endif`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -173,7 +199,17 @@ uniform float uUwSway;`,
     uwP = instanceMatrix * uwP;
   #endif
   vUwWorld = (modelMatrix * uwP).xyz;
-}`,
+}
+#if defined(UW_DETAIL) && defined(UW_PLANT)
+{
+  vec2 uwI = vec2(0.0);
+  #ifdef USE_INSTANCING
+    uwI = instanceMatrix[3].xz;
+  #endif
+  vUwPlant = vec3(aAcross, fract(sin(dot(uwI, vec2(12.9898, 78.233))) * 43758.5453),
+    fract(sin(dot(uwI, vec2(39.3468, 11.135))) * 24634.6345));
+}
+#endif`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${CAUSTIC_GLSL}`)
@@ -193,6 +229,14 @@ uniform float uUwSway;`,
   float uwFade = exp(-uUwKd.g * 2.2 * uwDepth);
   float uwC = uwCaustic(vUwWorld.xz * 0.28, uUwTime * 0.5);
   totalEmissiveRadiance += diffuseColor.rgb * uwC * uUwCaustic * uwFade * uwUp * 0.9;
+#if defined(UW_DETAIL) && defined(UW_PLANT)
+  // Back-lit translucency: with the refracted sun behind the blade, it glows green-gold.
+  vec3 uwV = normalize(cameraPosition - vUwWorld);
+  // Looking into the sun through the blade, or at the blade's shaded side (light passing through it).
+  float uwBack = max(dot(uwN * sign(dot(uwN, uwV)), uUwSunTravel), 0.0);
+  float uwToward = max(pow(max(dot(uwV, uUwSunTravel), 0.0), 4.0), 0.6 * uwBack * uwBack);
+  totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * uwBacklit(uUwCaustic, uwToward) * uwFade;
+#endif
 }`,
       );
   };
