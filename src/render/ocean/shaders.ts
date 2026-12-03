@@ -784,6 +784,43 @@ float hullContactFoam(vec2 p, int i, float L, float B, float contact) {
   return clamp(max(collar, max(0.7 * cushion, 0.85 * crest)) * contact, 0.0, 1.0);
 }
 
+#ifdef HERO_WATER
+// The bow-wave crest of hullContactFoam, lifted: its outer face tilts the normal away from the
+// hull, so the crest catches the light (bowWaveLift in scene/wakes.ts). Normals only, no
+// displacement; computed only inside a vessel's wake box. Returns a slope in label (x, y).
+vec2 bowWaveTilt(vec2 p) {
+  vec2 tilt = vec2(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (float(i) + 0.5 > uWakeCount) break;
+    vec4 box = uWakeBox[i];
+    if (p.x < box.x || p.y < box.y || p.x > box.z || p.y > box.w) continue;
+    vec4 ship = uWakeShip[i];
+    if (ship.z < 0.01) continue;
+    vec4 h0 = texelFetch(uWakeTex, ivec2(0, 2 * i), 0);
+    vec4 h1 = texelFetch(uWakeTex, ivec2(1, 2 * i), 0);
+    float u = max(texelFetch(uWakeTex, ivec2(0, 2 * i + 1), 0).x, 0.0);
+    vec2 hd = h1.xy - h0.xy;
+    float hl = max(length(hd), 1.0);
+    float fn = u / sqrt(9.81 * hl);
+    float lift = 0.25 * smoothstep(0.08, 0.3, fn);
+    if (lift <= 0.0) continue;
+    float B = max(ship.y, 1.0);
+    vec2 hdir = hd / hl;
+    vec2 rel = p - h0.xy;
+    float s = dot(rel, hdir);
+    vec2 perp = vec2(hdir.y, -hdir.x);
+    float cr = dot(rel, perp);
+    float hw = hullHalfWidth(s, hl, B);
+    // The same band as the crest's foam in hullContactFoam.
+    float band = (1.0 - smoothstep(0.0, 0.1 * B + 0.3, abs(abs(cr) - (hw + 0.15 * B * fn))))
+      * smoothstep(-0.03 * hl, 0.0, s) * (1.0 - smoothstep(0.15 * hl, 0.25 * hl, s));
+    // Height falls away from the hull on the crest's outer face: a negative slope outward.
+    tilt -= (cr < 0.0 ? -perp : perp) * lift * band * ship.z;
+  }
+  return tilt;
+}
+
+#endif
 // Ship wakes along each hull's recorded track (see render/scene/wakes.ts). Row 2i of uWakeTex
 // holds (x, y, time laid, odometer) in the water frame, bow first; row 2i + 1 the speed then.
 // p is the water-frame label, so the foam rides the orbital motion and drifts with the current.
@@ -1108,6 +1145,9 @@ void main() {
 #endif
 #endif
   vec2 cap = rip.x * wd + rip.y * vec2(-wd.y, wd.x);
+#ifdef HERO_WATER
+  cap += bowWaveTilt(label);
+#endif
   if (uRain > 0.1 && near > 0.0) {
     cap += rainRipples(world, clamp(uRain / 20.0, 0.3, 3.0)) * 0.08 * near * clamp(uRain / 15.0, 0.2, 1.0);
   }
