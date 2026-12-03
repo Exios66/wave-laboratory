@@ -1,6 +1,6 @@
 # Cinematic underwater: design
 
-Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho`
+Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: awaiting owner approval
 
 ## Intent
 
@@ -183,7 +183,8 @@ budget tests should assert it.
   frame time under SwiftShader stays within noise.
 - **Surfaced:** zero added draws or passes above water (existing budget test, extended).
 - **High/Ultra underwater:** a **total** frame-time budget across all pieces together, measured
-  under SwiftShader at the fixed views against `6ab61ec` (OPEN: limits to be set by the owner).
+  under SwiftShader at the fixed views against `6ab61ec`. **Limits (owner's decision): High at
+  most 25% slower in total, Ultra at most 50%.** Cinematic has no limit.
   The builder tracks the running total after each piece. A piece that would push the total over
   its tier's limit gets fewer samples, or moves up to Ultra or Cinematic only.
 - **Cinematic:** no frame-rate target beyond "usable for framing a shot". The owner checks it on
