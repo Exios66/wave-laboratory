@@ -117,9 +117,9 @@ import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
 import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
 import {
-  MIST_BUDGET,
   MIST_STYLE,
   mistPuffs,
+  sprayBudget,
   RainField,
   SMOKE_STYLE,
   SprayPool,
@@ -915,8 +915,12 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setPost(settings: PostSettings): void {
-    this.cinematic = settings.cinematic;
-    this.applyOceanDefines();
+    if (settings.cinematic !== this.cinematic) {
+      this.cinematic = settings.cinematic;
+      this.applyOceanDefines();
+      this.rebuildSpray();
+      this.rebuildMist();
+    }
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
     this.ocean.uniforms.uSunHdr!.value = this.post.bloomOn ? SUN_HDR : 1;
@@ -985,7 +989,7 @@ export class LabRenderer implements LabRendererApi {
     this.spray.dispose();
     this.smoke.dispose();
     this.rain = new RainField(budget.rain);
-    this.spray = new GpuSprayPool(budget.spray);
+    this.spray = new GpuSprayPool(sprayBudget(budget.spray, quality, this.cinematic).spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
     this.rebuildMist();
@@ -999,9 +1003,19 @@ export class LabRenderer implements LabRendererApi {
     }
   }
 
+  /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
+  private rebuildSpray(): void {
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).spray;
+    if (this.spray.capacity === n) return;
+    this.scene.remove(this.spray.object);
+    this.spray.dispose();
+    this.spray = new GpuSprayPool(n);
+    this.scene.add(this.spray.object);
+  }
+
   /** (Re)make the mist pool for the quality's budget, freeing the old one; none without a budget. */
   private rebuildMist(): void {
-    const n = MIST_BUDGET[this.quality];
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).mist;
     if (this.mist && this.mist.capacity === n) return;
     if (this.mist) {
       this.scene.remove(this.mist.object);

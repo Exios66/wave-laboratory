@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { MIST_BUDGET, mistGlow, mistPuffs, SprayPool } from './particles';
+import { MIST_BUDGET, mistGlow, mistPuffs, sprayBudget, SprayPool } from './particles';
 import type { SprayEmitter } from './particles';
 
 const emitter = (x: number, life = 100): SprayEmitter => ({
@@ -77,5 +77,14 @@ describe('mist', () => {
     expect(mistGlow(1, 1)).toBeLessThanOrEqual(2.4);
     expect(mistGlow(1, 1)).toBeGreaterThan(mistGlow(-1, 1));
     expect(mistGlow(0.3, 0)).toBe(0.8);
+  });
+});
+
+describe('Cinematic spray budget', () => {
+  it('doubles spray and mist on Ultra with Cinematic only', () => {
+    expect(sprayBudget(4000, 'ultra', true)).toEqual({ spray: 8000, mist: 480 });
+    expect(sprayBudget(4000, 'ultra', false)).toEqual({ spray: 4000, mist: 240 });
+    expect(sprayBudget(2600, 'high', true)).toEqual({ spray: 2600, mist: 160 });
+    expect(sprayBudget(500, 'low', true).mist).toBe(0);
   });
 });
