@@ -45,3 +45,21 @@ export function sameDefines(a: Record<string, unknown>, b: Record<string, unknow
   const ka = Object.keys(a);
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
 }
+
+/** Tile sizes [m] of the fine ripple octaves: C on High and Ultra, D with Cinematic. */
+export const FINE_TILE_C = 0.37;
+export const FINE_TILE_D = 0.1;
+/** Camera distance [m] over which the fine ripples fade out. */
+export const FINE_NEAR = [40, 60] as const;
+/** Wind [m/s] over which they appear (below it the sea is glassy). */
+export const FINE_WIND = [1, 2.5] as const;
+
+/**
+ * Weight of the fine ripple octaves at a camera distance [m] and wind [m/s]: 1 on the near water
+ * in any real wind, 0 beyond 60 m and in a calm. Mirrored in OCEAN_FRAG.
+ */
+export function fineRippleWeight(distance: number, wind: number): number {
+  return (
+    smooth(FINE_WIND[0], FINE_WIND[1], wind) * (1 - smooth(FINE_NEAR[0], FINE_NEAR[1], distance))
+  );
+}

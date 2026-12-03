@@ -1,4 +1,11 @@
-import { SPARKLE_FOOT, SPARKLE_SUN } from './heroWater';
+import {
+  FINE_NEAR,
+  FINE_TILE_C,
+  FINE_TILE_D,
+  FINE_WIND,
+  SPARKLE_FOOT,
+  SPARKLE_SUN,
+} from './heroWater';
 
 /** A GLSL float literal. */
 const glf = (v: number): string => v.toFixed(4);
@@ -697,6 +704,10 @@ const float DETAIL_RANGE = 4.0;
 // Ripple tiles of the two detail octaves [m].
 const float DETAIL_TILE_A = 5.3;
 const float DETAIL_TILE_B = 1.37;
+#ifdef HERO_WATER
+const float FINE_TILE_C = ${glf(FINE_TILE_C)};
+const float FINE_TILE_D = ${glf(FINE_TILE_D)};
+#endif
 // Foam texture tiles [m].
 const float FOAM_TILE_A = 11.0;
 #ifdef HERO_WATER
@@ -1075,6 +1086,27 @@ void main() {
   vec2 ripB = (tb.rg - 0.5) * (2.0 * DETAIL_RANGE) * ampB;
   ripB = mat2(0.96, -0.28, 0.28, 0.96) * ripB;
   rip += ripB;
+#ifdef HERO_WATER
+  // Fine ripples on the near water (fineRippleWeight in ocean/heroWater.ts): a third octave and,
+  // with Cinematic, a fourth, each turned against the last so their tiles never line up. Skipped
+  // (a branch coherent over whole regions) where they would not show.
+  float fineW = smoothstep(${glf(FINE_WIND[0])}, ${glf(FINE_WIND[1])}, uWind)
+    * (1.0 - smoothstep(${glf(FINE_NEAR[0])}, ${glf(FINE_NEAR[1])}, dist));
+  float ampC = 0.035 * rough;
+  if (fineW > 0.0) {
+    vec2 qc = mat2(0.80, 0.60, -0.60, 0.80) * wq / FINE_TILE_C - vec2(uTime * 0.18 / FINE_TILE_C, 0.41);
+    vec2 ripC = (texture(uSurfaceTex, qc).rg - 0.5) * (2.0 * DETAIL_RANGE) * ampC * fineW;
+    rip += mat2(0.80, -0.60, 0.60, 0.80) * ripC;
+  }
+#ifdef HERO_CINEMATIC
+  float ampD = 0.02 * rough;
+  if (fineW > 0.0) {
+    vec2 qd = mat2(0.28, 0.96, -0.96, 0.28) * wq / FINE_TILE_D - vec2(uTime * 0.1 / FINE_TILE_D, 0.73);
+    vec2 ripD = (texture(uSurfaceTex, qd).rg - 0.5) * (2.0 * DETAIL_RANGE) * ampD * fineW;
+    rip += mat2(0.28, -0.96, 0.96, 0.28) * ripD;
+  }
+#endif
+#endif
   vec2 cap = rip.x * wd + rip.y * vec2(-wd.y, wd.x);
   if (uRain > 0.1 && near > 0.0) {
     cap += rainRipples(world, clamp(uRain / 20.0, 0.3, 3.0)) * 0.08 * near * clamp(uRain / 15.0, 0.2, 1.0);
@@ -1097,6 +1129,16 @@ void main() {
   float lodA = log2(footAniso * 256.0 / DETAIL_TILE_A);
   float lodB = log2(footAniso * 256.0 / DETAIL_TILE_B);
   mss += 2.0 * (ampA * ampA * smoothstep(0.8, 5.9, lodA) + ampB * ampB * smoothstep(0.8, 5.9, lodB));
+#ifdef HERO_WATER
+  // The fine octaves resolve part of the capillary floor above: the share they draw comes out
+  // of the roughness, so far water (fineW = 0) keeps exactly the roughness it had.
+  float lodC = log2(footAniso * 256.0 / FINE_TILE_C);
+  mss -= 2.0 * ampC * ampC * fineW * (1.0 - smoothstep(0.8, 5.9, lodC));
+#ifdef HERO_CINEMATIC
+  float lodD = log2(footAniso * 256.0 / FINE_TILE_D);
+  mss -= 2.0 * ampD * ampD * fineW * (1.0 - smoothstep(0.8, 5.9, lodD));
+#endif
+#endif
   // Capped near the largest slope variance measured at sea (Cox and Munk at storm winds).
   float a2 = clamp(mss, 2.0e-4, 0.14);
   float alpha = sqrt(a2);
