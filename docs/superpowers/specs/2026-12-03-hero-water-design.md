@@ -1,6 +1,6 @@
 # Hero water: design
 
-Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: draft for the owner (builder check folded in)
+Date: 2026-12-03 · Branch: `claude/loving-planck-jf5rho` · Status: approved by the owner
 
 ## Intent
 
