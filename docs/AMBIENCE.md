@@ -35,6 +35,16 @@ Submerged extras by quality (`underwaterExtras` in `render/underwater/hullShadow
 
 Cinematic is a display preference (**Settings → Display**) that applies only at Ultra. It adds no draw calls: the denser kelp and fish are more instances on the same meshes. The depth of field (`UnderwaterDofPass`) focuses on the centre of the screen, eased over 0.3 s on the GPU, with a 12 px largest blur.
 
+Above water the same settings shade the sea and its spray (`render/ocean/heroWater.ts`, `render/scene/particles.ts`; Low and Medium are unchanged):
+
+| Setting       | Foam relief and sparkle | Fine ripple octaves (near, in a wind) | Bow-wave crest tilt | Surface detail texture | Spray / mist particles (`MIST_BUDGET`) |
+| ------------- | ----------------------- | ------------------------------------- | ------------------- | ---------------------- | -------------------------------------- |
+| High          | yes                     | 1                                     | yes                 | 256²                   | as before / 160                        |
+| Ultra         | yes                     | 1                                     | yes                 | 512²                   | as before / 240                        |
+| **Cinematic** | yes                     | 2                                     | yes                 | 512²                   | doubled / 480                          |
+
+Mist adds one draw call on High and Ultra (a second spray pool); Cinematic adds none.
+
 Island reefs: when `islands` is on and the sea is deep, `reefsNear` turns each island into a `ReefSource`; `floorDepthAt(x, y, envDepth, reefs)` gives a 1.5 to 4 m lagoon floor, then a 1:8 shelf (60 m deep roughly 430 m past the lagoon edge, influence ends at 600 m). The floor, plants, coral, rocks and wrecks draw only where that floor exists (`floorModeAt`); the camera clamp over a reef is `maxCameraDepthAt`. Far from every island, or with islands off, ordinary deep water is blue water with no floor (draws: particles, plus the shafts on full). The one exception is the home reef below, which stays visible with islands off. Islands start at least 450 m from the origin, so the default start gets its own **home reef** (`HOME_REEF`): a submerged seamount centred on the origin with an 8 to 14 m crest (radius 250 m) and flanks shelving at 1:6 into blue water by about 800 m, dressed with the same kelp, coral, rocks and the Flight 19 Avenger. It is scenery only: no island above water, so islands, traffic and navigation clear zones ignore it, and physics keeps `env.depth` (the wave field and hull hydrostatics never see it). It follows the `underwater` toggle and is independent of the `islands` toggle.
 
 Each cap lives in the module that enforces it (`render/scenery/traffic.ts`, `render/underwater/scenery.ts`).
