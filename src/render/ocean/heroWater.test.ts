@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { foamTextureSize, oceanDefines, sameDefines, sparkleGain } from './heroWater';
+import {
+  FINE_TILE_C,
+  FINE_TILE_D,
+  fineRippleWeight,
+  foamTextureSize,
+  oceanDefines,
+  sameDefines,
+  sparkleGain,
+} from './heroWater';
 import { resolveIfdefs } from './glslPreprocess';
 import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT } from './shaders';
 
@@ -124,5 +132,27 @@ describe('hero tiers', () => {
       expect(g).toBeLessThanOrEqual(prev);
       prev = g;
     }
+  });
+});
+
+describe('fine ripples', () => {
+  it('cover the near water in a wind, and nothing far off or in a calm', () => {
+    expect(fineRippleWeight(10, 11)).toBe(1);
+    expect(fineRippleWeight(70, 11)).toBe(0);
+    expect(fineRippleWeight(10, 1)).toBe(0);
+    const mid = fineRippleWeight(50, 11);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1);
+    let prev = Infinity;
+    for (let d = 0; d <= 80; d += 2) {
+      const w = fineRippleWeight(d, 11);
+      expect(w).toBeLessThanOrEqual(prev);
+      prev = w;
+    }
+  });
+
+  it('use tiles finer than the existing octaves', () => {
+    expect(FINE_TILE_C).toBe(0.37);
+    expect(FINE_TILE_D).toBe(0.1);
   });
 });
