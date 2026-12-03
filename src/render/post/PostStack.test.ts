@@ -136,3 +136,17 @@ describe('PostStack wet lens', () => {
     expect(post.lensRunning).toBe(false);
   });
 });
+
+describe('PostStack underwater ambient occlusion', () => {
+  it('runs only while submerged with occlusion asked for', () => {
+    const { post } = setup();
+    expect(post.aoRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, ao: true });
+    expect(post.aoRunning).toBe(true);
+    post.setUnderwater({ ...UNDER, ao: false });
+    expect(post.aoRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, ao: true });
+    post.setUnderwater(null);
+    expect(post.aoRunning).toBe(false);
+  });
+});

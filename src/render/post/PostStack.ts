@@ -29,6 +29,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { DEFAULT_POST, type PostSettings } from '../api';
+import { UnderwaterAoPass } from '../underwater/UnderwaterAoPass';
 import { UnderwaterPass, type UnderwaterParams } from '../underwater/UnderwaterPass';
 import { jitterOffset } from './taa';
 import { LensPass } from './LensPass';
@@ -106,6 +107,7 @@ export class PostStack {
   private bloom: UnrealBloomPass | null = null;
   private grade: ShaderPass | null = null;
   private underwaterPass: UnderwaterPass | null = null;
+  private aoPass: UnderwaterAoPass | null = null;
   private taaPass: TaaPass | null = null;
   private lensPass: LensPass | null = null;
   private lensDrops: readonly Droplet[] = [];
@@ -220,6 +222,12 @@ export class PostStack {
   setUnderwater(params: UnderwaterParams | null): void {
     this.underwater = params;
     this.underwaterPass?.set(params);
+    if (this.aoPass) this.aoPass.enabled = this.aoRunning;
+  }
+
+  /** Whether the underwater ambient occlusion draws this frame (Ultra and Cinematic, submerged). */
+  get aoRunning(): boolean {
+    return this.supported && this.underwater?.ao === true;
   }
 
   /** Whether the sun glint and lightning should be boosted above 1.0 for the bloom pass. */
@@ -301,11 +309,16 @@ export class PostStack {
     const grade = new ShaderPass(GradeShader);
     const underwater = new UnderwaterPass(this.camera);
     underwater.set(this.underwater);
+    const ao = new UnderwaterAoPass(this.camera);
+    ao.enabled = this.aoRunning;
+    underwater.setAoTexture(ao.texture);
     const taa = new TaaPass(this.camera);
     const lens = new LensPass();
     const passes: Pass[] = [
       new RenderPass(this.scene, this.camera),
       this.sceneDone,
+      // Draws into its own half-size targets only; the underwater pass multiplies it in.
+      ao,
       underwater,
       // Reads the scene target's depth: only ever on while the underwater pass is off.
       taa,
@@ -319,6 +332,7 @@ export class PostStack {
     this.bloom = bloom;
     this.grade = grade;
     this.underwaterPass = underwater;
+    this.aoPass = ao;
     this.taaPass = taa;
     this.lensPass = lens;
     this.composer = composer;
@@ -345,6 +359,7 @@ export class PostStack {
     this.bloom = null;
     this.grade = null;
     this.underwaterPass = null;
+    this.aoPass = null;
     this.taaPass = null;
     this.lensPass = null;
   }

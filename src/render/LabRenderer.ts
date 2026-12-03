@@ -2629,7 +2629,8 @@ export class LabRenderer implements LabRendererApi {
             )
           : null;
       // The hull's shadow along the refracted sun carves the rays and darkens the caustics.
-      const size = underwaterExtras(this.quality, this.cinematic, true).shadow;
+      const extras = underwaterExtras(this.quality, this.cinematic, true);
+      const size = extras.shadow;
       let shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null = null;
       if (size > 0 && rays && rays.strength > 0) {
         this.hullShadow ??= new HullShadow(size);
@@ -2646,6 +2647,7 @@ export class LabRenderer implements LabRendererApi {
         rays,
         raySteps: godRaySteps(this.quality, this.cinematic),
         shadow,
+        ao: extras.ao,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.

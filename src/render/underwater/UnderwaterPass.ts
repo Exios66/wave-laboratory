@@ -41,6 +41,7 @@ const UnderwaterShader = {
     uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
     uUwShadow: { value: null as THREE.Texture | null },
     uUwShadowMatrix: { value: new THREE.Matrix4() },
+    uAo: { value: null as THREE.Texture | null },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -72,9 +73,16 @@ const UnderwaterShader = {
     #ifdef UW_SHADOW
     ${HULL_SHADOW_GLSL}
     #endif
+    #ifdef UW_AO
+    uniform sampler2D uAo;
+    #endif
     ${SURFACE_LIGHT_GLSL}
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
+      #ifdef UW_AO
+      // Contact shadowing (UnderwaterAoPass) darkens the lit surface before the water fogs it.
+      c.rgb *= texture2D(uAo, vUv).r;
+      #endif
       float z = texture2D(tDepth, vUv).x;
       float viewZ = uReversed > 0.5
         ? (uNear * uFar) / (uNear + z * (uFar - uNear))
@@ -136,6 +144,8 @@ export interface UnderwaterParams {
   rays?: { dir: readonly [number, number, number]; strength: number } | null;
   /** God-ray march steps (12 High, 20 Ultra, 32 Cinematic). */
   raySteps: number;
+  /** Multiply in the ambient occlusion of `UnderwaterAoPass` (Ultra and Cinematic). */
+  ao?: boolean;
   /** The hull shadow map, to darken the rays beneath the hull. Omitted or null: none. */
   shadow?: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null;
 }
@@ -174,7 +184,17 @@ export class UnderwaterPass extends ShaderPass {
       else delete defines.UW_SHADOW;
       changed = true;
     }
+    if ('UW_AO' in defines !== (params.ao === true)) {
+      if (params.ao) defines.UW_AO = '';
+      else delete defines.UW_AO;
+      changed = true;
+    }
     if (changed) this.material.needsUpdate = true;
+  }
+
+  /** The occlusion texture to multiply in while `ao` is on (`UnderwaterAoPass.texture`). */
+  setAoTexture(texture: THREE.Texture | null): void {
+    this.uniforms.uAo!.value = texture;
   }
 
   override render(
