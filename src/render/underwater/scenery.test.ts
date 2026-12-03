@@ -234,3 +234,26 @@ describe('shared underwater uniforms', () => {
     layer.dispose();
   });
 });
+
+describe('hull shadow on the scenery', () => {
+  it('switches the shadow test on every scenery material and back off', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const texture = new THREE.Texture();
+    const matrix = new THREE.Matrix4().makeTranslation(1, 2, 3);
+    const mats = () => {
+      const out = new Set<THREE.Material>();
+      layer.object.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (m && (o as THREE.Mesh).isMesh) out.add(m as THREE.Material);
+      });
+      return [...out];
+    };
+    layer.setShadow({ texture, matrix });
+    expect(layer.uniforms.uUwShadow.value).toBe(texture);
+    expect(layer.uniforms.uUwShadowMatrix.value.equals(matrix)).toBe(true);
+    for (const m of mats()) expect(m.defines).toHaveProperty('UW_SHADOW');
+    layer.setShadow(null);
+    for (const m of mats()) expect(m.defines ?? {}).not.toHaveProperty('UW_SHADOW');
+    layer.dispose();
+  });
+});

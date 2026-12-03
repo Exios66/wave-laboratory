@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import type { WebGLRenderer } from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { HULL_SHADOW_GLSL } from './hullShadow';
 import { depthGrade } from './seafloor';
 
 const UnderwaterShader = {
@@ -37,6 +38,8 @@ const UnderwaterShader = {
     uCamRight: { value: new THREE.Vector3(1, 0, 0) },
     uCamUp: { value: new THREE.Vector3(0, 1, 0) },
     uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
+    uUwShadow: { value: null as THREE.Texture | null },
+    uUwShadowMatrix: { value: new THREE.Matrix4() },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -65,6 +68,9 @@ const UnderwaterShader = {
     uniform vec3 uCamUp;
     uniform vec3 uCamFwd;
     varying vec2 vUv;
+    #ifdef UW_SHADOW
+    ${HULL_SHADOW_GLSL}
+    #endif
     // Light focused by the wave facets at a point on the surface (0 dark, 1 bright).
     float surfaceLight(vec2 q, float t) {
       float a = sin(q.x * 0.9 + t * 0.8 + sin(q.y * 0.6 - t * 0.5) * 1.4);
@@ -98,15 +104,20 @@ const UnderwaterShader = {
         float dmax = min(d, 45.0);
         float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         float acc = 0.0;
-        for (int i = 0; i < 12; i++) {
-          float t = (float(i) + jitter) / 12.0 * dmax;
+        for (int i = 0; i < UW_RAY_STEPS; i++) {
+          float t = (float(i) + jitter) / float(UW_RAY_STEPS) * dmax;
           vec3 p = uCamPos + rd * t;
           if (p.y < -0.2) {
             vec3 q = p - uSunTravel * (p.y / uSunTravel.y);
-            acc += surfaceLight(q.xz, uTime) * exp(-uKd.g * 1.3 * -p.y);
+            float lit = surfaceLight(q.xz, uTime) * exp(-uKd.g * 1.3 * -p.y);
+            #ifdef UW_SHADOW
+            // The hull carves a dark shaft: no sunlight below it along the sun's path.
+            lit *= 1.0 - uwHullShadow(p);
+            #endif
+            acc += lit;
           }
         }
-        acc *= dmax / 12.0;
+        acc *= dmax / float(UW_RAY_STEPS);
         float towardSun = max(dot(rd, -uSunTravel), 0.0);
         float phase = 0.35 + 0.65 * towardSun * towardSun;
         rays = (uInscatter * 3.0 + vec3(0.004, 0.012, 0.016)) * acc * phase * uRays * 0.08;
@@ -128,12 +139,17 @@ export interface UnderwaterParams {
   depth?: number;
   /** Volumetric god rays (full tier): refracted sun travel direction (y-up) and strength 0–1. */
   rays?: { dir: readonly [number, number, number]; strength: number } | null;
+  /** God-ray march steps (12 High, 20 Ultra, 32 Cinematic). */
+  raySteps: number;
+  /** The hull shadow map, to darken the rays beneath the hull. Omitted or null: none. */
+  shadow?: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null;
 }
 
 export class UnderwaterPass extends ShaderPass {
   constructor(private readonly camera: THREE.PerspectiveCamera) {
     super(UnderwaterShader);
     this.enabled = false;
+    this.material.defines.UW_RAY_STEPS = 12;
   }
 
   set(params: UnderwaterParams | null): void {
@@ -146,6 +162,24 @@ export class UnderwaterPass extends ShaderPass {
     (this.uniforms.uTint!.value as THREE.Vector3).fromArray(grade.tint);
     this.uniforms.uRays!.value = params.rays?.strength ?? 0;
     if (params.rays) (this.uniforms.uSunTravel!.value as THREE.Vector3).fromArray(params.rays.dir);
+    // Defines change the program: touch them only when they change.
+    const defines = this.material.defines;
+    let changed = false;
+    if (defines.UW_RAY_STEPS !== params.raySteps) {
+      defines.UW_RAY_STEPS = params.raySteps;
+      changed = true;
+    }
+    const shadow = params.shadow ?? null;
+    if (shadow) {
+      this.uniforms.uUwShadow!.value = shadow.texture;
+      this.uniforms.uUwShadowMatrix!.value = shadow.matrix;
+    }
+    if ('UW_SHADOW' in defines !== (shadow !== null)) {
+      if (shadow) defines.UW_SHADOW = '';
+      else delete defines.UW_SHADOW;
+      changed = true;
+    }
+    if (changed) this.material.needsUpdate = true;
   }
 
   override render(

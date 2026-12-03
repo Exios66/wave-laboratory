@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { VesselTypeSchema } from '../../schema/experiment';
 import { applyHullWeathering, hullWeathering, setHullFouling, sheerHeights } from './weathering';
-import { createUwUniforms } from '../underwater/uwMaterials';
+import { createUwUniforms, setUnderwaterShadow } from '../underwater/uwMaterials';
 import { detailKit } from './detail';
 
 describe('hull weathering', () => {
@@ -97,6 +97,18 @@ describe('hull fouling', () => {
     expect(shader.fragmentShader).toContain('#ifdef HULL_FOULING');
     expect(shader.fragmentShader).toContain('wFoul');
     expect(shader.uniforms.uUwCaustic).toBe(uw.uUwCaustic);
+  });
+
+  it('keeps caustics off the hull where it shades itself', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    const uw = createUwUniforms();
+    applyHullWeathering(mat, -3, hullWeathering('cargo-ship'), 0xffffff, uw);
+    setHullFouling(mat, true);
+    setUnderwaterShadow(mat, true);
+    const shader = compile(mat);
+    expect(shader.uniforms.uUwShadow).toBe(uw.uUwShadow);
+    expect(shader.uniforms.uUwShadowMatrix).toBe(uw.uUwShadowMatrix);
+    expect(shader.fragmentShader).toContain('wC *= 1.0 - uwHullShadow(vUwWorld)');
   });
 
   it('leaves a hull that is not weathered alone', () => {

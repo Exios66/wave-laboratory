@@ -7,6 +7,7 @@
  * The absorption pass fogs the result as for everything else underwater.
  */
 import * as THREE from 'three';
+import { HULL_SHADOW_GLSL } from './hullShadow';
 import { UW_BLADE_H } from './uwGeometry';
 
 export interface UwUniforms {
@@ -21,6 +22,9 @@ export interface UwUniforms {
   uUwRipple: { value: THREE.Vector3 };
   /** Refracted sun travel direction under the surface (unit, y-up). */
   uUwSunTravel: { value: THREE.Vector3 };
+  /** Hull shadow map and its world → map matrix (`HullShadow`), while `UW_SHADOW` is on. */
+  uUwShadow: { value: THREE.Texture | null };
+  uUwShadowMatrix: { value: THREE.Matrix4 };
 }
 
 /**
@@ -43,6 +47,8 @@ export function createUwUniforms(): UwUniforms {
     uUwSway: { value: 0.4 },
     uUwRipple: { value: new THREE.Vector3(0, 1, 0.12) },
     uUwSunTravel: { value: new THREE.Vector3(0, -1, 0) },
+    uUwShadow: { value: null },
+    uUwShadowMatrix: { value: new THREE.Matrix4() },
   };
 }
 
@@ -68,6 +74,9 @@ float uwCaustic(vec2 p, float t) {
 }
 #if defined(UW_DETAIL) && defined(UW_PLANT)
 varying vec3 vUwPlant;
+#endif
+#ifdef UW_SHADOW
+${HULL_SHADOW_GLSL}
 #endif
 #ifdef UW_DETAIL
 uniform vec3 uUwRipple;
@@ -229,6 +238,10 @@ varying vec3 vUwPlant;
   float uwUp = smoothstep(0.25, 0.85, abs(uwN.y));
   float uwFade = exp(-uUwKd.g * 2.2 * uwDepth);
   float uwC = uwCaustic(vUwWorld.xz * 0.28, uUwTime * 0.5);
+#ifdef UW_SHADOW
+  // Caustics are the direct sun: none in the hull's shadow.
+  uwC *= 1.0 - uwHullShadow(vUwWorld);
+#endif
   totalEmissiveRadiance += diffuseColor.rgb * uwC * uUwCaustic * uwFade * uwUp * 0.9;
 #if defined(UW_DETAIL) && defined(UW_PLANT)
   // Back-lit translucency: with the refracted sun behind the blade, it glows green-gold.
@@ -267,6 +280,19 @@ export function setUnderwaterDetail(material: THREE.Material, on: boolean): void
     delete defines.UW_DETAIL;
     for (const d of Object.values(SURFACE_DEFINE)) delete defines[d];
   }
+  material.defines = defines;
+  material.needsUpdate = true;
+}
+
+/**
+ * Switch the hull-shadow test on a material whose shader includes `CAUSTIC_GLSL` (the scenery
+ * materials and the fouled hull). On only while submerged with a shadow map drawn.
+ */
+export function setUnderwaterShadow(material: THREE.Material, on: boolean): void {
+  const defines: Record<string, unknown> = { ...(material.defines ?? {}) };
+  if ('UW_SHADOW' in defines === on) return;
+  if (on) defines.UW_SHADOW = '';
+  else delete defines.UW_SHADOW;
   material.defines = defines;
   material.needsUpdate = true;
 }

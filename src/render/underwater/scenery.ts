@@ -47,7 +47,12 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import { createUwUniforms, patchUnderwaterMaterial, setUnderwaterDetail } from './uwMaterials';
+import {
+  createUwUniforms,
+  patchUnderwaterMaterial,
+  setUnderwaterDetail,
+  setUnderwaterShadow,
+} from './uwMaterials';
 import { MarineParticles } from './uwParticles';
 
 export { UNDERWATER_BUDGET };
@@ -466,6 +471,17 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     }
     this.object.add(mesh);
     return mesh;
+  }
+
+  /** Darken caustics under the hull with its shadow map, or stop (null). */
+  setShadow(shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null): void {
+    if (shadow) {
+      this.uniforms.uUwShadow.value = shadow.texture;
+      this.uniforms.uUwShadowMatrix.value.copy(shadow.matrix);
+    }
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) {
+      setUnderwaterShadow(m, shadow !== null);
+    }
   }
 
   setEnabled(enabled: boolean): void {

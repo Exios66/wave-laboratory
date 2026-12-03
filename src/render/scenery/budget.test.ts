@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { underwaterExtras } from '../underwater/hullShadow';
 import { UNDERWATER_BUDGET, UnderwaterSceneryLayer } from '../underwater/scenery';
 import { IslandLayer } from './islands';
 import { SURF_RING_CAP, SURF_RING_RANGE, SurfRingLayer, type SurfAnchor } from './surfRings';
@@ -303,5 +304,25 @@ describe('underwater budget enforced on the real layer', () => {
     layer.update(makeFrame(cam, { underwater: true, cameraDepth: 8 }));
     expect(drawCalls(layer.object)).toBe(0);
     layer.dispose();
+  });
+});
+
+describe('underwater extras budget', () => {
+  it('costs nothing with the camera surfaced, whatever the setting', () => {
+    for (const q of ['low', 'medium', 'high', 'ultra'] as const) {
+      for (const cinematic of [false, true]) {
+        expect(underwaterExtras(q, cinematic, false)).toEqual({ shadow: 0, ao: false, dof: false });
+      }
+    }
+  });
+
+  it('gives the mid and lite tiers no hull shadow', () => {
+    expect(underwaterExtras('low', false, true).shadow).toBe(0);
+    expect(underwaterExtras('medium', false, true).shadow).toBe(0);
+    expect(underwaterExtras('high', false, true)).toEqual({ shadow: 1024, ao: false, dof: false });
+    expect(underwaterExtras('ultra', false, true)).toEqual({ shadow: 2048, ao: true, dof: false });
+    expect(underwaterExtras('ultra', true, true)).toEqual({ shadow: 2048, ao: true, dof: true });
+    // Cinematic is an Ultra setting: at High it adds nothing.
+    expect(underwaterExtras('high', true, true)).toEqual({ shadow: 1024, ao: false, dof: false });
   });
 });

@@ -165,6 +165,9 @@ if (uUwCaustic > 0.0) {
   // Sunlight that has come down to this depth: red goes first, so the light is blue-green.
   vec3 wFade = exp(-uUwKd * max(0.0, -vUwWorld.y));
   float wC = uwCaustic(vUwWorld.xz * 0.28, uUwTime * 0.5);
+  #ifdef UW_SHADOW
+  wC *= 1.0 - uwHullShadow(vUwWorld);
+  #endif
   totalEmissiveRadiance += diffuseColor.rgb * wC * uUwCaustic * wFade * wFacing * wSub * 0.9;
 }
 #endif`;
@@ -194,6 +197,8 @@ export function applyHullWeathering(
       shader.uniforms.uUwTime = uw.uUwTime;
       shader.uniforms.uUwCaustic = uw.uUwCaustic;
       shader.uniforms.uUwKd = uw.uUwKd;
+      shader.uniforms.uUwShadow = uw.uUwShadow;
+      shader.uniforms.uUwShadowMatrix = uw.uUwShadowMatrix;
     }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${VERT_DECL}`)

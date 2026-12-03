@@ -17,7 +17,7 @@ function setup(halfFloat = true) {
   return { camera, post };
 }
 
-const UNDER = { kd: [0.1, 0.05, 0.03], inscatter: [0, 0.1, 0.2] } as const;
+const UNDER = { kd: [0.1, 0.05, 0.03], inscatter: [0, 0.1, 0.2], raySteps: 12 } as const;
 
 describe('PostStack temporal antialiasing', () => {
   it('runs only when asked for, above water and outside the Plane view', () => {

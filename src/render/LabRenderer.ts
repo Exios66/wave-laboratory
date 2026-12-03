@@ -103,7 +103,14 @@ import {
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  godRaySteps,
+  HULL_SHADOW_LAYER,
+  HullShadow,
+  underwaterExtras,
+} from './underwater/hullShadow';
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
+import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
 import { RainField, SMOKE_STYLE, SprayPool } from './scene/particles';
 import { GpuSprayPool } from './scene/gpuSpray';
@@ -1072,6 +1079,11 @@ export class LabRenderer implements LabRendererApi {
   /** Scenery performance tier for the current quality. */
   /** Cinematic underwater rendering (resolved by the UI: only at Ultra). */
   private cinematic = false;
+  /** Hull-only shadow map for the underwater rays and caustics (High and up, while submerged). */
+  private hullShadow: HullShadow | null = null;
+  /** Whether the hull materials currently test against the hull shadow. */
+  private uwShadowOn = false;
+  private readonly sunTravel = new THREE.Vector3();
 
   private get sceneryTier(): SceneryTier {
     return this.quality === 'low' ? 'lite' : this.quality === 'medium' ? 'mid' : 'full';
@@ -2008,6 +2020,7 @@ export class LabRenderer implements LabRendererApi {
     this.smoke.dispose();
     this.wakes.dispose();
     this.post.dispose();
+    this.hullShadow?.dispose();
     this.renderer.dispose();
   }
 
@@ -2268,6 +2281,11 @@ export class LabRenderer implements LabRendererApi {
       bounds: vesselBounds(definition),
     };
     this.applyDuck(view);
+    // The underwater hull shadow draws the vessel alone, from its own render layer.
+    group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.layers.enable(HULL_SHADOW_LAYER);
+    });
+    if (this.uwShadowOn) setUnderwaterShadow(hullMat, true);
     return view;
   }
 
@@ -2577,6 +2595,7 @@ export class LabRenderer implements LabRendererApi {
     u.uUnderwater!.value = this.underwater ? 1 : 0;
     if (!this.underwater || !this.env) {
       this.post.setUnderwater(null);
+      this.setUnderwaterShadow(null);
       return;
     }
     const optics = waterOptics(this.env.waterType);
@@ -2609,16 +2628,45 @@ export class LabRenderer implements LabRendererApi {
               optics.attenuation[1],
             )
           : null;
+      // The hull's shadow along the refracted sun carves the rays and darkens the caustics.
+      const size = underwaterExtras(this.quality, this.cinematic, true).shadow;
+      let shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null = null;
+      if (size > 0 && rays && rays.strength > 0) {
+        this.hullShadow ??= new HullShadow(size);
+        this.hullShadow.setSize(size);
+        this.sunTravel.fromArray(rays.dir);
+        this.hullShadow.render(this.renderer, this.scene, this.camera.position, this.sunTravel);
+        shadow = { texture: this.hullShadow.texture, matrix: this.hullShadow.matrix };
+      }
+      this.setUnderwaterShadow(shadow);
       this.post.setUnderwater({
         kd: optics.attenuation,
         inscatter: ins,
         depth: this.stats.cameraDepth,
         rays,
+        raySteps: godRaySteps(this.quality, this.cinematic),
+        shadow,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.
       this.fog.density = fallbackFogDensity(optics.attenuation);
       this.post.setUnderwater(null);
+      this.setUnderwaterShadow(null);
+    }
+  }
+
+  /** Point the scenery and hull caustics at this frame's hull shadow, or switch the test off. */
+  private setUnderwaterShadow(
+    shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null,
+  ): void {
+    this.underwaterScenery.setShadow(shadow);
+    const on = shadow !== null;
+    if (on === this.uwShadowOn) return;
+    this.uwShadowOn = on;
+    for (const view of this.vessels.values()) {
+      for (const mat of view.materials) {
+        if (mat.userData.hullFouling === true) setUnderwaterShadow(mat, on);
+      }
     }
   }
 
