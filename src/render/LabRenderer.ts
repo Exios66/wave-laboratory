@@ -607,6 +607,8 @@ export class LabRenderer implements LabRendererApi {
       powerPreference: 'high-performance',
     });
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
+    // Fish share the scenery's caustic and hull-shadow uniforms.
+    this.marineLife.setUnderwaterUniforms(this.underwaterScenery.uniforms);
     const texType = oceanTextureType(gl);
     this.gpuTimer = new GpuTimer(gl);
     this.renderer = new THREE.WebGLRenderer({
@@ -2662,6 +2664,7 @@ export class LabRenderer implements LabRendererApi {
     shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null,
   ): void {
     this.underwaterScenery.setShadow(shadow);
+    this.marineLife.setShadow(shadow !== null);
     const on = shadow !== null;
     if (on === this.uwShadowOn) return;
     this.uwShadowOn = on;

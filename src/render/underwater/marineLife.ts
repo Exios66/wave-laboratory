@@ -14,6 +14,12 @@
  * emissive floor so fish stay readable at depth. Jellyfish glow brighter at night.
  */
 import * as THREE from 'three';
+import {
+  CAUSTIC_GLSL,
+  createUwUniforms,
+  setUnderwaterShadow,
+  type UwUniforms,
+} from './uwMaterials';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SceneryFrame, SceneryLayer } from '../scenery/types';
 import {
@@ -75,6 +81,87 @@ function animate(
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIGGLE_GLSL[kind]}`);
   };
   mat.customProgramCacheKey = () => `marine-${kind}-${freq}-${amp}`;
+}
+
+/**
+ * Fish on the full tier: a lit standard material with the species' wiggle, countershading (dark
+ * back, pale belly, by the world normal) and the shared caustics on the upper flanks, masked by
+ * the hull shadow while it is drawn. `uw` is read when the program compiles.
+ */
+function litFish(
+  kind: Wiggle,
+  time: { value: number },
+  freq: number,
+  amp: number,
+  uw: () => UwUniforms,
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    roughness: 0.45,
+    metalness: 0,
+    emissive: new THREE.Color(0x2a6580),
+    side: kind === 'wing' ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  mat.onBeforeCompile = (shader) => {
+    const u = uw();
+    shader.uniforms.uTime = time;
+    shader.uniforms.uFreq = { value: freq };
+    shader.uniforms.uAmp = { value: amp };
+    shader.uniforms.uUwTime = u.uUwTime;
+    shader.uniforms.uUwCaustic = u.uUwCaustic;
+    shader.uniforms.uUwKd = u.uUwKd;
+    shader.uniforms.uUwShadow = u.uUwShadow;
+    shader.uniforms.uUwShadowMatrix = u.uUwShadowMatrix;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uTime;
+uniform float uFreq;
+uniform float uAmp;
+varying vec3 vUwWorld;
+varying float vFishUp;`,
+      )
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIGGLE_GLSL[kind]}`)
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+{
+  vec4 fw = vec4(transformed, 1.0);
+  vec3 fn = objectNormal;
+  #ifdef USE_INSTANCING
+    fw = instanceMatrix * fw;
+    fn = mat3(instanceMatrix) * fn;
+  #endif
+  vUwWorld = (modelMatrix * fw).xyz;
+  vFishUp = normalize(mat3(modelMatrix) * fn).y;
+}`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${CAUSTIC_GLSL}\nvarying float vFishUp;`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+  // Countershading: a dark back and a pale belly, as fish are coloured against the light.
+  float fShade = mix(0.55, 1.25, smoothstep(-0.6, 0.6, vFishUp));
+  diffuseColor.rgb *= fShade;`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+  totalEmissiveRadiance *= fShade;
+  {
+    // The same moving caustic light as the seabed and kelp, on the upper flanks.
+    float fc = uwCaustic(vUwWorld.xz * 0.28, uUwTime * 0.5);
+    #ifdef UW_SHADOW
+    fc *= 1.0 - uwHullShadow(vUwWorld);
+    #endif
+    float fFade = exp(-uUwKd.g * 2.2 * max(0.0, -vUwWorld.y));
+    totalEmissiveRadiance += diffuseColor.rgb * fc * uUwCaustic * fFade * smoothstep(0.1, 0.7, vFishUp) * 0.9;
+  }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `marine-lit-${kind}-${freq}-${amp}`;
+  return mat;
 }
 
 function strip(g: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -181,6 +268,8 @@ interface SpeciesMesh {
   species: MarineSpecies;
   mesh: THREE.InstancedMesh;
   mat: THREE.Material;
+  /** Lit standard material for the full tier (fish and rays; null for jellies). */
+  lit: THREE.MeshStandardMaterial | null;
   /** Schools assigned to this species in the current plan. */
   schools: SchoolSpec[];
 }
@@ -189,6 +278,7 @@ export class MarineLifeLayer implements SceneryLayer {
   readonly object = new THREE.Group();
   private enabled = true;
   private readonly time = { value: 0 };
+  private uw: UwUniforms = createUwUniforms();
   private readonly meshes: SpeciesMesh[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly jellyMat: THREE.MeshBasicMaterial;
@@ -231,13 +321,23 @@ export class MarineLifeLayer implements SceneryLayer {
       return m;
     };
 
-    const defs: { sp: MarineSpecies; geo: THREE.BufferGeometry; mat: THREE.Material }[] = [
-      { sp: 'baitfish', geo: fishGeo, mat: lambert('tail', 11, 0.1) },
-      { sp: 'reef', geo: fishGeo, mat: lambert('tail', 8, 0.1) },
-      { sp: 'tuna', geo: fishGeo, mat: lambert('tail', 6, 0.08) },
-      { sp: 'shark', geo: fishGeo, mat: lambert('tail', 3.5, 0.07) },
-      { sp: 'ray', geo: rayGeo, mat: lambert('wing', 1.6, 0.4) },
-      { sp: 'jelly', geo: jellyGeo, mat: this.jellyMat },
+    const uw = () => this.uw;
+    const fish = (kind: Wiggle, freq: number, amp: number) => ({
+      mat: lambert(kind, freq, amp),
+      lit: litFish(kind, this.time, freq, amp, uw),
+    });
+    const defs: {
+      sp: MarineSpecies;
+      geo: THREE.BufferGeometry;
+      mat: THREE.Material;
+      lit: THREE.MeshStandardMaterial | null;
+    }[] = [
+      { sp: 'baitfish', geo: fishGeo, ...fish('tail', 11, 0.1) },
+      { sp: 'reef', geo: fishGeo, ...fish('tail', 8, 0.1) },
+      { sp: 'tuna', geo: fishGeo, ...fish('tail', 6, 0.08) },
+      { sp: 'shark', geo: fishGeo, ...fish('tail', 3.5, 0.07) },
+      { sp: 'ray', geo: rayGeo, ...fish('wing', 1.6, 0.4) },
+      { sp: 'jelly', geo: jellyGeo, mat: this.jellyMat, lit: null },
     ];
     for (const d of defs) {
       // Full-tier caps are the largest; lower tiers just use fewer slots.
@@ -251,8 +351,18 @@ export class MarineLifeLayer implements SceneryLayer {
       // Full-size colour attribute up front (count is 0 here), so the plan only rewrites it.
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
       this.object.add(mesh);
-      this.meshes.push({ species: d.sp, mesh, mat: d.mat, schools: [] });
+      this.meshes.push({ species: d.sp, mesh, mat: d.mat, lit: d.lit, schools: [] });
     }
+  }
+
+  /** Share the underwater scenery's caustic and shadow uniforms (call before the first render). */
+  setUnderwaterUniforms(u: UwUniforms): void {
+    this.uw = u;
+  }
+
+  /** Mask the fish caustics with the hull shadow while it is drawn. */
+  setShadow(on: boolean): void {
+    for (const m of this.meshes) if (m.lit) setUnderwaterShadow(m.lit, on);
   }
 
   /** Disabling hides the layer immediately; enabling takes effect on the next update. */
@@ -355,6 +465,9 @@ export class MarineLifeLayer implements SceneryLayer {
       this.replan(wx, wy, tier, envDepth, islands);
     }
 
+    // Lit fish on the full tier; the lower tiers keep their Lambert programs.
+    for (const m of this.meshes) if (m.lit) m.mesh.material = tier === 'full' ? m.lit : m.mat;
+
     // Time in a bounded range keeps float precision for the shader phase.
     this.time.value = frame.wallT % 4000;
     const night = 1 - Math.min(1, Math.max(0, frame.daylight));
@@ -402,6 +515,7 @@ export class MarineLifeLayer implements SceneryLayer {
     for (const m of this.meshes) {
       m.mesh.dispose();
       m.mat.dispose();
+      m.lit?.dispose();
     }
     for (const g of this.geometries) g.dispose();
     this.meshes.length = 0;

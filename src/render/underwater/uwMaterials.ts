@@ -301,8 +301,9 @@ export function setUnderwaterDetail(material: THREE.Material, on: boolean): void
  * materials and the fouled hull). On only while submerged with a shadow map drawn.
  */
 export function setUnderwaterShadow(material: THREE.Material, on: boolean): void {
+  // Called every frame: return before copying anything when there is nothing to change.
+  if ('UW_SHADOW' in (material.defines ?? {}) === on) return;
   const defines: Record<string, unknown> = { ...(material.defines ?? {}) };
-  if ('UW_SHADOW' in defines === on) return;
   if (on) defines.UW_SHADOW = '';
   else delete defines.UW_SHADOW;
   material.defines = defines;
