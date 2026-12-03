@@ -101,7 +101,8 @@ function rippleSlopes(size: number, seed: number): { sx: Float64Array; sy: Float
   const sx = new Float64Array(2 * size * size);
   const sy = new Float64Array(2 * size * size);
   const mMin = 3;
-  const mMax = size / 5;
+  // The band is fixed in cycles per tile, so a larger texture adds resolution, not new ripples.
+  const mMax = 256 / 5;
   for (let iy = 0; iy < size; iy++) {
     const my = iy < size / 2 ? iy : iy - size;
     for (let ix = 0; ix < size; ix++) {
