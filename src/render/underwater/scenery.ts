@@ -33,6 +33,7 @@ import {
   HOME_REEF,
   REEF_INFLUENCE,
   type ReefSource,
+  refractedSunDirection,
   SHELF_MAX_DEPTH,
   reliefNoise,
   UNDERWATER_BUDGET,
@@ -45,7 +46,8 @@ import {
   buildWreckGeometry,
   SEABED_STEP,
 } from './uwGeometry';
-import { createUwUniforms, patchUnderwaterMaterial } from './uwMaterials';
+import { sandRipple } from './ripples';
+import { createUwUniforms, patchUnderwaterMaterial, setUnderwaterDetail } from './uwMaterials';
 import { MarineParticles } from './uwParticles';
 
 export { UNDERWATER_BUDGET };
@@ -371,7 +373,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   readonly object = new THREE.Group();
   private enabled = true;
 
-  private readonly uniforms = createUwUniforms();
+  /** Shared underwater uniforms: also lit into the hull and the fish (vessel/weathering, marineLife). */
+  readonly uniforms = createUwUniforms();
   private readonly seabedMesh: THREE.Mesh;
   private readonly seabedMat: THREE.MeshStandardMaterial;
   private readonly plantMat: THREE.MeshStandardMaterial;
@@ -425,9 +428,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       roughness: 0.9,
       metalness: 0.02,
     });
-    patchUnderwaterMaterial(this.seabedMat, this.uniforms);
-    patchUnderwaterMaterial(this.plantMat, this.uniforms, { sway: true });
-    patchUnderwaterMaterial(this.hardMat, this.uniforms);
+    patchUnderwaterMaterial(this.seabedMat, this.uniforms, { surface: 'seabed' });
+    patchUnderwaterMaterial(this.plantMat, this.uniforms, { sway: true, surface: 'plant' });
+    patchUnderwaterMaterial(this.hardMat, this.uniforms, { surface: 'hard' });
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -519,6 +522,15 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     u.uUwCaustic.value = atm.causticStrength;
     u.uUwKd.value.fromArray(optics.attenuation);
     u.uUwSway.value = kelpSwayAmplitude(frame.hs) * 3.2;
+    // Material detail (sand ripples, rock and plant detail) on the full tier only.
+    const detail = tier === 'full';
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) setUnderwaterDetail(m, detail);
+    if (detail) {
+      const rip = sandRipple(frame.windDirectionDeg, frame.wavePeriod);
+      u.uUwRipple.value.set(rip.dirX, rip.dirZ, rip.wavelength);
+      const sun = refractedSunDirection([frame.sunDir.x, frame.sunDir.y, frame.sunDir.z]);
+      u.uUwSunTravel.value.fromArray(sun);
+    }
 
     // 1. Seabed (shelf only).
     this.seabedMesh.visible = draws.seabed;

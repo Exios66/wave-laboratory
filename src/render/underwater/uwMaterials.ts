@@ -17,7 +17,14 @@ export interface UwUniforms {
   uUwKd: { value: THREE.Vector3 };
   /** Sway amplitude at the blade tip, in blade-local metres. */
   uUwSway: { value: number };
+  /** Sand ripples: direction across the crests (Three.js x, z) and crest spacing [m]. */
+  uUwRipple: { value: THREE.Vector3 };
+  /** Refracted sun travel direction under the surface (unit, y-up). */
+  uUwSunTravel: { value: THREE.Vector3 };
 }
+
+/** Which surface a patched material draws: picks its detail branch. */
+export type UwSurface = 'seabed' | 'plant' | 'hard';
 
 export function createUwUniforms(): UwUniforms {
   return {
@@ -25,6 +32,8 @@ export function createUwUniforms(): UwUniforms {
     uUwCaustic: { value: 0 },
     uUwKd: { value: new THREE.Vector3(0.245, 0.052, 0.02) },
     uUwSway: { value: 0.4 },
+    uUwRipple: { value: new THREE.Vector3(0, 1, 0.12) },
+    uUwSunTravel: { value: new THREE.Vector3(0, -1, 0) },
   };
 }
 
@@ -47,15 +56,88 @@ float uwCaustic(vec2 p, float t) {
   c = 1.17 - pow(c, 1.4);
   return clamp(pow(abs(c), 8.0), 0.0, 1.5);
 }
+#ifdef UW_DETAIL
+uniform vec3 uUwRipple;
+uniform vec3 uUwSunTravel;
+float uwHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float uwNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(uwHash(i), uwHash(i + vec2(1.0, 0.0)), u.x),
+    mix(uwHash(i + vec2(0.0, 1.0)), uwHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float uwNoise3(vec3 p) {
+  // Two value-noise slices blended along y: cheap 3D detail for rock and coral.
+  float y = floor(p.y);
+  float f = fract(p.y);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(uwNoise(p.xz + y * 17.13), uwNoise(p.xz + (y + 1.0) * 17.13), f);
+}
+#endif
+`;
+
+/** Seabed detail: sand ripples across `uUwRipple`, fine grain and silt patches (fragment). */
+const SEABED_COLOR_GLSL = /* glsl */ `
+#if defined(UW_DETAIL) && defined(UW_SEABED)
+  vec2 uwP = vUwWorld.xz;
+  vec2 uwDir = normalize(uUwRipple.xy);
+  // Crests wander and break: warp the phase with noise along and across them.
+  float uwAlong = dot(uwP, vec2(-uwDir.y, uwDir.x));
+  float uwPh = (dot(uwP, uwDir) + 0.6 * uUwRipple.z * uwNoise(vec2(uwAlong * 1.3, 0.5))) / uUwRipple.z
+    * 6.2831853 + 9.0 * uwNoise(uwP * 0.6) + 2.5 * uwNoise(uwP * 2.1);
+  // Fade the ripples where they would alias (far away) and in calm patches between fields.
+  float uwRAA = 1.0 - smoothstep(0.5, 1.5, fwidth(uwPh));
+  float uwField = smoothstep(0.35, 0.65, uwNoise(uwP * 0.3 + 3.7)) * (0.55 + 0.45 * uwNoise(uwP * 0.9));
+  float uwRip = uwRAA * uwField;
+  float uwGrainAA = 1.0 - smoothstep(0.3, 1.0, fwidth(uwP.x * 30.0));
+  float uwShade = 0.9 + 0.2 * uwNoise(uwP * 0.25)
+    - 0.07 * sin(uwPh) * uwRip
+    + (uwHash(floor(uwP * 30.0)) - 0.5) * 0.16 * uwGrainAA;
+  // Darker, finer silt in the hollows of the relief noise.
+  float uwSilt = smoothstep(0.55, 0.85, uwNoise(uwP * 0.07 + 11.0));
+  diffuseColor.rgb *= uwShade * mix(1.0, 0.8, uwSilt);
+#endif
+`;
+
+/** Seabed and rock detail normals, added in world space and turned into view space. */
+const DETAIL_NORMAL_GLSL = /* glsl */ `
+#if defined(UW_DETAIL) && defined(UW_SEABED)
+{
+  vec3 uwFlat = normalize(cross(dFdx(vUwWorld), dFdy(vUwWorld)));
+  float uwOnFloor = smoothstep(0.7, 0.9, abs(uwFlat.y));
+  // Slope of an asymmetric ripple profile (steep lee face), about 1.5 cm high.
+  float uwSlope = (cos(uwPh) + 0.35 * cos(2.0 * uwPh)) * 0.011 * 6.2831853 / uUwRipple.z;
+  vec2 uwG = uwDir * uwSlope * uwRip * uwOnFloor;
+  normal = normalize(normal + (viewMatrix * vec4(-uwG.x, 0.0, -uwG.y, 0.0)).xyz);
+}
+#endif
+#if defined(UW_DETAIL) && defined(UW_HARD)
+{
+  vec3 uwQ = vUwWorld * 2.5;
+  float uwE = 0.35;
+  float uwN0 = uwNoise3(uwQ);
+  vec3 uwG = vec3(uwNoise3(uwQ + vec3(uwE, 0.0, 0.0)), uwNoise3(uwQ + vec3(0.0, uwE, 0.0)),
+    uwNoise3(uwQ + vec3(0.0, 0.0, uwE))) - uwN0;
+  float uwAA = 1.0 - smoothstep(0.5, 1.5, fwidth(uwQ.x));
+  normal = normalize(normal - (viewMatrix * vec4(uwG * 1.6 * uwAA, 0.0)).xyz);
+  diffuseColor.rgb *= 0.85 + 0.3 * uwN0;
+}
+#endif
 `;
 
 /** Patch `material` in place. Call once per material, before its first render. */
 export function patchUnderwaterMaterial(
   material: THREE.MeshStandardMaterial,
   uniforms: UwUniforms,
-  opts: { sway?: boolean } = {},
+  opts: { sway?: boolean; surface?: UwSurface } = {},
 ): void {
   if (opts.sway) material.defines = { ...material.defines, UW_SWAY: '' };
+  material.userData.uwSurface = opts.surface;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -95,6 +177,11 @@ uniform float uUwSway;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${CAUSTIC_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${SEABED_COLOR_GLSL}`)
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>\n${DETAIL_NORMAL_GLSL}`,
+      )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
@@ -109,5 +196,32 @@ uniform float uUwSway;`,
 }`,
       );
   };
-  material.customProgramCacheKey = () => (opts.sway ? 'uw-sway' : 'uw');
+  material.customProgramCacheKey = () =>
+    `${opts.sway ? 'uw-sway' : 'uw'}${'UW_DETAIL' in (material.defines ?? {}) ? `-detail-${opts.surface ?? ''}` : ''}`;
+}
+
+const SURFACE_DEFINE: Record<UwSurface, string> = {
+  seabed: 'UW_SEABED',
+  plant: 'UW_PLANT',
+  hard: 'UW_HARD',
+};
+
+/**
+ * Switch a patched material's detail branch on or off (High, Ultra and Cinematic only). With it
+ * off, every detail line is preprocessed away, so the lower tiers run their old programs.
+ */
+export function setUnderwaterDetail(material: THREE.Material, on: boolean): void {
+  const defines: Record<string, unknown> = { ...(material.defines ?? {}) };
+  const has = 'UW_DETAIL' in defines;
+  if (has === on) return;
+  const surface = material.userData.uwSurface as UwSurface | undefined;
+  if (on) {
+    defines.UW_DETAIL = '';
+    if (surface) defines[SURFACE_DEFINE[surface]] = '';
+  } else {
+    delete defines.UW_DETAIL;
+    for (const d of Object.values(SURFACE_DEFINE)) delete defines[d];
+  }
+  material.defines = defines;
+  material.needsUpdate = true;
 }

@@ -271,6 +271,32 @@ describe('underwater budget enforced on the real layer', () => {
     layer.dispose();
   });
 
+  /** Detail defines on the layer's mesh materials (seabed, plants, coral/rock, wrecks). */
+  const detailDefines = (layer: UnderwaterSceneryLayer, name: string): boolean[] => {
+    const out: boolean[] = [];
+    layer.object.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) out.push(name in ((m as THREE.Material).defines ?? {}));
+    });
+    return out;
+  };
+
+  it('adds material detail only on the full tier, and removes it again', () => {
+    const layer = new UnderwaterSceneryLayer();
+    for (const tier of ['mid', 'lite'] as const) {
+      layer.update(makeFrame(cam, { underwater: true, tier, cameraDepth: 8, daylight: 0.9 }));
+      expect(detailDefines(layer, 'UW_DETAIL').every((d) => !d)).toBe(true);
+    }
+    layer.update(makeFrame(cam, { underwater: true, tier: 'full', cameraDepth: 8, daylight: 0.9 }));
+    const full = detailDefines(layer, 'UW_DETAIL');
+    expect(full.length).toBeGreaterThan(0);
+    expect(full.every((d) => d)).toBe(true);
+    layer.update(makeFrame(cam, { underwater: true, tier: 'mid', cameraDepth: 8, daylight: 0.9 }));
+    expect(detailDefines(layer, 'UW_DETAIL').every((d) => !d)).toBe(true);
+    layer.dispose();
+  });
+
   it('costs zero draw calls when switched off, even while submerged', () => {
     const layer = new UnderwaterSceneryLayer();
     layer.setEnabled(false);
