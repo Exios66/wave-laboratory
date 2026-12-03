@@ -28,6 +28,8 @@ export interface PostSettings {
   lens: boolean;
   /** Cinematic underwater rendering (resolved: only at Ultra). */
   cinematic: boolean;
+  /** Sun shafts through broken cloud and past rigging (never on the lite tier). */
+  shafts: boolean;
 }
 
 export const DEFAULT_POST: PostSettings = {
@@ -37,6 +39,7 @@ export const DEFAULT_POST: PostSettings = {
   taa: false,
   lens: false,
   cinematic: false,
+  shafts: false,
 };
 
 export type OverlayMode = 'none' | 'height' | 'steepness' | 'foam';
@@ -93,6 +96,13 @@ export interface RendererStats {
   taa: boolean;
   /** True while raindrops or spray are drawn on the lens. */
   lens: boolean;
+  /** True while sun shafts are drawn. */
+  shafts: boolean;
+  /** GPU objects alive (three's `renderer.info.memory`): a leak shows as steady growth. */
+  geometries: number;
+  textures: number;
+  /** Frames rendered so far: counts and timings above refresh only when this advances. */
+  frames: number;
 }
 
 /** Plane view readout: which flight, and how it is flying. */
@@ -172,5 +182,7 @@ export interface LabRendererApi {
   /** Easter egg: draw every hull as a rubber duck. The physics is unchanged. */
   setDuckMode(on: boolean): void;
   readonly stats: RendererStats;
+  /** Highest quality tier this GPU's texture limits allow (`setQuality` clamps to it). */
+  readonly maxQuality: OceanQuality;
   dispose(): void;
 }

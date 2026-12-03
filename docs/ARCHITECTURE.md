@@ -43,12 +43,10 @@
   (a phone tab sent to the background) is rebuilt in `GpuOcean.restore()`. Phone-sized screens
   and software GPUs use a coarser ocean mesh; visual FFT resolution still comes from
   `ui/deviceProfile.ts` and does not change the physics grid.
-- **Power.** `ui/framePacer.ts` limits the frame rate (display preference `frameCap`: auto, no
-  limit, 60 or 30 fps). Auto caps to 30 fps while the Battery Status API reports the device
-  unplugged. Skipped refreshes do no work at all, and the next drawn frame advances the
-  simulation by the whole gap. The resolution governor aims just under the cap, so a capped frame
-  rate never reads as too slow. Nothing is drawn while the tab is hidden or the 3D view is out of
-  sight (an `IntersectionObserver` on the canvas), though the simulation keeps running.
+- **Power.** The display preference `frameCap` (Settings → Display: auto, no limit, 60 or 30 fps)
+  picks the frame-rate cap through `capForPreference` in `ui/framePacing.ts`; see Frame pacing
+  below. Skipped refreshes do no work, and the next drawn frame advances the simulation by the
+  whole gap.
 - **Post chain.** `render/post/PostStack.ts` draws the scene into a half-float target (with a
   depth texture for later passes), then runs bloom (threshold 1.2, so only the sun disc, the sharp
   sun glint and lightning glow), an optional vignette and film grain pass, and a final output pass
@@ -59,6 +57,30 @@
   the light tier (phones, software GPUs) has no MSAA either way. The settings are display
   preferences (`wave-lab:display`), resolved against the device and quality in
   `resolvePostSettings`, not part of the experiment.
+- **Sky and clouds.** The sky GLSL in `render/ocean/shaders.ts` is shared by the dome, the 64 px
+  sky-environment cube (drawn from the camera position) and the water's reflection. Clouds are a
+  world-anchored deck: `render/sky/cloudMap.ts` bakes the raw fractal coverage into a 1024² map
+  covering 72 km, redrawn only when the eye moves more than 9 km, and the cover threshold is applied
+  at sampling, so a weather change needs no redraw. The dome marches the deck (`cloudSteps` 0/4/6/8
+  for low/medium/high/ultra; 0 keeps the flat deck), so the Plane view can climb into or above
+  it. The water reflection and the underwater Snell window march from the water surface, not the
+  camera, and take a single cloud sample, and the water
+  darkens under the same map (cloud shadows). `render/sky/clouds.ts` holds the pure TypeScript
+  mirror (slab span, phase function, march weights) that the unit tests check.
+- **Sun shafts.** `render/post/SunShaftPass.ts` runs after the scene marker in `PostStack`: a
+  quarter-resolution mask of bright sky from the depth texture, a radial march toward the sun's
+  screen position, and an additive composite tinted by the sunlight. `post/sunShafts.ts` decides
+  the strength each frame (0 at night, with the sun behind the camera or well off screen, and under
+  full overcast; strongest in haze with broken cloud). The pass is enabled only when it would draw
+  (bloom on, since the mask keys on the HDR sun; not underwater; not on the light tier;
+  display setting `sunShafts` `auto|on|off`).
+- **Hull–water contact.** `render/vessel/hullWettingMaterial.ts` hooks each hull's material
+  (`onBeforeCompile`, its own program cache key) and evaluates the sea surface per vertex with the
+  same `OCEAN_DISPLACEMENT_GLSL` the ocean uses, so the darker, glossier wet band, drip streaks and
+  foam line follow the real waterline. `vessel/hullWetting.ts` steps the band's height envelope
+  (fast rise, slow fall) from heave, roll, speed and Hs. The foam collar, bow cushion and bow-wave
+  crest are terms in the existing wake shader, driven by `WakeSource.contact` (1 for surface hulls,
+  0 for a submerged submarine), so they add no draw calls.
 - **Underwater view.** The renderer has no CPU ocean height, so the main thread sends the camera
   position with each `advance`/`step` message (`cameraProbe`, only while the camera is low enough
   to matter) and the worker answers with `SimFrame.cameraSurface` (`OceanField.surface`: η and
@@ -99,6 +121,44 @@
 | Vessel step incl. water sampling                 | worker, 120 Hz | < 1 ms per vessel |
 | GPU FFT (4 cascades, 256²) + ocean shading       | GPU            | a few ms          |
 | UI + charts (throttled to 4 Hz)                  | main           | < 2 ms            |
+
+## Performance on every device
+
+- **Tier and resolution:** `deviceProfile.ts` picks a quality tier and pixel-ratio cap from the GPU
+  string, core count, memory and touch; software renderers get the lightest settings. A dynamic
+  resolution governor lowers the render scale when frames run long and restores it slowly.
+- **Frame pacing (`framePacing.ts`):** the runtime stops simulating and drawing while the tab is hidden
+  or the canvas is scrolled off-screen (a `visibilitychange` listener restarts the frame clock, so a
+  returning tab never advances the sim by the gap), and caps drawing at 30 fps
+  on software renderers, Save-Data connections and a low (<= 20 %) unplugged battery. That is the
+  `auto` frame-rate setting, which also caps at 30 fps whenever the device runs unplugged; an
+  explicit setting (no limit, 60, 30) is taken as given. The governor's
+  fps target follows the cap so a deliberate cap never reads as slowness.
+- **Tier governor (auto only):** when the render scale is already at its floor and frames are still
+  below ~85 % of the target for two seconds in a row, `ResolutionGovernor` steps the quality tier down
+  one level (down to `low`); it steps back up only after a long run of windows at 90 % of the target or better
+  (the looser bar lets a capped stream that drops the odd frame recover; 20 s, doubling to 160 s whenever a step up is followed by a step down within 25 s, so a device
+  between two tiers settles on the lower one). An explicit Low/Medium/High/Ultra choice keeps its tier;
+  `?gfx=full` (the e2e suite) disables tier steps so runs are deterministic. The Dock fps readout's
+  tooltip shows the current adaptation.
+- **Capabilities (`render/capabilities.ts`):** `decideCapabilities` turns `EXT_color_buffer_float`,
+  `EXT_color_buffer_half_float` and `MAX_TEXTURE_SIZE` into two decisions: float or half-float ocean
+  textures, and a quality ceiling (the texture limit must be at least `visualGridSize(tier) x 4`).
+  The renderer clamps `setQuality` to the ceiling and exposes it as `maxQuality`; the runtime
+  sends the worker the clamped tier, so no FFT data larger than the GPU can draw is built.
+  iOS Safari and older Android therefore degrade rather than fail.
+- **Context loss:** the renderer restores ocean and post resources on `webglcontextrestored`.
+- **Diagnostics:** `?gfx=full` or `?perf` exposes `window.__waveLab.stats()` (fps, draw calls,
+  geometry and texture counts, plus a `frames` render counter: the counts refresh only when a frame
+  is rendered, so tests wait on it, not on animation frames) and `.governor()`; `e2e/resources.spec.ts` uses it to check that GPU
+  object counts return to baseline after adding/removing a vessel and changing quality.
+
+Measured under SwiftShader (software GL, 960x540, 20 s windows, CDP `Performance.getMetrics` and the
+V8 sampling heap profiler): JS heap flat at 13-17 MB, sampled allocation 0.1-0.3 MB per 20 s, script
+time 1-4 % of the main thread. The main thread is bound by software rasterisation (0.2-2.7 fps), not
+by JavaScript, so there are no per-frame allocation hot spots worth touching. Draw calls / geometries
+/ textures: default scene 55/57/35 (low), 121/74/79 (medium), 123/74/85 (high); three-vessel gale
+110/102/35 (low), 233/121/80 (medium).
 
 ## Accessibility
 

@@ -100,6 +100,7 @@ describe('resolvePostSettings', () => {
       lensDroplets: false,
       frameCap: '30' as const,
       cinematic: false,
+      sunShafts: 'off' as const,
     };
     expect(resolvePostSettings(on, 'low', desktop)).toEqual({
       bloom: false,
@@ -108,6 +109,7 @@ describe('resolvePostSettings', () => {
       taa: false,
       lens: false,
       cinematic: false,
+      shafts: false,
     });
   });
   it('turns temporal antialiasing on in auto exactly where bloom is', () => {
@@ -128,6 +130,32 @@ describe('resolvePostSettings', () => {
   });
 });
 
+describe('sun shafts', () => {
+  const desktop = { software: false, mobile: false };
+  it('turn on in auto exactly where bloom does, and follow an explicit choice', () => {
+    expect(resolvePostSettings(DEFAULT_DISPLAY, 'high', desktop).shafts).toBe(true);
+    expect(resolvePostSettings(DEFAULT_DISPLAY, 'low', desktop).shafts).toBe(false);
+    expect(
+      resolvePostSettings(DEFAULT_DISPLAY, 'high', { software: true, mobile: false }).shafts,
+    ).toBe(false);
+    const slow = { software: true, mobile: true };
+    expect(resolvePostSettings({ ...DEFAULT_DISPLAY, sunShafts: 'on' }, 'low', slow).shafts).toBe(
+      true,
+    );
+    expect(
+      resolvePostSettings({ ...DEFAULT_DISPLAY, sunShafts: 'off' }, 'ultra', desktop).shafts,
+    ).toBe(false);
+  });
+  it('read settings saved before they existed as auto', () => {
+    expect(sanitizeDisplay({}).sunShafts).toBe('auto');
+    expect(sanitizeDisplay({ bloom: 'on', taa: 'off', lensDroplets: false }).sunShafts).toBe(
+      'auto',
+    );
+    expect(sanitizeDisplay({ sunShafts: 'bright' }).sunShafts).toBe('auto');
+    expect(sanitizeDisplay({ sunShafts: 'off' }).sunShafts).toBe('off');
+  });
+});
+
 describe('sanitizeDisplay', () => {
   it('falls back to defaults for missing or invalid input', () => {
     expect(sanitizeDisplay(null)).toEqual(DEFAULT_DISPLAY);
@@ -144,6 +172,7 @@ describe('sanitizeDisplay', () => {
         lensDroplets: false,
         frameCap: '60',
         cinematic: true,
+        sunShafts: 'on',
       }),
     ).toEqual({
       bloom: 'off',
@@ -153,6 +182,7 @@ describe('sanitizeDisplay', () => {
       lensDroplets: false,
       frameCap: '60',
       cinematic: true,
+      sunShafts: 'on',
     });
   });
   it('reads settings saved before temporal antialiasing existed as auto', () => {
