@@ -64,18 +64,25 @@ export function underwaterExtras(
   return { shadow: hullShadowSize(quality, cine), ao: quality === 'ultra', dof: cine };
 }
 
-/** Writes each fragment's distance along the shadow camera's view axis into the red channel. */
-function depthMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    side: THREE.DoubleSide,
-    vertexShader: /* glsl */ `
+/**
+ * Writes each fragment's distance along the sun, measured from the plane through the eye, into
+ * the red channel. Relative to the eye the values stay small, where a half float keeps about a
+ * centimetre (at the camera's 300 m stand-off it would only keep 25 cm, enough to stripe the
+ * sunlit hull sides with their own shadow).
+ */
+const DEPTH_VERT = /* glsl */ `
       #include <common>
       varying float vDist;
       void main() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vDist = -mv.z;
+        vDist = -mv.z - ${STANDOFF.toFixed(1)};
         gl_Position = projectionMatrix * mv;
-      }`,
+      }`;
+
+function depthMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexShader: DEPTH_VERT,
     fragmentShader: /* glsl */ `
       varying float vDist;
       void main() { gl_FragColor = vec4(vDist, 0.0, 0.0, 1.0); }`,
@@ -91,6 +98,11 @@ export class HullShadow {
   private readonly clearColor = new THREE.Color(HULL_SHADOW_CLEAR, 0, 0);
   private readonly savedColor = new THREE.Color();
   private readonly uvFromView = new THREE.Matrix4();
+  private readonly snapped = new THREE.Vector3();
+  private texel: number;
+  private readonly inverse = new THREE.Quaternion();
+  /** The depth shader's vertex source (exposed for tests). */
+  readonly depthShader = DEPTH_VERT;
 
   constructor(size: number) {
     this.target = new THREE.WebGLRenderTarget(size, size, {
@@ -102,10 +114,11 @@ export class HullShadow {
       generateMipmaps: false,
     });
     this.target.texture.name = 'HullShadow';
+    this.texel = HULL_SHADOW_EXTENT / size;
     const h = HULL_SHADOW_EXTENT / 2;
     this.camera = new THREE.OrthographicCamera(-h, h, h, -h, 1, STANDOFF * 2);
     this.camera.layers.set(HULL_SHADOW_LAYER);
-    // View x, y → u, v in [0, 1]; view −z → distance along the sun.
+    // View x, y → u, v in [0, 1]; view −z − stand-off → distance along the sun from the eye.
     this.uvFromView.set(
       1 / HULL_SHADOW_EXTENT,
       0,
@@ -118,7 +131,7 @@ export class HullShadow {
       0,
       0,
       -1,
-      0,
+      -STANDOFF,
       0,
       0,
       0,
@@ -131,7 +144,9 @@ export class HullShadow {
   }
 
   setSize(size: number): void {
-    if (this.target.width !== size) this.target.setSize(size, size);
+    if (this.target.width === size) return;
+    this.target.setSize(size, size);
+    this.texel = HULL_SHADOW_EXTENT / size;
   }
 
   /** Draw the hulls (layer `HULL_SHADOW_LAYER`) seen from the sun, around `center`. */
@@ -142,11 +157,18 @@ export class HullShadow {
     travel: THREE.Vector3,
   ): void {
     const cam = this.camera;
-    cam.position.copy(center).addScaledVector(travel, -STANDOFF);
     // Keep "up" off the view axis, whichever way the sun comes in.
     cam.up.set(0, 0, 1);
     if (Math.abs(travel.z) > 0.9) cam.up.set(1, 0, 0);
+    cam.position.copy(center).addScaledVector(travel, -STANDOFF);
     cam.lookAt(center);
+    // Snap the centre to the map's texel grid across the sun, so hull edges stay put on the
+    // sand instead of crawling as the eye drifts (the orientation depends on `travel` only).
+    const p = this.snapped.copy(center).applyQuaternion(this.inverse.copy(cam.quaternion).invert());
+    p.x = Math.round(p.x / this.texel) * this.texel;
+    p.y = Math.round(p.y / this.texel) * this.texel;
+    p.applyQuaternion(cam.quaternion);
+    cam.position.copy(p).addScaledVector(travel, -STANDOFF);
     cam.updateMatrixWorld();
     this.matrix.multiplyMatrices(this.uvFromView, cam.matrixWorldInverse);
 

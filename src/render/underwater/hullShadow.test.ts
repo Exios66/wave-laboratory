@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   godRaySteps,
   HULL_SHADOW_CLEAR,
+  HULL_SHADOW_EXTENT,
   HULL_SHADOW_LAYER,
   HullShadow,
   hullShadowSize,
@@ -89,9 +90,48 @@ describe('HullShadow', () => {
     );
     const a = new THREE.Vector3(5, -4, 7).applyMatrix4(shadow.matrix);
     const b = new THREE.Vector3(5, -10, 7).applyMatrix4(shadow.matrix);
-    expect(a.x).toBeCloseTo(0.5, 5);
-    expect(a.y).toBeCloseTo(0.5, 5);
+    // Within half a texel of the middle: the centre is snapped to the texel grid.
+    expect(Math.abs(a.x - 0.5)).toBeLessThanOrEqual(0.5 / 256 + 1e-9);
+    expect(Math.abs(a.y - 0.5)).toBeLessThanOrEqual(0.5 / 256 + 1e-9);
     expect(b.z - a.z).toBeCloseTo(6, 4);
+    shadow.dispose();
+  });
+
+  it('snaps to its texel grid, so the shadow does not crawl as the camera drifts', () => {
+    const shadow = new HullShadow(256);
+    const r = mockRenderer() as unknown as THREE.WebGLRenderer;
+    const travel = new THREE.Vector3(0.3, -0.9, 0.1).normalize();
+    const texel = HULL_SHADOW_EXTENT / 256;
+    const probe = new THREE.Vector3(12, -8, -3);
+    const at = (c: THREE.Vector3) => {
+      shadow.render(r, new THREE.Scene(), c, travel);
+      const q = probe.clone().applyMatrix4(shadow.matrix);
+      return [q.x * 256, q.y * 256] as const;
+    };
+    const base = new THREE.Vector3(5.1, -4, 7.3);
+    const [x0, y0] = at(base);
+    // A sea point always lands at the same place within its texel, wherever the eye drifts.
+    for (const d of [0.05, 0.13, 0.31, 1.7, 4.4]) {
+      const [x, y] = at(base.clone().add(new THREE.Vector3(d, d * 0.4, -d * 0.7)));
+      expect(x - Math.round(x - x0)).toBeCloseTo(x0, 4);
+      expect(y - Math.round(y - y0)).toBeCloseTo(y0, 4);
+    }
+    // A sub-texel drift does not move the map at all.
+    const [x1, y1] = at(base.clone().add(new THREE.Vector3(texel * 0.01, 0, 0)));
+    expect(Math.abs(x1 - x0) < 1e-6 || Math.abs(Math.abs(x1 - x0) - 1) < 1e-6).toBe(true);
+    expect(y1).toBeCloseTo(y0, 4);
+    shadow.dispose();
+  });
+
+  it('stores distances relative to the eye, so a half float keeps centimetres', () => {
+    const shadow = new HullShadow(256);
+    const r = mockRenderer() as unknown as THREE.WebGLRenderer;
+    const c = new THREE.Vector3(5, -4, 7);
+    shadow.render(r, new THREE.Scene(), c, new THREE.Vector3(0, -1, 0));
+    // Near the eye the stored values are small (half-float spacing ~1 cm below 16 m),
+    // not ~300 m (spacing 25 cm), which striped the sunlit hull sides.
+    expect(Math.abs(c.clone().applyMatrix4(shadow.matrix).z)).toBeLessThan(1);
+    expect(shadow.depthShader).toContain('vDist = -mv.z - 300.0');
     shadow.dispose();
   });
 });
