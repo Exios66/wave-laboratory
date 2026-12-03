@@ -116,7 +116,14 @@ import {
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
 import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
-import { RainField, SMOKE_STYLE, SprayPool } from './scene/particles';
+import {
+  MIST_BUDGET,
+  MIST_STYLE,
+  mistPuffs,
+  RainField,
+  SMOKE_STYLE,
+  SprayPool,
+} from './scene/particles';
 import { GpuSprayPool } from './scene/gpuSpray';
 import {
   drawCount,
@@ -235,6 +242,9 @@ const BUDGET: Record<
     shadow: 4096,
   },
 };
+
+/** mistPuffs counts per second of a sustained burst (a slam lasts a fraction of one). */
+const MIST_RATE = 3;
 
 /** Width of the square the sun's shadow map covers, centred on the camera's focus [m]. */
 const SHADOW_SPAN = 260;
@@ -477,6 +487,8 @@ export class LabRenderer implements LabRendererApi {
   private quality: OceanQuality = 'high';
   private rain: RainField;
   private spray: GpuSprayPool;
+  /** Mist left hanging after bursts (High and Ultra only; null without a mist budget). */
+  private mist: GpuSprayPool | null = null;
   /** Fractional emission carried between frames (crest bursts, spindrift) and its generator. */
   private crestCarry = 0;
   private driftCarry = 0;
@@ -802,6 +814,7 @@ export class LabRenderer implements LabRendererApi {
     this.spray = new GpuSprayPool(budget.spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
 
     this.onLost = (ev: Event) => {
@@ -975,6 +988,7 @@ export class LabRenderer implements LabRendererApi {
     this.spray = new GpuSprayPool(budget.spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
     this.applyOceanDefines();
     this.ocean.setSurfaceDetailSize(foamTextureSize(quality));
@@ -983,6 +997,20 @@ export class LabRenderer implements LabRendererApi {
     for (const view of this.vessels.values()) {
       for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
     }
+  }
+
+  /** (Re)make the mist pool for the quality's budget, freeing the old one; none without a budget. */
+  private rebuildMist(): void {
+    const n = MIST_BUDGET[this.quality];
+    if (this.mist && this.mist.capacity === n) return;
+    if (this.mist) {
+      this.scene.remove(this.mist.object);
+      this.mist.dispose();
+      this.mist = null;
+    }
+    if (n <= 0) return;
+    this.mist = new GpuSprayPool(n, MIST_STYLE, { mist: true });
+    this.scene.add(this.mist.object);
   }
 
   /** Hero water defines for the quality and Cinematic; recompiles only when they change. */
@@ -1132,6 +1160,14 @@ export class LabRenderer implements LabRendererApi {
       this.fogColor,
     );
     this.spray.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    if (this.mist) {
+      this.mist.setLighting(
+        this.sprayDir,
+        this.daylight * (1 - 0.85 * smoothstep(0.3, 1, cloud)),
+        this.fogColor,
+      );
+      this.mist.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    }
     this.smoke.update(camDt, this.windThree, light, pixelScale);
 
     // Distant rain curtains, and rain and spindrift on the lens (neither on the lite tier).
@@ -1216,6 +1252,29 @@ export class LabRenderer implements LabRendererApi {
           this.windThree.x,
           this.windThree.z,
         );
+        // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
+        if (this.mist) {
+          const kind = slam > 0 ? 'slam' : state.greenWater ? 'green' : 'bow';
+          const puffs = Math.floor(
+            mistPuffs(kind, intensity, this.mist.capacity) * MIST_RATE * dt + this.sprayRng(),
+          );
+          this.mist.emit(
+            {
+              x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
+              y: state.position.z + bow.z + 1,
+              z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
+              vx: v.x * 0.8,
+              vy: 1,
+              vz: -v.y * 0.8,
+              spread: 1.5,
+              size: 2 + 0.04 * def.beam,
+              life: 5.5,
+            },
+            puffs,
+            this.windThree.x,
+            this.windThree.z,
+          );
+        }
       }
     }
     this.sprayBursts.clear();
@@ -1861,13 +1920,21 @@ export class LabRenderer implements LabRendererApi {
     u.uReflOn!.value = level > 1 ? 1 : 0;
     if (level === 0) {
       this.spray.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
+      this.mist?.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
       return;
     }
     const cam = this.camera;
     this.renderer.getDrawingBufferSize(this.bufferSize);
     this.prepass.setSize(this.bufferSize.x, this.bufferSize.y);
     this.prepass.render(this.renderer, this.scene, cam, {
-      hide: [this.oceanMesh, this.sky, this.rain.object, this.spray.object, this.smoke.object],
+      hide: [
+        this.oceanMesh,
+        this.sky,
+        this.rain.object,
+        this.spray.object,
+        this.smoke.object,
+        ...(this.mist ? [this.mist.object] : []),
+      ],
       reflection: level > 1,
     });
     (u.uResolution!.value as THREE.Vector2).copy(this.bufferSize);
@@ -1876,6 +1943,11 @@ export class LabRenderer implements LabRendererApi {
     const tan = Math.tan((cam.fov * Math.PI) / 360);
     (u.uTanHalf!.value as THREE.Vector2).set(tan * cam.aspect, tan);
     this.spray.setSceneDepth(
+      this.prepass.refraction.depthTexture,
+      this.bufferSize,
+      u.uDepthParams!.value as THREE.Vector4,
+    );
+    this.mist?.setSceneDepth(
       this.prepass.refraction.depthTexture,
       this.bufferSize,
       u.uDepthParams!.value as THREE.Vector4,
@@ -2149,6 +2221,7 @@ export class LabRenderer implements LabRendererApi {
     (this.sky.material as THREE.Material).dispose();
     this.rain.dispose();
     this.spray.dispose();
+    this.mist?.dispose();
     this.smoke.dispose();
     this.wakes.dispose();
     this.post.dispose();
