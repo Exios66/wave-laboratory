@@ -1,3 +1,8 @@
+import { SPARKLE_FOOT, SPARKLE_SUN } from './heroWater';
+
+/** A GLSL float literal. */
+const glf = (v: number): string => v.toFixed(4);
+
 /**
  * GLSL for the GPU ocean. Three.js compiles these as GLSL 3 and maps `gl_FragColor` /
  * `varying` for us. The FFT passes are a line-by-line port of `ifftPasses.ts`.
@@ -694,6 +699,10 @@ const float DETAIL_TILE_A = 5.3;
 const float DETAIL_TILE_B = 1.37;
 // Foam texture tiles [m].
 const float FOAM_TILE_A = 11.0;
+#ifdef HERO_WATER
+// Height of the foam's relief [m] (lace walls over the bubble hollows).
+const float FOAM_RELIEF = 0.02;
+#endif
 const float FOAM_TILE_B = 2.3;
 
 vec3 ramp5(float u, vec3 a, vec3 b, vec3 c, vec3 d, vec3 e) {
@@ -1325,6 +1334,37 @@ void main() {
   vec3 spec = glint * sunSpec + moonCol * moonSpec;
   col += spec * (1.0 - foam);
 
+#ifdef HERO_WATER
+  // Foam as a material. Its lace and body give it relief: a normal of its own (a surface
+  // gradient of the foam height through screen derivatives), lit on the sun side and dark in the
+  // hollows between bubbles. Fresh foam glints where its wet walls face the sun, and thin foam
+  // lets the water's colour through. All of it fades to the plain mean as the texture filters
+  // away with distance. The sun term already carries the hull shadow (sunE).
+  float fh = lace * 0.6 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4;
+  float reliefOn = 1.0 - texFar;
+  vec3 dpdx = dFdx(vThreePos);
+  vec3 dpdy = dFdy(vThreePos);
+  vec3 r1 = cross(dpdy, N);
+  vec3 r2 = cross(N, dpdx);
+  float det = dot(dpdx, r1);
+  vec3 fgrad = sign(det) * (dFdx(fh) * r1 + dFdy(fh) * r2) / max(abs(det), 1.0e-8);
+  vec3 Nf = normalize(N - fgrad * FOAM_RELIEF * reliefOn);
+  float wrap = clamp((dot(Nf, L) + 0.3) / 1.3, 0.0, 1.0);
+  float foamAo = mix(mix(0.55, 1.0, smoothstep(0.15, 0.6, fh)), 1.0, texFar);
+  vec3 foamAlb = mix(srgbToLinear(vec3(0.90, 0.94, 0.96)), scatter * 6.0,
+    (1.0 - smoothstep(0.15, 0.5, foam)) * 0.5);
+  vec3 foamCol = foamAlb * foamAo
+    * ((sunE * sunCol * wrap + moonE * moonCol * clamp((dot(Nf, uMoonDir) + 0.3) / 1.3, 0.0, 1.0)) / PI
+      + ambient * (1.3 + 0.4 * Nf.y) + vec3(uFlash * 0.5));
+  col = mix(col, foamCol, foam * 0.95);
+  // Wet glints on fresh foam (sparkleGain in ocean/heroWater.ts).
+  float sparkleK = smoothstep(${glf(SPARKLE_SUN[0])}, ${glf(SPARKLE_SUN[1])}, L.y)
+    * (1.0 - smoothstep(${glf(SPARKLE_FOOT[0])}, ${glf(SPARKLE_FOOT[1])}, foot));
+  if (sparkleK > 0.0 && fresh > 0.0) {
+    float sparkle = ggx(Nf, V, L, 0.002) * sunE * sunVis * fresh * step(0.75, lace) * sparkleK;
+    col += glint * softCap(sparkle * uSunHdr, 1.0 + (uSunHdr - 1.0) * 1.5) * foam;
+  }
+#else
   // Foam is a rough white scatterer lit by the sun (softened Lambert) and the sky: at night only
   // a faint grey, not a glowing band.
   float wrap = clamp((dot(N, L) + 0.3) / 1.3, 0.0, 1.0);
@@ -1332,6 +1372,7 @@ void main() {
     * ((sunE * sunCol * wrap + moonE * moonCol * clamp((dot(N, uMoonDir) + 0.3) / 1.3, 0.0, 1.0)) / PI
       + ambient * (1.3 + 0.4 * N.y) + vec3(uFlash * 0.5));
   col = mix(col, foamCol, foam * 0.95);
+#endif
 
   if (uOverlay > 0.5 && uOverlay < 1.5) {
     float u = clamp(vEta / max(0.25, uHs * 0.75) * 0.5 + 0.5, 0.0, 1.0);

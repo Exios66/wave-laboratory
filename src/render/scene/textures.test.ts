@@ -22,6 +22,32 @@ describe('surface detail texture', () => {
     expect(ms / (size * size)).toBeLessThan(2.2);
   });
 
+  it('keeps the 256² texture exactly as it was', async () => {
+    const buf = await crypto.subtle.digest('SHA-256', new Uint8Array(surfaceDetailData(256)));
+    const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    expect(hex).toBe('60123694fa48a1f4ffbb0850ae958dd162e4e7baa7a0970efaf4adbb7f27e21b');
+  });
+
+  it('keeps the ripple spectrum when the texture is 512²', () => {
+    // Mean squared slope gradient per tile length: the same physical ripple band gives the
+    // same value at both sizes; a band that grows with the size roughly quadruples it.
+    const grad = (n: number) => {
+      const d = surfaceDetailData(n);
+      const s = (i: number, c: number) => (d[4 * i + c]! / 255 - 0.5) * 2 * DETAIL_SLOPE_RANGE;
+      let acc = 0;
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const i = y * n + x;
+          const r = y * n + ((x + 1) % n);
+          acc += ((s(r, 0) - s(i, 0)) * n) ** 2 + ((s(r, 1) - s(i, 1)) * n) ** 2;
+        }
+      }
+      return acc / (n * n);
+    };
+    expect(grad(512) / grad(256)).toBeGreaterThan(0.75);
+    expect(grad(512) / grad(256)).toBeLessThan(1.25);
+  });
+
   it('tiles: the first and last rows and columns join smoothly', () => {
     let seam = 0;
     let inner = 0;

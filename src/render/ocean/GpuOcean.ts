@@ -98,7 +98,8 @@ export class GpuOcean {
   private readonly foamShare = [0, 0, 0, 0];
   private readonly cascadeHs = [0, 0, 0, 0];
   /** Ripple slopes and foam pattern (scene/textures.ts). */
-  private readonly surfaceTex = surfaceDetailTexture();
+  private surfaceTex = surfaceDetailTexture();
+  private surfaceSize = 256;
 
   constructor(renderer: THREE.WebGLRenderer, texType: THREE.TextureDataType = THREE.FloatType) {
     this.renderer = renderer;
@@ -283,6 +284,16 @@ export class GpuOcean {
   /** Redraw the surface and foam on the next frame even if simulated time is paused. */
   invalidate(): void {
     this.dirty = true;
+  }
+
+  /** Regenerate the ripple and foam texture at `size`² (512 on Ultra), freeing the old one. */
+  setSurfaceDetailSize(size: 256 | 512): void {
+    if (size === this.surfaceSize) return;
+    const old = this.surfaceTex;
+    this.surfaceTex = surfaceDetailTexture(size);
+    this.surfaceSize = size;
+    this.uniforms.uSurfaceTex!.value = this.surfaceTex;
+    old.dispose();
   }
 
   /** Rebuild GPU buffers after the browser restores a lost context (a phone tab in the background). */

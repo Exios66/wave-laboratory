@@ -46,6 +46,7 @@ import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
+import { foamTextureSize, oceanDefines, sameDefines } from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
 import { SeabirdLayer, SHIP_VESSELS } from './scenery/birds';
@@ -723,10 +724,12 @@ export class LabRenderer implements LabRendererApi {
         uniforms: this.ocean.uniforms,
         vertexShader: OCEAN_VERT,
         fragmentShader: OCEAN_FRAG,
+        defines: oceanDefines(this.quality, false),
         side: THREE.DoubleSide,
         precision: 'highp',
       }),
     );
+    this.ocean.setSurfaceDetailSize(foamTextureSize(this.quality));
     this.oceanMesh.frustumCulled = false;
     this.scene.add(this.oceanMesh);
 
@@ -900,6 +903,7 @@ export class LabRenderer implements LabRendererApi {
 
   setPost(settings: PostSettings): void {
     this.cinematic = settings.cinematic;
+    this.applyOceanDefines();
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
     this.ocean.uniforms.uSunHdr!.value = this.post.bloomOn ? SUN_HDR : 1;
@@ -972,11 +976,22 @@ export class LabRenderer implements LabRendererApi {
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
     this.applyQualityUniforms();
+    this.applyOceanDefines();
+    this.ocean.setSurfaceDetailSize(foamTextureSize(quality));
     // The water's gust patches are switched off on low quality.
     this.uploadGusts();
     for (const view of this.vessels.values()) {
       for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
     }
+  }
+
+  /** Hero water defines for the quality and Cinematic; recompiles only when they change. */
+  private applyOceanDefines(): void {
+    const mat = this.oceanMesh.material as THREE.ShaderMaterial;
+    const next = oceanDefines(this.quality, this.cinematic);
+    if (sameDefines(mat.defines ?? {}, next)) return;
+    mat.defines = next;
+    mat.needsUpdate = true;
   }
 
   private applyQualityUniforms(): void {
