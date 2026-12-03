@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
 import { HOME_REEF, HOME_REEF_CREST } from './seafloor';
 import { buildPlantGeometry } from './uwGeometry';
+import { MarineParticles, particleSparkle } from './uwParticles';
 import { backlitGain } from './uwMaterials';
 import {
   kelpSwayAngle,
@@ -255,5 +256,25 @@ describe('hull shadow on the scenery', () => {
     layer.setShadow(null);
     for (const m of mats()) expect(m.defines ?? {}).not.toHaveProperty('UW_SHADOW');
     layer.dispose();
+  });
+});
+
+describe('lit particles', () => {
+  it('adds particle detail only when asked, and removes it again', () => {
+    const p = new MarineParticles(16);
+    const defines = () => (p.points.material as THREE.ShaderMaterial).defines ?? {};
+    expect(defines()).not.toHaveProperty('UW_PARTICLE_DETAIL');
+    p.setDetail(true);
+    expect(defines()).toHaveProperty('UW_PARTICLE_DETAIL');
+    p.setDetail(false);
+    expect(defines()).not.toHaveProperty('UW_PARTICLE_DETAIL');
+    p.dispose();
+  });
+
+  it('sparkles only in daylight, never while the plankton glows, and at most fully', () => {
+    expect(particleSparkle(0, 1, false)).toBe(0);
+    expect(particleSparkle(1, 0.8, true)).toBe(0);
+    expect(particleSparkle(1, 0.8, false)).toBeCloseTo(0.8, 9);
+    expect(particleSparkle(2, 2, false)).toBe(1);
   });
 });

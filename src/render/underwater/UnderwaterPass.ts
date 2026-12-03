@@ -16,6 +16,7 @@ import type { WebGLRenderer } from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { HULL_SHADOW_GLSL } from './hullShadow';
 import { depthGrade } from './seafloor';
+import { SURFACE_LIGHT_GLSL } from './uwMaterials';
 
 const UnderwaterShader = {
   name: 'UnderwaterShader',
@@ -71,13 +72,7 @@ const UnderwaterShader = {
     #ifdef UW_SHADOW
     ${HULL_SHADOW_GLSL}
     #endif
-    // Light focused by the wave facets at a point on the surface (0 dark, 1 bright).
-    float surfaceLight(vec2 q, float t) {
-      float a = sin(q.x * 0.9 + t * 0.8 + sin(q.y * 0.6 - t * 0.5) * 1.4);
-      float b = sin(q.y * 1.1 - t * 0.7 + sin(q.x * 0.5 + t * 0.4) * 1.2);
-      float c = sin((q.x + q.y) * 0.55 + t * 0.6);
-      return smoothstep(0.5, 0.95, (a * b + c * 0.5) * 0.5 + 0.5);
-    }
+    ${SURFACE_LIGHT_GLSL}
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       float z = texture2D(tDepth, vUv).x;

@@ -53,7 +53,7 @@ import {
   setUnderwaterDetail,
   setUnderwaterShadow,
 } from './uwMaterials';
-import { MarineParticles } from './uwParticles';
+import { MarineParticles, particleSparkle } from './uwParticles';
 
 export { UNDERWATER_BUDGET };
 
@@ -482,6 +482,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     for (const m of [this.seabedMat, this.plantMat, this.hardMat]) {
       setUnderwaterShadow(m, shadow !== null);
     }
+    this.particles.setShadow(shadow);
   }
 
   setEnabled(enabled: boolean): void {
@@ -543,6 +544,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Material detail (sand ripples, rock and plant detail) on the full tier only.
     const detail = tier === 'full';
     for (const m of [this.seabedMat, this.plantMat, this.hardMat]) setUnderwaterDetail(m, detail);
+    this.particles.setDetail(detail);
     if (detail) {
       const rip = sandRipple(frame.windDirectionDeg, frame.wavePeriod);
       u.uUwRipple.value.set(rip.dirX, rip.dirZ, rip.wavelength);
@@ -587,6 +589,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         color: [atm.snowTint[0] * gain, atm.snowTint[1] * gain, atm.snowTint[2] * gain],
         opacity: 0.9,
         drift: [Math.sin(rad) * drift, -Math.cos(rad) * drift],
+        sunTravel: [u.uUwSunTravel.value.x, u.uUwSunTravel.value.y, u.uUwSunTravel.value.z],
+        sparkle: particleSparkle(frame.daylight, atm.causticStrength, bio),
       });
     }
   }

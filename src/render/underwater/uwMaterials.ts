@@ -52,6 +52,18 @@ export function createUwUniforms(): UwUniforms {
   };
 }
 
+/**
+ * Light focused by the wave facets at a point on the surface (0 dark, 1 bright): the god-ray
+ * shafts in \`UnderwaterPass\` and the sparkle of marine snow inside them share it.
+ */
+export const SURFACE_LIGHT_GLSL = /* glsl */ `
+float surfaceLight(vec2 q, float t) {
+  float a = sin(q.x * 0.9 + t * 0.8 + sin(q.y * 0.6 - t * 0.5) * 1.4);
+  float b = sin(q.y * 1.1 - t * 0.7 + sin(q.x * 0.5 + t * 0.4) * 1.2);
+  float c = sin((q.x + q.y) * 0.55 + t * 0.6);
+  return smoothstep(0.5, 0.95, (a * b + c * 0.5) * 0.5 + 0.5);
+}`;
+
 /** Caustic helpers (and the detail branch's noise), shared with the vessel hull's fouling. */
 export const CAUSTIC_GLSL = /* glsl */ `
 varying vec3 vUwWorld;
