@@ -42,7 +42,7 @@ CONFIG = {
     'stats': [('11 hulls', 'parametric designs', 'lifeboat → Nimitz-class'),
               ('280 water columns', 'hull pressure integration', 'hydrostatics + Froude–Krylov'),
               ('4 FFT cascades', 'surface synthesis', '1 km swell → cm ripples'),
-              ('632 tests', 'physics validation', 'unit + statistical suites')],
+              ('972 tests', 'physics validation', 'unit + statistical suites')],
 }
 # Sea-tailored accent set: wind sky, sea teal, storm amber, rogue pink.
 COLORS = ('#38bdf8', '#2dd4bf', '#f59e0b', '#f472b6')
