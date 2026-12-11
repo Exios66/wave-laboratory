@@ -4,6 +4,7 @@
  * purely visual and never feed back into the physics.
  */
 import * as THREE from 'three';
+import type { OceanQuality } from '../../schema/experiment';
 import { RAIN_FRAG, RAIN_VERT, SPRAY_FRAG, SPRAY_VERT } from '../ocean/shaders';
 
 export class RainField {
@@ -125,6 +126,79 @@ export const SMOKE_STYLE: ParticleStyle = {
   alpha: 0.55,
   growth: 4,
 };
+
+/** Fine mist left hanging after bow bursts and slams (High and Ultra): slow, soft, long-lived. */
+export const MIST_STYLE: ParticleStyle = {
+  gravity: -0.01,
+  drag: 0.4,
+  color: [0.9, 0.92, 0.94],
+  night: 0.35,
+  alpha: 0.12,
+  growth: 5,
+};
+
+/** Mist particles per quality: none on Low and Medium (no pool is made at all). */
+export const MIST_BUDGET: Readonly<Record<OceanQuality, number>> = {
+  low: 0,
+  medium: 0,
+  high: 160,
+  ultra: 240,
+};
+
+/**
+ * Spray and mist capacities for a quality, given its base spray budget: both doubled on Ultra
+ * with Cinematic, as given everywhere else.
+ */
+export function sprayBudget(
+  spray: number,
+  quality: OceanQuality,
+  cinematic: boolean,
+): { spray: number; mist: number } {
+  const k = quality === 'ultra' && cinematic ? 2 : 1;
+  return { spray: spray * k, mist: MIST_BUDGET[quality] * k };
+}
+
+/**
+ * Mist puffs to emit with a burst of `kind` and `intensity` (0–1): none for a weak burst or
+ * without a mist budget, at most 6, most after a slam.
+ */
+export function mistPuffs(
+  kind: 'bow' | 'slam' | 'green',
+  intensity: number,
+  budget: number,
+): number {
+  if (!(intensity >= 0.2) || !(budget > 0)) return 0;
+  const base = kind === 'slam' ? 6 : kind === 'green' ? 4 : 3;
+  return Math.min(6, Math.round(base * Math.min(1, intensity)));
+}
+
+/**
+ * The burst that leaves mist behind: the bow's heave (0–1, vertical acceleration over g), a slam
+ * (0–1) and green water. Speed is left out on purpose: a ship that is only cruising throws spray
+ * but leaves no mist hanging.
+ */
+export function mistBurst(
+  heave: number,
+  slam: number,
+  greenWater: boolean,
+): { kind: 'bow' | 'slam' | 'green'; intensity: number } {
+  const kind = slam > 0 ? 'slam' : greenWater ? 'green' : 'bow';
+  return { kind, intensity: heave * 0.6 + 1.2 * slam + (greenWater ? 0.8 : 0) };
+}
+
+/** Henyey–Greenstein asymmetry of the mist's forward scattering. */
+const MIST_G = 0.7;
+
+/**
+ * Brightness of a mist puff seen at `cosSun` (cosine between the view ray and the sun) with the
+ * sun's strength `sunK` (0 at night): a lit grey, glowing toward the sun but never past the
+ * bloom threshold. Mirrored under MIST in GPU_SPRAY_VERT.
+ */
+export function mistGlow(cosSun: number, sunK: number): number {
+  const g = MIST_G;
+  const hg = (c: number) => (1 - g * g) / Math.pow(1 + g * g - 2 * g * c, 1.5);
+  return 0.8 + 0.9 * (hg(cosSun) / hg(1)) * sunK;
+}
 
 const swapF = (arr: Float32Array, i: number, j: number): void => {
   const v = arr[i]!;

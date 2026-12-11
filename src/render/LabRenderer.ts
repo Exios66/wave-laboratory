@@ -46,6 +46,12 @@ import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
+import {
+  foamTextureSize,
+  heroDefinesInProgram,
+  oceanDefines,
+  sameDefines,
+} from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
 import { SeabirdLayer, SHIP_VESSELS } from './scenery/birds';
@@ -115,7 +121,15 @@ import {
 import { reefsNear, UnderwaterSceneryLayer } from './underwater/scenery';
 import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
-import { RainField, SMOKE_STYLE, SprayPool } from './scene/particles';
+import {
+  MIST_STYLE,
+  mistBurst,
+  mistPuffs,
+  sprayBudget,
+  RainField,
+  SMOKE_STYLE,
+  SprayPool,
+} from './scene/particles';
 import { GpuSprayPool } from './scene/gpuSpray';
 import {
   drawCount,
@@ -234,6 +248,9 @@ const BUDGET: Record<
     shadow: 4096,
   },
 };
+
+/** mistPuffs counts per second of a sustained burst (a slam lasts a fraction of one). */
+const MIST_RATE = 3;
 
 /** Width of the square the sun's shadow map covers, centred on the camera's focus [m]. */
 const SHADOW_SPAN = 260;
@@ -411,6 +428,7 @@ export class LabRenderer implements LabRendererApi {
     geometries: 0,
     textures: 0,
     frames: 0,
+    water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -476,6 +494,8 @@ export class LabRenderer implements LabRendererApi {
   private quality: OceanQuality = 'high';
   private rain: RainField;
   private spray: GpuSprayPool;
+  /** Mist left hanging after bursts (High and Ultra only; null without a mist budget). */
+  private mist: GpuSprayPool | null = null;
   /** Fractional emission carried between frames (crest bursts, spindrift) and its generator. */
   private crestCarry = 0;
   private driftCarry = 0;
@@ -723,10 +743,12 @@ export class LabRenderer implements LabRendererApi {
         uniforms: this.ocean.uniforms,
         vertexShader: OCEAN_VERT,
         fragmentShader: OCEAN_FRAG,
+        defines: oceanDefines(this.quality, false),
         side: THREE.DoubleSide,
         precision: 'highp',
       }),
     );
+    this.ocean.setSurfaceDetailSize(foamTextureSize(this.quality));
     this.oceanMesh.frustumCulled = false;
     this.scene.add(this.oceanMesh);
 
@@ -799,6 +821,7 @@ export class LabRenderer implements LabRendererApi {
     this.spray = new GpuSprayPool(budget.spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
 
     this.onLost = (ev: Event) => {
@@ -899,7 +922,12 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setPost(settings: PostSettings): void {
-    this.cinematic = settings.cinematic;
+    if (settings.cinematic !== this.cinematic) {
+      this.cinematic = settings.cinematic;
+      this.applyOceanDefines();
+      this.rebuildSpray();
+      this.rebuildMist();
+    }
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
     this.ocean.uniforms.uSunHdr!.value = this.post.bloomOn ? SUN_HDR : 1;
@@ -968,15 +996,71 @@ export class LabRenderer implements LabRendererApi {
     this.spray.dispose();
     this.smoke.dispose();
     this.rain = new RainField(budget.rain);
-    this.spray = new GpuSprayPool(budget.spray);
+    this.spray = new GpuSprayPool(sprayBudget(budget.spray, quality, this.cinematic).spray);
     this.smoke = new SprayPool(Math.round(budget.spray / 3), SMOKE_STYLE);
     this.scene.add(this.rain.object, this.spray.object, this.smoke.object);
+    this.rebuildMist();
     this.applyQualityUniforms();
+    this.applyOceanDefines();
+    this.ocean.setSurfaceDetailSize(foamTextureSize(quality));
     // The water's gust patches are switched off on low quality.
     this.uploadGusts();
     for (const view of this.vessels.values()) {
       for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
     }
+  }
+
+  /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
+  private rebuildSpray(): void {
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).spray;
+    if (this.spray.capacity === n) return;
+    this.scene.remove(this.spray.object);
+    this.spray.dispose();
+    this.spray = new GpuSprayPool(n);
+    this.scene.add(this.spray.object);
+  }
+
+  /** (Re)make the mist pool for the quality's budget, freeing the old one; none without a budget. */
+  private rebuildMist(): void {
+    const n = sprayBudget(BUDGET[this.quality].spray, this.quality, this.cinematic).mist;
+    if (this.mist && this.mist.capacity === n) return;
+    if (this.mist) {
+      this.scene.remove(this.mist.object);
+      this.mist.dispose();
+      this.mist = null;
+    }
+    if (n <= 0) return;
+    this.mist = new GpuSprayPool(n, MIST_STYLE, { mist: true });
+    this.scene.add(this.mist.object);
+  }
+
+  /** Hero water state for the diagnostics: the material, the program it last drew with, the pools. */
+  private updateWaterStats(): void {
+    const mat = this.oceanMesh.material as THREE.ShaderMaterial;
+    const program = (this.renderer.properties.get(mat) as { currentProgram?: { cacheKey: string } })
+      .currentProgram;
+    const w = this.stats.water;
+    // The define lists are re-read only when the material or its program changes (a switch).
+    if (mat.version !== this.waterStatsVersion || program !== this.waterStatsProgram) {
+      this.waterStatsVersion = mat.version;
+      this.waterStatsProgram = program;
+      w.defines = heroDefinesInProgram(Object.keys(mat.defines ?? {}).join());
+      w.program = program ? heroDefinesInProgram(program.cacheKey) : null;
+    }
+    w.detailSize = this.ocean.surfaceDetailSize;
+    w.spray = this.spray.capacity;
+    w.mist = this.mist?.capacity ?? 0;
+  }
+  private waterStatsVersion = -1;
+  private waterStatsProgram: unknown = undefined;
+
+  /** Hero water defines for the quality and Cinematic; recompiles only when they change. */
+  private applyOceanDefines(): void {
+    const mat = this.oceanMesh.material as THREE.ShaderMaterial;
+    const next = oceanDefines(this.quality, this.cinematic);
+    if (sameDefines(mat.defines ?? {}, next)) return;
+    mat.defines = next;
+    mat.needsUpdate = true;
   }
 
   private applyQualityUniforms(): void {
@@ -1117,6 +1201,14 @@ export class LabRenderer implements LabRendererApi {
       this.fogColor,
     );
     this.spray.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    if (this.mist) {
+      this.mist.setLighting(
+        this.sprayDir,
+        this.daylight * (1 - 0.85 * smoothstep(0.3, 1, cloud)),
+        this.fogColor,
+      );
+      this.mist.update(camDt, light, pixelScale, size.x / Math.max(1, size.y));
+    }
     this.smoke.update(camDt, this.windThree, light, pixelScale);
 
     // Distant rain curtains, and rain and spindrift on the lens (neither on the lite tier).
@@ -1201,6 +1293,30 @@ export class LabRenderer implements LabRendererApi {
           this.windThree.x,
           this.windThree.z,
         );
+        // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
+        if (this.mist) {
+          const burst = mistBurst(heave, slam, !!state.greenWater);
+          const puffs = Math.floor(
+            mistPuffs(burst.kind, burst.intensity, this.mist.capacity) * MIST_RATE * dt +
+              this.sprayRng(),
+          );
+          this.mist.emit(
+            {
+              x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
+              y: state.position.z + bow.z + 1,
+              z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
+              vx: v.x * 0.8,
+              vy: 1,
+              vz: -v.y * 0.8,
+              spread: 1.5,
+              size: 2 + 0.04 * def.beam,
+              life: 5.5,
+            },
+            puffs,
+            this.windThree.x,
+            this.windThree.z,
+          );
+        }
       }
     }
     this.sprayBursts.clear();
@@ -1661,6 +1777,7 @@ export class LabRenderer implements LabRendererApi {
     this.stats.triangles = this.renderer.info.render.triangles;
     this.stats.geometries = this.renderer.info.memory.geometries;
     this.stats.textures = this.renderer.info.memory.textures;
+    this.updateWaterStats();
     this.stats.frames += 1;
     // Frame rate from the interval between frames, not the time spent inside render().
     if (this.lastFrameAt > 0) {
@@ -1846,13 +1963,21 @@ export class LabRenderer implements LabRendererApi {
     u.uReflOn!.value = level > 1 ? 1 : 0;
     if (level === 0) {
       this.spray.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
+      this.mist?.setSceneDepth(null, this.bufferSize, u.uDepthParams!.value as THREE.Vector4);
       return;
     }
     const cam = this.camera;
     this.renderer.getDrawingBufferSize(this.bufferSize);
     this.prepass.setSize(this.bufferSize.x, this.bufferSize.y);
     this.prepass.render(this.renderer, this.scene, cam, {
-      hide: [this.oceanMesh, this.sky, this.rain.object, this.spray.object, this.smoke.object],
+      hide: [
+        this.oceanMesh,
+        this.sky,
+        this.rain.object,
+        this.spray.object,
+        this.smoke.object,
+        ...(this.mist ? [this.mist.object] : []),
+      ],
       reflection: level > 1,
     });
     (u.uResolution!.value as THREE.Vector2).copy(this.bufferSize);
@@ -1861,6 +1986,11 @@ export class LabRenderer implements LabRendererApi {
     const tan = Math.tan((cam.fov * Math.PI) / 360);
     (u.uTanHalf!.value as THREE.Vector2).set(tan * cam.aspect, tan);
     this.spray.setSceneDepth(
+      this.prepass.refraction.depthTexture,
+      this.bufferSize,
+      u.uDepthParams!.value as THREE.Vector4,
+    );
+    this.mist?.setSceneDepth(
       this.prepass.refraction.depthTexture,
       this.bufferSize,
       u.uDepthParams!.value as THREE.Vector4,
@@ -2134,6 +2264,7 @@ export class LabRenderer implements LabRendererApi {
     (this.sky.material as THREE.Material).dispose();
     this.rain.dispose();
     this.spray.dispose();
+    this.mist?.dispose();
     this.smoke.dispose();
     this.wakes.dispose();
     this.post.dispose();
