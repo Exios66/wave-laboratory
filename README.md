@@ -11,7 +11,7 @@
 [![Three.js / WebGL 2](https://img.shields.io/badge/Three.js-WebGL_2-2DD4BF?style=for-the-badge)](src/render)
 [![Deterministic](https://img.shields.io/badge/sea-deterministic_seed-38BDF8?style=for-the-badge)](docs/PLAN.md)
 
-[![972 unit tests (Vitest, run locally)](https://img.shields.io/badge/unit_tests-972-informational)](#quickstart)
+[![972 tests, unit and validation (Vitest, run locally)](https://img.shields.io/badge/tests-972-informational)](#quickstart)
 [![Live demo](https://img.shields.io/badge/demo-live_on_Pages-6C63FF)](https://exios66.github.io/wave-laboratory/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](src/ui)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_22-339933?logo=node.js&logoColor=white)](package.json)
