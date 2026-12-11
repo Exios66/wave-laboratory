@@ -33,6 +33,7 @@ import {
   HOME_REEF,
   REEF_INFLUENCE,
   type ReefSource,
+  refractedSunDirection,
   SHELF_MAX_DEPTH,
   reliefNoise,
   UNDERWATER_BUDGET,
@@ -45,8 +46,14 @@ import {
   buildWreckGeometry,
   SEABED_STEP,
 } from './uwGeometry';
-import { createUwUniforms, patchUnderwaterMaterial } from './uwMaterials';
-import { MarineParticles } from './uwParticles';
+import { sandRipple } from './ripples';
+import {
+  createUwUniforms,
+  patchUnderwaterMaterial,
+  setUnderwaterDetail,
+  setUnderwaterShadow,
+} from './uwMaterials';
+import { MarineParticles, particleSparkle } from './uwParticles';
 
 export { UNDERWATER_BUDGET };
 
@@ -362,7 +369,8 @@ function vertexHash(x: number, y: number): number {
   return s - Math.floor(s);
 }
 
-const MAX_PLANTS = 2800;
+/** Plant instances: the full tier's dense beds, doubled again on Cinematic. */
+export const MAX_PLANTS = 5600;
 const MAX_HARD = 260;
 const MAX_WRECKS = 16;
 const MAX_PARTICLES = 1500;
@@ -371,7 +379,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   readonly object = new THREE.Group();
   private enabled = true;
 
-  private readonly uniforms = createUwUniforms();
+  /** Shared underwater uniforms: also lit into the hull and the fish (vessel/weathering, marineLife). */
+  readonly uniforms = createUwUniforms();
   private readonly seabedMesh: THREE.Mesh;
   private readonly seabedMat: THREE.MeshStandardMaterial;
   private readonly plantMat: THREE.MeshStandardMaterial;
@@ -388,6 +397,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private floraX = Number.NaN;
   private floraY = Number.NaN;
   private floraKey = '';
+  /** Plants per feature count: 2 on Cinematic (denser beds, the same draw call). */
+  private plantDensity = 1;
   /** Island reefs near the camera, refreshed as it moves; `reefVersion` keys the rebuilds. */
   private reefs: ReefSource[] = [];
   private reefX = Number.NaN;
@@ -425,9 +436,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       roughness: 0.9,
       metalness: 0.02,
     });
-    patchUnderwaterMaterial(this.seabedMat, this.uniforms);
-    patchUnderwaterMaterial(this.plantMat, this.uniforms, { sway: true });
-    patchUnderwaterMaterial(this.hardMat, this.uniforms);
+    patchUnderwaterMaterial(this.seabedMat, this.uniforms, { surface: 'seabed' });
+    patchUnderwaterMaterial(this.plantMat, this.uniforms, { sway: true, surface: 'plant' });
+    patchUnderwaterMaterial(this.hardMat, this.uniforms, { surface: 'hard' });
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -465,9 +476,26 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return mesh;
   }
 
+  /** Darken caustics under the hull with its shadow map, or stop (null). */
+  setShadow(shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null): void {
+    if (shadow) {
+      this.uniforms.uUwShadow.value = shadow.texture;
+      this.uniforms.uUwShadowMatrix.value.copy(shadow.matrix);
+    }
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) {
+      setUnderwaterShadow(m, shadow !== null);
+    }
+    this.particles.setShadow(shadow);
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) this.object.visible = false;
+  }
+
+  /** Plant instances placed (kelp and seagrass). */
+  get plantCount(): number {
+    return this.plantMesh.count;
   }
 
   /** Number of active draw calls in the current frame (0 when surfaced). */
@@ -484,6 +512,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   update(frame: SceneryFrame): void {
     if (!this.enabled || !frame.underwater) {
       this.object.visible = false;
+      // Shared with the vessel hulls: no caustic light on them from above the surface.
+      this.uniforms.uUwCaustic.value = 0;
       return;
     }
     this.object.visible = true;
@@ -519,6 +549,16 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     u.uUwCaustic.value = atm.causticStrength;
     u.uUwKd.value.fromArray(optics.attenuation);
     u.uUwSway.value = kelpSwayAmplitude(frame.hs) * 3.2;
+    // Material detail (sand ripples, rock and plant detail) on the full tier only.
+    const detail = tier === 'full';
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) setUnderwaterDetail(m, detail);
+    this.particles.setDetail(detail);
+    if (detail) {
+      const rip = sandRipple(frame.windDirectionDeg, frame.wavePeriod);
+      u.uUwRipple.value.set(rip.dirX, rip.dirZ, rip.wavelength);
+      const sun = refractedSunDirection([frame.sunDir.x, frame.sunDir.y, frame.sunDir.z]);
+      u.uUwSunTravel.value.fromArray(sun);
+    }
 
     // 1. Seabed (shelf only).
     this.seabedMesh.visible = draws.seabed;
@@ -530,7 +570,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     this.wreckMesh.visible = draws.wrecks;
     if (draws.plants || draws.hard || draws.wrecks) {
       const moved = Math.hypot(worldX - this.floraX, worldY - this.floraY) > 10;
-      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}`;
+      this.plantDensity = frame.cinematic === true && tier === 'full' ? 2 : 1;
+      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}`;
       if (moved || key !== this.floraKey || Number.isNaN(this.floraX)) {
         this.floraX = worldX;
         this.floraY = worldY;
@@ -557,6 +598,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         color: [atm.snowTint[0] * gain, atm.snowTint[1] * gain, atm.snowTint[2] * gain],
         opacity: 0.9,
         drift: [Math.sin(rad) * drift, -Math.cos(rad) * drift],
+        sunTravel: [u.uUwSunTravel.value.x, u.uUwSunTravel.value.y, u.uUwSunTravel.value.z],
+        sparkle: particleSparkle(frame.daylight, atm.causticStrength, bio),
       });
     }
   }
@@ -608,6 +651,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     const features = underwaterFeaturesNear(worldX, worldY, UW_FLORA_RANGE, envDepth, reefs);
     let plantIdx = 0;
     let hardIdx = 0;
+    // High and Ultra keep half the slots; Cinematic may fill them all.
+    const plantCap = (MAX_PLANTS / 2) * this.plantDensity;
     let wreckIdx = 0;
     const up = new THREE.Vector3(0, 1, 0);
     for (const f of features) {
@@ -626,8 +671,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       const plant = f.kind === 'kelp' || f.kind === 'grass';
       if (plant ? !draws.plants : !draws.hard) continue;
       const rnd = mulberry32(f.seed);
-      for (let k = 0; k < f.count; k++) {
-        if (plant ? plantIdx >= MAX_PLANTS : hardIdx >= MAX_HARD) break;
+      const n = plant ? f.count * this.plantDensity : f.count;
+      for (let k = 0; k < n; k++) {
+        if (plant ? plantIdx >= plantCap : hardIdx >= MAX_HARD) break;
         const r = f.spread * Math.sqrt(rnd());
         const a = rnd() * Math.PI * 2;
         const ox = f.x + Math.cos(a) * r;

@@ -1201,15 +1201,22 @@ void main() {
   vec3 Rs = vec3(R.x, max(R.y, 0.0), R.z);
   Rs.y += alpha * 0.6 * (1.0 - Rs.y);
   Rs = normalize(Rs);
-  // One cloud sample for the reflection (a deliberate cost trade-off: the blurred, wave-broken
-  // reflection hides the coarser cloud, and a full march per water fragment is too dear).
-  gCloudOrigin = vThreePos;
-  gCloudOriginSet = 1.0;
-  vec3 skyR = skyColorSteps(Rs, uSunDir, 0.0, min(uCloudSteps, 1.0));
-  gCloudOriginSet = 0.0;
-  skyR = mix(skyR, skyBlurred(Rs, uSunDir), smoothstep(0.08, 0.45, alpha));
+  // Each sky lookup is evaluated only where it carries weight: the sky (one cloud sample, a
+  // deliberate cost trade-off: the blurred, wave-broken reflection hides the coarser cloud, and a
+  // full march per water fragment is too dear) is skipped for rays that only see the next wave,
+  // the blurred one on smooth water.
   vec3 lowSea = mix(horizonColor() * 0.85, refracted, 0.55);
-  vec3 reflection = mix(skyR, lowSea, smoothstep(0.0, 0.25, -R.y));
+  float lowW = smoothstep(0.0, 0.25, -R.y);
+  vec3 skyR = vec3(0.0);
+  if (lowW < 1.0) {
+    float blurW = smoothstep(0.08, 0.45, alpha);
+    gCloudOrigin = vThreePos;
+    gCloudOriginSet = 1.0;
+    skyR = skyColorSteps(Rs, uSunDir, 0.0, min(uCloudSteps, 1.0));
+    gCloudOriginSet = 0.0;
+    if (blurW > 0.0) skyR = mix(skyR, skyBlurred(Rs, uSunDir), blurW);
+  }
+  vec3 reflection = mix(skyR, lowSea, lowW);
   // Ships, islands and structures mirrored in the mean sea level, displaced by the wave normal
   // and fading out as the water gets too rough to hold an image.
   if (uReflOn > 0.5) {
@@ -1275,15 +1282,19 @@ void main() {
     fresh = foamAcc;
   }
   // Streaks: long, narrow, wavy bands along the wind, faded where a pixel spans a band.
-  float alongW = dot(label, uWindDir);
-  float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
-  float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
-  float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+  // Below 16 m/s there are none: skip their four noise lookups (a uniform branch).
+  float streaks = 0.0;
   float bandFade = 1.0 - smoothstep(0.4, 1.2, foot);
-  float streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
-    * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
-    // Streaks come and go along their length instead of running unbroken for kilometres.
-    * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  if (uWind > 16.0 && bandFade > 0.0) {
+    float alongW = dot(label, uWindDir);
+    float acrossW = -label.x * uWindDir.y + label.y * uWindDir.x;
+    float wobble = vnoise(vec2(alongW * 0.01, acrossW * 0.02)) * 6.0;
+    float band = vnoise(vec2(alongW * 0.03, (acrossW + wobble) * 0.6));
+    streaks = smoothstep(0.7, 0.92, band) * vnoise(vec2(alongW, acrossW) * 0.08)
+      * smoothstep(16.0, 24.0, uWind) * 0.6 * bandFade
+      // Streaks come and go along their length instead of running unbroken for kilometres.
+      * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
+  }
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);

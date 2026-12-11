@@ -18,11 +18,12 @@ import {
   graphicsBudget,
   lowerQuality,
   minQuality,
+  renderScaleFloor,
   ResolutionGovernor,
 } from './deviceProfile';
 import {
+  capForPreference,
   FramePacer,
-  frameCapFor,
   governorTarget,
   NO_SIGNALS,
   shouldRun,
@@ -54,6 +55,8 @@ export class LabRuntime {
   private onScreen = true;
   private intersection: IntersectionObserver | null = null;
   private powerCleanup: (() => void) | null = null;
+  /** Render scale held at 1 for a cinematic underwater shot. */
+  private scalePinned = false;
   private visualQuality: string | null = null;
   /** Smoothed time the picture is drawn at. Physics frames arrive in bursts; this glides. */
   private displayT = 0;
@@ -124,7 +127,10 @@ export class LabRuntime {
           this.renderer.setEnvironment(s.experiment.environment);
         }
         if (s.ambience !== prev.ambience) this.renderer.setAmbience(s.ambience);
-        if (s.display !== prev.display) this.pushPost();
+        if (s.display !== prev.display) {
+          this.pushPost();
+          if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
+        }
         if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
           // Someone set the clock (settings or reset): jump to it.
           this.clockHours = s.timeOfDay;
@@ -225,9 +231,9 @@ export class LabRuntime {
     const budget = graphicsBudget(useLab.getState().performance, detectDeviceProfile());
     const g = this.governor;
     g.maxScale = 1;
-    g.minScale = budget.minScale;
+    g.minScale = renderScaleFloor(budget.minScale, this.scalePinned);
     this.power = { ...this.power, software: detectDeviceProfile().software };
-    this.pacer.capFps = frameCapFor(this.power);
+    this.pacer.capFps = capForPreference(useLab.getState().display.frameCap, this.power);
     g.targetFps = governorTarget(budget.targetFps, this.pacer.capFps);
     g.scale = Math.min(Math.max(g.scale, g.minScale), g.maxScale);
     useLab.getState().setRenderScale(g.scale);
@@ -441,6 +447,15 @@ export class LabRuntime {
     this.advanceDisplayClock(wall, s.playing && s.status === 'ready', s.timeScale);
     this.renderer?.setVisualTime(this.displayT);
     this.advanceClock(now, wall, s);
+    // A cinematic underwater shot holds full resolution; the pin lifts on surfacing.
+    const pinned =
+      !!this.renderer?.stats.underwater &&
+      resolvePostSettings(s.display, this.targetQuality(), detectDeviceProfile()).cinematic;
+    if (pinned !== this.scalePinned) {
+      this.scalePinned = pinned;
+      this.configureGovernor();
+      if (this.canvas) this.resize(this.canvas);
+    }
     this.adapt(wall, s);
     this.renderer?.render();
   }

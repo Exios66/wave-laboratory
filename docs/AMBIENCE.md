@@ -25,6 +25,16 @@ Wave Laboratory populates the horizon and underwater column with deterministic, 
 
 Underwater draws: full = seabed, plants, coral/rock, wrecks, particles, and the god-ray shafts (one draw in the absorption pass); mid = seabed, plants, coral/rock; lite = seabed. In blue water the floor layers go: every tier draws the particles, and the full tier also draws the shafts (2 draws on full, 1 on mid and lite). Surfaced cost is 0.
 
+Submerged extras by quality (`underwaterExtras` in `render/underwater/hullShadow.ts`; all off when surfaced):
+
+| Setting       | Material detail (sand ripples, plant back-light, hull fouling, lit fish) | Hull shadow map | God-ray steps | Ambient occlusion | Depth of field | Plants (`MAX_PLANTS`) / fish caps |
+| ------------- | ------------------------------------------------------------------------ | --------------- | ------------- | ----------------- | -------------- | --------------------------------- |
+| High          | yes                                                                      | 1024²           | 12            | –                 | –              | ≤ 2800 / `MARINE_BUDGET`          |
+| Ultra         | yes                                                                      | 2048²           | 20            | half-res SAO      | –              | as High                           |
+| **Cinematic** | yes                                                                      | 2048²           | 32            | half-res SAO      | 16-tap gather  | doubled (≤ 5600) / caps ×2        |
+
+Cinematic is a display preference (**Settings → Display**) that applies only at Ultra. It adds no draw calls: the denser kelp and fish are more instances on the same meshes. The depth of field (`UnderwaterDofPass`) focuses on the centre of the screen, eased over 0.3 s on the GPU, with a 12 px largest blur.
+
 Island reefs: when `islands` is on and the sea is deep, `reefsNear` turns each island into a `ReefSource`; `floorDepthAt(x, y, envDepth, reefs)` gives a 1.5 to 4 m lagoon floor, then a 1:8 shelf (60 m deep roughly 430 m past the lagoon edge, influence ends at 600 m). The floor, plants, coral, rocks and wrecks draw only where that floor exists (`floorModeAt`); the camera clamp over a reef is `maxCameraDepthAt`. Far from every island, or with islands off, ordinary deep water is blue water with no floor (draws: particles, plus the shafts on full). The one exception is the home reef below, which stays visible with islands off. Islands start at least 450 m from the origin, so the default start gets its own **home reef** (`HOME_REEF`): a submerged seamount centred on the origin with an 8 to 14 m crest (radius 250 m) and flanks shelving at 1:6 into blue water by about 800 m, dressed with the same kelp, coral, rocks and the Flight 19 Avenger. It is scenery only: no island above water, so islands, traffic and navigation clear zones ignore it, and physics keeps `env.depth` (the wave field and hull hydrostatics never see it). It follows the `underwater` toggle and is independent of the `islands` toggle.
 
 Each cap lives in the module that enforces it (`render/scenery/traffic.ts`, `render/underwater/scenery.ts`).
