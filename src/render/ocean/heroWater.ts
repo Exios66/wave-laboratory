@@ -46,6 +46,18 @@ export function sameDefines(a: Record<string, unknown>, b: Record<string, unknow
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
 }
 
+const HERO_DEFINES = ['HERO_CINEMATIC', 'HERO_WATER'] as const;
+
+/**
+ * Hero defines a compiled program was built with, sorted, read from three's program cache key
+ * (shader ids, then each define's name and value, then renderer parameters, comma-joined). The
+ * diagnostics use it to show that a quality switch recompiled the sea, not just its material.
+ */
+export function heroDefinesInProgram(cacheKey: string): string[] {
+  const parts = new Set(cacheKey.split(','));
+  return HERO_DEFINES.filter((d) => parts.has(d));
+}
+
 /** Tile sizes [m] of the fine ripple octaves: C on High and Ultra, D with Cinematic. */
 export const FINE_TILE_C = 0.37;
 export const FINE_TILE_D = 0.1;

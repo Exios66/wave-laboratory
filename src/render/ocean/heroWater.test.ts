@@ -4,6 +4,7 @@ import {
   FINE_TILE_D,
   fineRippleWeight,
   foamTextureSize,
+  heroDefinesInProgram,
   oceanDefines,
   sameDefines,
   sparkleGain,
@@ -154,5 +155,25 @@ describe('fine ripples', () => {
   it('use tiles finer than the existing octaves', () => {
     expect(FINE_TILE_C).toBe(0.37);
     expect(FINE_TILE_D).toBe(0.1);
+  });
+});
+
+describe('hero defines in a compiled program', () => {
+  // three's program cache key for a ShaderMaterial: shader ids, then each define's name and
+  // value, then the renderer parameters (precision, colour space, flags …).
+  const key = (defines: Record<string, string>) =>
+    ['3', '4', ...Object.entries(defines).flat(), 'highp', 'srgb', 'false', '1'].join();
+
+  it('reads the hero defines a program was compiled with, sorted', () => {
+    expect(heroDefinesInProgram(key(oceanDefines('ultra', true)))).toEqual([
+      'HERO_CINEMATIC',
+      'HERO_WATER',
+    ]);
+    expect(heroDefinesInProgram(key(oceanDefines('high', false)))).toEqual(['HERO_WATER']);
+  });
+
+  it('finds none in a Low or Medium program, nor in names that only contain them', () => {
+    expect(heroDefinesInProgram(key(oceanDefines('medium', false)))).toEqual([]);
+    expect(heroDefinesInProgram(key({ NOT_HERO_WATER: '', HERO_WATER_X: '1' }))).toEqual([]);
   });
 });
