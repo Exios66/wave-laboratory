@@ -287,6 +287,11 @@ export class GpuOcean {
   }
 
   /** Regenerate the ripple and foam texture at `size`² (512 on Ultra), freeing the old one. */
+  /** Edge of the surface detail texture in use [texels]. */
+  get surfaceDetailSize(): number {
+    return this.surfaceSize;
+  }
+
   setSurfaceDetailSize(size: 256 | 512): void {
     if (size === this.surfaceSize) return;
     const old = this.surfaceTex;

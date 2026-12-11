@@ -103,6 +103,21 @@ export interface RendererStats {
   textures: number;
   /** Frames rendered so far: counts and timings above refresh only when this advances. */
   frames: number;
+  /** What the sea is drawn with right now (hero water), for the quality-switch tests. */
+  water: WaterStats;
+}
+
+/** The sea's hero water state as of the last frame. */
+export interface WaterStats {
+  /** Hero defines on the ocean material, sorted. */
+  defines: string[];
+  /** Hero defines compiled into the program the sea was last drawn with; null before a draw. */
+  program: string[] | null;
+  /** Edge of the surface detail (ripple and foam) texture [texels]. */
+  detailSize: number;
+  /** Spray and mist pool capacities [particles]; mist is 0 without a mist pool. */
+  spray: number;
+  mist: number;
 }
 
 /** Plane view readout: which flight, and how it is flying. */

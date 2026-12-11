@@ -46,7 +46,12 @@ import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
-import { foamTextureSize, oceanDefines, sameDefines } from './ocean/heroWater';
+import {
+  foamTextureSize,
+  heroDefinesInProgram,
+  oceanDefines,
+  sameDefines,
+} from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
 import { SeabirdLayer, SHIP_VESSELS } from './scenery/birds';
@@ -423,6 +428,7 @@ export class LabRenderer implements LabRendererApi {
     geometries: 0,
     textures: 0,
     frames: 0,
+    water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -1027,6 +1033,26 @@ export class LabRenderer implements LabRendererApi {
     this.mist = new GpuSprayPool(n, MIST_STYLE, { mist: true });
     this.scene.add(this.mist.object);
   }
+
+  /** Hero water state for the diagnostics: the material, the program it last drew with, the pools. */
+  private updateWaterStats(): void {
+    const mat = this.oceanMesh.material as THREE.ShaderMaterial;
+    const program = (this.renderer.properties.get(mat) as { currentProgram?: { cacheKey: string } })
+      .currentProgram;
+    const w = this.stats.water;
+    // The define lists are re-read only when the material or its program changes (a switch).
+    if (mat.version !== this.waterStatsVersion || program !== this.waterStatsProgram) {
+      this.waterStatsVersion = mat.version;
+      this.waterStatsProgram = program;
+      w.defines = heroDefinesInProgram(Object.keys(mat.defines ?? {}).join());
+      w.program = program ? heroDefinesInProgram(program.cacheKey) : null;
+    }
+    w.detailSize = this.ocean.surfaceDetailSize;
+    w.spray = this.spray.capacity;
+    w.mist = this.mist?.capacity ?? 0;
+  }
+  private waterStatsVersion = -1;
+  private waterStatsProgram: unknown = undefined;
 
   /** Hero water defines for the quality and Cinematic; recompiles only when they change. */
   private applyOceanDefines(): void {
@@ -1751,6 +1777,7 @@ export class LabRenderer implements LabRendererApi {
     this.stats.triangles = this.renderer.info.render.triangles;
     this.stats.geometries = this.renderer.info.memory.geometries;
     this.stats.textures = this.renderer.info.memory.textures;
+    this.updateWaterStats();
     this.stats.frames += 1;
     // Frame rate from the interval between frames, not the time spent inside render().
     if (this.lastFrameAt > 0) {
