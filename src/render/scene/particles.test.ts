@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { MIST_BUDGET, mistGlow, mistPuffs, sprayBudget, SprayPool } from './particles';
+import { MIST_BUDGET, mistBurst, mistGlow, mistPuffs, sprayBudget, SprayPool } from './particles';
 import type { SprayEmitter } from './particles';
 
 const emitter = (x: number, life = 100): SprayEmitter => ({
@@ -77,6 +77,28 @@ describe('mist', () => {
     expect(mistGlow(1, 1)).toBeLessThanOrEqual(2.4);
     expect(mistGlow(1, 1)).toBeGreaterThan(mistGlow(-1, 1));
     expect(mistGlow(0.3, 0)).toBe(0.8);
+  });
+});
+
+describe('mist bursts', () => {
+  const puffs = (heave: number, slam: number, green: boolean) => {
+    const b = mistBurst(heave, slam, green);
+    return mistPuffs(b.kind, b.intensity, MIST_BUDGET.high);
+  };
+
+  it('leaves no mist behind a ship that is only cruising', () => {
+    // Speed alone used to pass the threshold at about 7 kn: a calm sea at 12 kn hung mist at the bow.
+    expect(puffs(0, 0, false)).toBe(0);
+    expect(puffs(0.1, 0, false)).toBe(0);
+  });
+
+  it('hangs mist after a bow burst, a slam or green water', () => {
+    expect(puffs(0.6, 0, false)).toBeGreaterThan(0);
+    expect(mistBurst(0.6, 0, false).kind).toBe('bow');
+    expect(mistBurst(0, 0.5, false).kind).toBe('slam');
+    expect(puffs(0, 0.5, false)).toBeGreaterThan(puffs(0.6, 0, false));
+    expect(mistBurst(0, 0, true).kind).toBe('green');
+    expect(puffs(0, 0, true)).toBeGreaterThan(0);
   });
 });
 
