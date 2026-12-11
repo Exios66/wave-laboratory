@@ -1,7 +1,6 @@
 import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { GpuSprayPool } from './gpuSpray';
-import { MIST_STYLE } from './particles';
 import type { SprayEmitter } from './particles';
 
 const emitter = (x: number, life = 2): SprayEmitter => ({
@@ -84,16 +83,5 @@ describe('GpuSprayPool', () => {
     } finally {
       pool.dispose();
     }
-  });
-});
-
-describe('mist pool', () => {
-  it('compiles its own soft program only when asked for mist', () => {
-    const mist = new GpuSprayPool(8, MIST_STYLE, { mist: true });
-    expect(mist.material.defines).toEqual({ MIST: '' });
-    const plain = new GpuSprayPool(8);
-    expect('MIST' in (plain.material.defines ?? {})).toBe(false);
-    mist.dispose();
-    plain.dispose();
   });
 });

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bowWaveLift,
   collarWidth,
   foamDecay,
   hullHalfWidth,
@@ -138,20 +137,5 @@ describe('ship wake trails', () => {
     expect(collarWidth(16, 0, 0)).toBeGreaterThan(0.35);
     expect(collarWidth(16, 9, 2)).toBeGreaterThan(collarWidth(16, 0, 0));
     field.dispose();
-  });
-});
-
-describe('bow-wave lift', () => {
-  it('lifts the crest only once the hull pushes water, more the faster it goes', () => {
-    expect(bowWaveLift(2.0, 120)).toBe(0);
-    expect(bowWaveLift(-3, 120)).toBe(0);
-    expect(bowWaveLift(6.2, 120)).toBeGreaterThan(0);
-    expect(bowWaveLift(6.2, 120)).toBeLessThan(bowWaveLift(9, 120));
-    expect(bowWaveLift(30, 120)).toBe(0.25);
-  });
-
-  it('is zero without a hull and finite for a vanishing one', () => {
-    expect(bowWaveLift(5, 0)).toBe(0);
-    expect(Number.isFinite(bowWaveLift(5, 1e-9))).toBe(true);
   });
 });

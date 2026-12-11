@@ -4,7 +4,6 @@ import {
   DEFAULT_DISPLAY,
   effectiveQuality,
   renderScaleFloor,
-  scalePinnedFor,
   parsePerformanceMode,
   resolvePostSettings,
   ResolutionGovernor,
@@ -235,12 +234,8 @@ describe('cinematic setting', () => {
     expect(cinematicAvailable('medium')).toBe(false);
   });
 
-  it('pins the render scale to full while Cinematic is on, above water or below', () => {
+  it('pins the render scale only while cinematic underwater', () => {
     expect(renderScaleFloor(0.5, true)).toBe(1);
     expect(renderScaleFloor(0.5, false)).toBe(0.5);
-    expect(scalePinnedFor(true, false)).toBe(true);
-    expect(scalePinnedFor(true, true)).toBe(true);
-    expect(scalePinnedFor(false, true)).toBe(false);
-    expect(scalePinnedFor(false, false)).toBe(false);
   });
 });

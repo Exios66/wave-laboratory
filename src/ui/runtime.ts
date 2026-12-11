@@ -19,7 +19,6 @@ import {
   lowerQuality,
   minQuality,
   renderScaleFloor,
-  scalePinnedFor,
   ResolutionGovernor,
 } from './deviceProfile';
 import {
@@ -449,10 +448,9 @@ export class LabRuntime {
     this.renderer?.setVisualTime(this.displayT);
     this.advanceClock(now, wall, s);
     // A cinematic underwater shot holds full resolution; the pin lifts on surfacing.
-    const pinned = scalePinnedFor(
-      resolvePostSettings(s.display, this.targetQuality(), detectDeviceProfile()).cinematic,
-      !!this.renderer?.stats.underwater,
-    );
+    const pinned =
+      !!this.renderer?.stats.underwater &&
+      resolvePostSettings(s.display, this.targetQuality(), detectDeviceProfile()).cinematic;
     if (pinned !== this.scalePinned) {
       this.scalePinned = pinned;
       this.configureGovernor();

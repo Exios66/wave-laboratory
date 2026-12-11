@@ -86,17 +86,6 @@ export function collarWidth(beam: number, speed: number, hs: number): number {
   return 0.35 + 0.04 * beam + 0.12 * speed + 0.2 * hs;
 }
 
-/**
- * Slope [-] of the bow-wave crest's outer face (High and Ultra): 0 until the hull pushes water,
- * rising with the Froude number to 0.25. Mirrors `bowWaveTilt` in the ocean shader.
- */
-export function bowWaveLift(speed: number, length: number): number {
-  if (!(speed > 0) || !(length > 0)) return 0;
-  const fn = speed / Math.sqrt(9.81 * length);
-  const t = Math.min(1, Math.max(0, (fn - 0.08) / (0.3 - 0.08)));
-  return 0.25 * t * t * (3 - 2 * t);
-}
-
 /** tan(19.47°): the Kelvin half-angle for deep water. */
 export const KELVIN_TAN = Math.tan(Math.asin(1 / 3));
 

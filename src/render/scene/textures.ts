@@ -101,8 +101,7 @@ function rippleSlopes(size: number, seed: number): { sx: Float64Array; sy: Float
   const sx = new Float64Array(2 * size * size);
   const sy = new Float64Array(2 * size * size);
   const mMin = 3;
-  // The band is fixed in cycles per tile, so a larger texture adds resolution, not new ripples.
-  const mMax = 256 / 5;
+  const mMax = size / 5;
   for (let iy = 0; iy < size; iy++) {
     const my = iy < size / 2 ? iy : iy - size;
     for (let ix = 0; ix < size; ix++) {
@@ -243,17 +242,9 @@ function smoothstepJs(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Texel data per size, built once: switching back to Ultra must not regenerate 512² on the main thread. */
-const detailCache = new Map<number, Uint8Array>();
-
 /** The surface-detail texture (see surfaceDetailData), mipmapped and repeating. */
 export function surfaceDetailTexture(size = 256): THREE.DataTexture {
-  let data = detailCache.get(size);
-  if (!data) {
-    data = surfaceDetailData(size);
-    detailCache.set(size, data);
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(surfaceDetailData(size), size, size, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;

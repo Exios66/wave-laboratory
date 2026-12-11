@@ -364,17 +364,8 @@ export function cinematicAvailable(quality: OceanQuality): boolean {
 }
 
 /**
- * Whether Cinematic pins the render scale at full resolution: whenever it is resolved on, above
- * water as well as below (`underwater` no longer matters; kept so call sites say what they know).
- */
-export function scalePinnedFor(cinematic: boolean, underwater: boolean): boolean {
-  void underwater;
-  return cinematic;
-}
-
-/**
- * Lowest render scale the dynamic-resolution governor may choose: full resolution while
- * Cinematic is on (`pinned`), the budget's floor otherwise.
+ * Lowest render scale the dynamic-resolution governor may choose: full resolution while a
+ * cinematic underwater shot is framed (`pinned`), the budget's floor otherwise.
  */
 export function renderScaleFloor(budgetMin: number, pinned: boolean): number {
   return pinned ? 1 : budgetMin;
