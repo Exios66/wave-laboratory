@@ -92,7 +92,7 @@ describe('checkPrBody', () => {
   });
 
   it.each([
-    'https://claude.ai/code/session_013HpAdMqTySKj2P5NZKrrQb',
+    'https://claude.ai/code/session_01EXAMPLE000000000000000000',
     'see claude.ai/code/session_abc for details',
     'https://claude.ai/chat/0f1e2d3c',
   ])('rejects an AI assistant session link: %s', (link) => {
