@@ -118,6 +118,7 @@ import { setUnderwaterShadow } from './underwater/uwMaterials';
 import { createRadialOceanGeometry, OCEAN_DENSITY, OCEAN_SLICES } from './scene/oceanMesh';
 import {
   MIST_STYLE,
+  mistBurst,
   mistPuffs,
   sprayBudget,
   RainField,
@@ -1268,9 +1269,10 @@ export class LabRenderer implements LabRendererApi {
         );
         // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
         if (this.mist) {
-          const kind = slam > 0 ? 'slam' : state.greenWater ? 'green' : 'bow';
+          const burst = mistBurst(heave, slam, !!state.greenWater);
           const puffs = Math.floor(
-            mistPuffs(kind, intensity, this.mist.capacity) * MIST_RATE * dt + this.sprayRng(),
+            mistPuffs(burst.kind, burst.intensity, this.mist.capacity) * MIST_RATE * dt +
+              this.sprayRng(),
           );
           this.mist.emit(
             {

@@ -172,6 +172,20 @@ export function mistPuffs(
   return Math.min(6, Math.round(base * Math.min(1, intensity)));
 }
 
+/**
+ * The burst that leaves mist behind: the bow's heave (0–1, vertical acceleration over g), a slam
+ * (0–1) and green water. Speed is left out on purpose: a ship that is only cruising throws spray
+ * but leaves no mist hanging.
+ */
+export function mistBurst(
+  heave: number,
+  slam: number,
+  greenWater: boolean,
+): { kind: 'bow' | 'slam' | 'green'; intensity: number } {
+  const kind = slam > 0 ? 'slam' : greenWater ? 'green' : 'bow';
+  return { kind, intensity: heave * 0.6 + 1.2 * slam + (greenWater ? 0.8 : 0) };
+}
+
 /** Henyey–Greenstein asymmetry of the mist's forward scattering. */
 const MIST_G = 0.7;
 

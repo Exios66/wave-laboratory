@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DETAIL_SLOPE_RANGE, surfaceDetailData } from './textures';
+import { DETAIL_SLOPE_RANGE, surfaceDetailData, surfaceDetailTexture } from './textures';
 
 describe('surface detail texture', () => {
   const size = 64;
@@ -47,6 +47,14 @@ describe('surface detail texture', () => {
     expect(grad(512) / grad(256)).toBeGreaterThan(0.75);
     expect(grad(512) / grad(256)).toBeLessThan(1.25);
   });
+
+  it('builds each size once, so switching back to Ultra does not regenerate 512²', () => {
+    const a = surfaceDetailTexture(512);
+    const b = surfaceDetailTexture(512);
+    expect(b).not.toBe(a);
+    expect(b.image.data).toBe(a.image.data);
+    expect(surfaceDetailTexture(256).image.data).not.toBe(a.image.data);
+  }, 60_000);
 
   it('tiles: the first and last rows and columns join smoothly', () => {
     let seam = 0;
