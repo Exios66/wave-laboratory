@@ -111,6 +111,8 @@ import {
 } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { applyBoxDetail, setBoxFrame, setShipDetail } from './vessel/boxDetail';
+import { bevelRadius, shipDetailOn } from './vessel/shipDetail';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   godRaySteps,
@@ -429,6 +431,7 @@ export class LabRenderer implements LabRendererApi {
     textures: 0,
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
+    ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: SHADOW_SPAN },
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -927,6 +930,7 @@ export class LabRenderer implements LabRendererApi {
       this.applyOceanDefines();
       this.rebuildSpray();
       this.rebuildMist();
+      this.applyShipDetail();
     }
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
@@ -1008,6 +1012,16 @@ export class LabRenderer implements LabRendererApi {
     for (const view of this.vessels.values()) {
       for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
     }
+    this.applyShipDetail();
+  }
+
+  /** Ship close-up detail follows the quality and Cinematic (vessel/shipDetail.ts). */
+  private applyShipDetail(): void {
+    const on = shipDetailOn(this.quality);
+    for (const view of this.vessels.values()) {
+      for (const mat of view.materials) setShipDetail(mat, on, this.cinematic);
+    }
+    this.stats.ship.detail = on;
   }
 
   /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
@@ -2360,6 +2374,14 @@ export class LabRenderer implements LabRendererApi {
         if (box.material === 'superstructure' && !definition.sails && !definition.foreAft) {
           applyWindows(mat);
         }
+        if (
+          box.material === 'superstructure' ||
+          box.material === 'accent' ||
+          box.material === 'cargo'
+        ) {
+          const wear = hullWeathering(definition.type);
+          applyBoxDetail(mat, { grime: wear.grime, rust: wear.rust });
+        }
         if (box.material === 'cargo') {
           const tex = detailTextures();
           mat.map = tex.container;
@@ -2388,6 +2410,13 @@ export class LabRenderer implements LabRendererApi {
         const geos: THREE.BufferGeometry[] = [];
         for (const c of containerGrid(id, box)) {
           const geo = new THREE.BoxGeometry(c.size.x + grow, c.size.z + grow, c.size.y + grow);
+          setBoxFrame(
+            geo,
+            new THREE.Vector3(c.size.x + grow, c.size.z + grow, c.size.y + grow).multiplyScalar(
+              0.5,
+            ),
+            bevelRadius('cargo', false, yaw !== 0),
+          );
           worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
           paintBox(geo, containerColor(id, c.center), { shade: c.shade, fade: c.fade, ao: 0.3 });
           geo.translate(
@@ -2432,6 +2461,11 @@ export class LabRenderer implements LabRendererApi {
       const geo = bevel
         ? new RoundedBoxGeometry(w, sz, d, 2, Math.min(0.25, 0.04 * minSide))
         : new THREE.BoxGeometry(w, sz, d);
+      setBoxFrame(
+        geo,
+        new THREE.Vector3(w / 2, sz / 2, d / 2),
+        bevelRadius(box.material, bevel, !!box.yawDeg),
+      );
       if (mat.map && box.material === 'superstructure') {
         // Window bays on real deckhouses; funnels, masts and lockers stay plain wall.
         const windows = box.size.z >= 2.2 && box.size.x >= 3 && box.size.y >= 3;
@@ -2536,6 +2570,7 @@ export class LabRenderer implements LabRendererApi {
       bounds: vesselBounds(definition),
       wetting: { state: new HullWetState(), handle: wetHandle },
     };
+    for (const mat of materials) setShipDetail(mat, shipDetailOn(this.quality), this.cinematic);
     this.applyDuck(view);
     // The underwater hull shadow draws the vessel alone, from its own render layer.
     group.traverse((o) => {

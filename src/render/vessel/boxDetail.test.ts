@@ -1,0 +1,94 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { resolveIfdefs } from '../ocean/glslPreprocess';
+import { applyBoxDetail, setBoxFrame, setShipDetail } from './boxDetail';
+import { applyWindows } from './detail';
+
+const NAMES = new Set(['SHIP_DETAIL', 'SHIP_CINEMATIC']);
+
+function compiled(mat: THREE.Material): { vertexShader: string; fragmentShader: string } {
+  const shader = {
+    vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} as Record<string, THREE.IUniform>,
+  };
+  mat.onBeforeCompile(
+    shader as unknown as THREE.WebGLProgramParametersWithUniforms,
+    {} as THREE.WebGLRenderer,
+  );
+  return shader;
+}
+
+describe('box detail', () => {
+  it('sets a box frame on every vertex', () => {
+    const geo = new THREE.BoxGeometry(2, 4, 6);
+    setBoxFrame(geo, new THREE.Vector3(1, 2, 3), 0.02);
+    const pos = geo.getAttribute('position');
+    const local = geo.getAttribute('aBoxLocal');
+    const half = geo.getAttribute('aBoxHalf');
+    expect(local.count).toBe(pos.count);
+    expect(half.itemSize).toBe(4);
+    for (let i = 0; i < pos.count; i++) {
+      expect([local.getX(i), local.getY(i), local.getZ(i)]).toEqual([
+        pos.getX(i),
+        pos.getY(i),
+        pos.getZ(i),
+      ]);
+      expect(half.getX(i)).toBeCloseTo(1);
+      expect(half.getY(i)).toBeCloseTo(2);
+      expect(half.getZ(i)).toBeCloseTo(3);
+      expect(half.getW(i)).toBeCloseTo(0.02);
+    }
+  });
+
+  it('leaves Low and Medium programs unchanged', () => {
+    for (const windows of [false, true]) {
+      const plain = new THREE.MeshStandardMaterial();
+      const mat = new THREE.MeshStandardMaterial();
+      if (windows) {
+        applyWindows(plain);
+        applyWindows(mat);
+      }
+      applyBoxDetail(mat, { grime: 1, rust: 1 });
+      const before = windows
+        ? compiled(plain)
+        : {
+            vertexShader: THREE.ShaderLib.standard.vertexShader,
+            fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+          };
+      const after = compiled(mat);
+      expect(after.vertexShader).not.toBe(before.vertexShader);
+      expect(resolveIfdefs(after.vertexShader, new Set(), NAMES)).toBe(before.vertexShader);
+      expect(resolveIfdefs(after.fragmentShader, new Set(), NAMES)).toBe(before.fragmentShader);
+    }
+  });
+
+  it('switches the defines and recompiles only on change', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyBoxDetail(mat, { grime: 0.5, rust: 0.5 });
+    const v0 = mat.version;
+    setShipDetail(mat, true, false);
+    expect(mat.defines).toHaveProperty('SHIP_DETAIL');
+    expect(mat.defines).not.toHaveProperty('SHIP_CINEMATIC');
+    const v1 = mat.version;
+    expect(v1).toBeGreaterThan(v0);
+    setShipDetail(mat, true, false);
+    expect(mat.version).toBe(v1);
+    setShipDetail(mat, true, true);
+    expect(mat.defines).toHaveProperty('SHIP_CINEMATIC');
+    setShipDetail(mat, false, true);
+    expect(mat.defines ?? {}).not.toHaveProperty('SHIP_DETAIL');
+    expect(mat.defines ?? {}).not.toHaveProperty('SHIP_CINEMATIC');
+    expect(mat.customProgramCacheKey()).not.toContain('-ship');
+    setShipDetail(mat, true, true);
+    expect(mat.customProgramCacheKey()).toContain('-ship-cine');
+  });
+
+  it('ignores materials it did not patch', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    const v0 = mat.version;
+    setShipDetail(mat, true, true);
+    expect(mat.version).toBe(v0);
+    expect(mat.defines ?? {}).not.toHaveProperty('SHIP_DETAIL');
+  });
+});
