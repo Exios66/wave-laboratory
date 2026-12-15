@@ -333,3 +333,52 @@ describe('the reef (High and Ultra)', () => {
     expect(size.z).toBeLessThanOrEqual(1.0);
   });
 });
+
+describe('reef glow', () => {
+  /** Every glowing vertex's colour for one piece of a kind (several phases, so both hues show). */
+  const glowsOf = (kind: LifeKind): [number, number, number][] => {
+    const out: [number, number, number][] = [];
+    for (const phase of [0.1, 0.3, 0.55, 0.8]) {
+      const g = single(kind, phase).getAttribute('aGlow') as THREE.BufferAttribute;
+      expect(g.itemSize).toBe(3);
+      for (let i = 0; i < g.count; i++)
+        if (g.getX(i) + g.getY(i) + g.getZ(i) > 0) out.push([g.getX(i), g.getY(i), g.getZ(i)]);
+    }
+    return out;
+  };
+
+  it('glows only where the kind does', () => {
+    for (const k of ['brain', 'table'] as const) {
+      const g = glowsOf(k);
+      expect(g.length, k).toBeGreaterThan(0);
+      for (const [r, gr, b] of g) expect(gr > r && gr > b, `${k} green-lime`).toBe(true);
+    }
+    const tube = glowsOf('tube');
+    expect(tube.length).toBeGreaterThan(0);
+    for (const [r, g, b] of tube) expect(r > g && g > b, 'tube orange').toBe(true);
+    for (const k of ['fan', 'anemone'] as const) {
+      const g = glowsOf(k);
+      expect(g.length, k).toBeGreaterThan(0);
+      for (const [r, gr, b] of g) {
+        const cyan = gr > r && b > r;
+        const magenta = r > gr && b > gr;
+        expect(cyan || magenta, `${k} cyan or magenta`).toBe(true);
+      }
+    }
+    const soft = glowsOf('softcoral');
+    expect(soft.length).toBeGreaterThan(0);
+    for (const [r, g, b] of soft) expect(r > g && b > g, 'softcoral magenta').toBe(true);
+    for (const k of ['starfish', 'urchin', 'cucumber', 'crab', 'outcrop', 'arch'] as const)
+      expect(glowsOf(k), k).toEqual([]);
+  });
+
+  it('lights only the tips of fans, anemones and soft corals', () => {
+    for (const k of ['fan', 'anemone', 'softcoral'] as const) {
+      const geo = single(k);
+      const g = geo.getAttribute('aGlow') as THREE.BufferAttribute;
+      let dark = 0;
+      for (let i = 0; i < g.count; i++) if (g.getX(i) + g.getY(i) + g.getZ(i) === 0) dark++;
+      expect(dark, k).toBeGreaterThan(0);
+    }
+  });
+});

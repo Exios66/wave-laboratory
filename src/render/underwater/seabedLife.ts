@@ -764,10 +764,38 @@ export function drawnFloorDepth(
   return Math.min(bc, ad);
 }
 
+/** The light each kind gives off at night (linear RGB, before the `reefGlow` strength). */
+const GLOW_LIME: V3 = [0.25, 0.9, 0.2];
+const GLOW_ORANGE: V3 = [0.95, 0.42, 0.08];
+const GLOW_CYAN: V3 = [0.08, 0.8, 0.95];
+const GLOW_MAGENTA: V3 = [0.9, 0.15, 0.85];
+
+/**
+ * A piece's glow colour and whether only its tips carry it (the swaying vertices, by their sway
+ * weight), or `null` where the kind does not glow. Fans and anemones are cyan or magenta by phase.
+ */
+function glowOf(kind: LifeKind, phase: number): { rgb: V3; tips: boolean } | null {
+  switch (kind) {
+    case 'brain':
+    case 'table':
+      return { rgb: GLOW_LIME, tips: false };
+    case 'tube':
+      return { rgb: GLOW_ORANGE, tips: false };
+    case 'fan':
+    case 'anemone':
+      return { rgb: phase < 0.5 ? GLOW_CYAN : GLOW_MAGENTA, tips: true };
+    case 'softcoral':
+      return { rgb: GLOW_MAGENTA, tips: true };
+    default:
+      return null;
+  }
+}
+
 /**
  * Merge every creature into one geometry in world space (Three axes), each standing on the drawn
  * seabed over the floor `depthAt(x, y)` [m, positive down] (see {@link drawnFloorDepth}). Attributes: position, normal (flat), color and `aAnim` =
- * (kind code + sway weight, phase, anchor x, anchor z).
+ * (kind code + sway weight, phase, anchor x, anchor z), and `aGlow` (the night glow colour, 0 where
+ * a vertex does not glow).
  */
 export function buildLifeGeometry(
   specs: readonly LifeSpec[],
@@ -776,6 +804,7 @@ export function buildLifeGeometry(
   const pos: number[] = [];
   const col: number[] = [];
   const anim: number[] = [];
+  const glow: number[] = [];
   for (const spec of specs) {
     const shape = new Shape();
     const rnd = mulberry32(((spec.phase * 0xffffffff) >>> 0) ^ LIFE_CODE[spec.kind]);
@@ -789,7 +818,13 @@ export function buildLifeGeometry(
     const sn = Math.sin(spec.yaw);
     const k = spec.scale;
     const code = LIFE_CODE[spec.kind];
+    const lit = glowOf(spec.kind, spec.phase);
     for (let i = 0; i < shape.pos.length; i += 3) {
+      if (lit) {
+        // Tips only: the glow ramps in over the outer part of the sway (weight 0.3 to 1).
+        const w = lit.tips ? Math.max(0, (shape.sway[i / 3]! - 0.3) / 0.7) : 1;
+        glow.push(lit.rgb[0] * w, lit.rgb[1] * w, lit.rgb[2] * w);
+      } else glow.push(0, 0, 0);
       const x = shape.pos[i]! * k;
       const y = shape.pos[i + 1]! * k;
       const z = shape.pos[i + 2]! * k;
@@ -802,6 +837,7 @@ export function buildLifeGeometry(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aAnim', new THREE.Float32BufferAttribute(anim, 4));
+  geo.setAttribute('aGlow', new THREE.Float32BufferAttribute(glow, 3));
   geo.computeVertexNormals();
   return geo;
 }

@@ -195,6 +195,15 @@ describe('home reef under the default start', () => {
     for (const f of near) expect(f.depth).toBeLessThanOrEqual(HOME_REEF_CREST[1] + 3);
   });
 
+  it('lights the reef at night and never by day', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0.9 }));
+    expect(layer.lifeGlow).toBe(0);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0 }));
+    expect(layer.lifeGlow).toBeCloseTo(0.6, 6);
+    layer.dispose();
+  });
+
   it('redraws the floor deeper when a deeper-draft ship joins the experiment', () => {
     const layer = new UnderwaterSceneryLayer();
     const floorY = () => {

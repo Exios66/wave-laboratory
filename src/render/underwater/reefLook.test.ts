@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { vividGrade } from './reefLook';
+import { reefGlow, vividGrade } from './reefLook';
 import { UnderwaterPass, type UnderwaterParams } from './UnderwaterPass';
 
 const OCEANIC = [0.245, 0.052, 0.02] as const;
@@ -59,5 +59,22 @@ describe('UnderwaterPass vivid grade', () => {
     pass.set({ ...base, vivid: null });
     expect('UW_VIVID' in pass.material.defines).toBe(false);
     expect(pass.material.version).toBe(v1 + 1);
+  });
+});
+
+describe('reefGlow', () => {
+  it('never glows by day and fades through dusk', () => {
+    for (const d of [0.6, 0.75, 1]) {
+      expect(reefGlow(d, 0)).toBe(0);
+      expect(reefGlow(d, 1)).toBe(0);
+    }
+    let prev = 0;
+    for (let d = 0.6; d >= -1e-9; d -= 0.02) {
+      const g = reefGlow(d, 0);
+      expect(g).toBeGreaterThanOrEqual(prev - 1e-12);
+      prev = g;
+    }
+    expect(reefGlow(0, 0)).toBeCloseTo(0.6, 6);
+    expect(reefGlow(0, 1)).toBeGreaterThanOrEqual(2);
   });
 });

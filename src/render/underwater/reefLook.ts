@@ -28,6 +28,21 @@ const BALANCE_PATH = 6;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Strength of the reef's own light at a daylight 0–1 and glow-night bloom 0–1: nothing by day
+ * (daylight ≥ 0.6), rising through dusk to 0.6 at night, and up to 2.2 in a full bloom. Corals
+ * fluoresce under the blue dusk light and the tips of fans, anemones and soft corals carry
+ * luminous plankton; the shader multiplies each vertex's `aGlow` colour by it.
+ */
+export function reefGlow(daylight: number, bloom: number): number {
+  return smoothstep(0.6, 0.1, daylight) * (0.6 + 1.6 * clamp(bloom, 0, 1));
+}
+
 /** The heightened grade at an eye depth [m], daylight 0–1 and glow-night strength 0–1. */
 export function vividGrade(
   kd: readonly [number, number, number],

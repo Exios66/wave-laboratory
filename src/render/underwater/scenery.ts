@@ -52,6 +52,7 @@ import {
 } from './uwGeometry';
 import { sandRipple } from './ripples';
 import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
+import { reefGlow } from './reefLook';
 import {
   createUwUniforms,
   patchUnderwaterMaterial,
@@ -392,6 +393,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly plantMat: THREE.MeshStandardMaterial;
   private readonly hardMat: THREE.MeshStandardMaterial;
   private readonly lifeMat: THREE.MeshStandardMaterial;
+  /** Strength of the reef's night glow (`reefGlow`), shared with the life material. */
+  private readonly lifeGlowUniform = { value: 0 };
   private readonly lifeMesh: THREE.Mesh;
   private lifeX = Number.NaN;
   private lifeY = Number.NaN;
@@ -460,7 +463,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       side: THREE.DoubleSide,
     });
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
-    patchSeabedLife(this.lifeMat);
+    patchSeabedLife(this.lifeMat, this.lifeGlowUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -526,6 +529,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   }
 
   /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
+  /** Strength of the reef's night glow this frame (0 by day). */
+  get lifeGlow(): number {
+    return this.lifeGlowUniform.value;
+  }
+
   get lifeCount(): number {
     return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
   }
@@ -620,6 +628,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
 
     // 3. Seabed life (full tier, shelf only), rebuilt as the camera moves.
     this.lifeMesh.visible = draws.life;
+    this.lifeGlowUniform.value = reefGlow(frame.daylight, 0);
     if (draws.life) {
       const moved = Math.hypot(worldX - this.lifeX, worldY - this.lifeY) > 10;
       const key = `${envDepth}:${this.reefVersion}`;
@@ -807,17 +816,31 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
  * anemone tentacles sway and crabs scuttle, from the `aAnim` attribute and the shared wall-time
  * uniform. Its own program (define and cache key), so no other underwater material changes.
  */
-function patchSeabedLife(material: THREE.MeshStandardMaterial): void {
+function patchSeabedLife(material: THREE.MeshStandardMaterial, glow: { value: number }): void {
   material.defines = { ...material.defines, SEABED_LIFE: '' };
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    shader.uniforms.uLifeGlow = glow;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec4 aAnim;\n${LIFE_GLSL}`)
+      .replace(
+        '#include <common>',
+        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\n${LIFE_GLSL}`,
+      )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);',
+        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);\nvLifeGlow = aGlow;',
+      );
+    // The reef's own light (reefLook.ts reefGlow), added after the caustics, unshadowed.
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vLifeGlow;\nuniform float uLifeGlow;',
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        '#include <aomap_fragment>\ntotalEmissiveRadiance += vLifeGlow * uLifeGlow;',
       );
   };
   material.customProgramCacheKey = () => `${previousKey.call(material)}|seabed-life`;
