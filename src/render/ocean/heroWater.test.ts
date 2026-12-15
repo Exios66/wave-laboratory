@@ -20,9 +20,10 @@ async function sha256(s: string): Promise<string> {
 }
 
 describe('Low and Medium programs', () => {
-  // The source each program compiles to with no hero define, pinned to the merge commit
-  // c6e09eb: Low and Medium must not change at all.
-  it('keeps the Low and Medium ocean programs byte-identical to c6e09eb', async () => {
+  // The source each program compiles to with no hero define, pinned to main with the scientific
+  // overlays (#84) and the underwater work (#85) merged, before hero water (first pinned at
+  // c6e09eb): Low and Medium must not change at all.
+  it('keeps the Low and Medium ocean programs byte-identical to main before hero water', async () => {
     const plain = (src: string) => sha256(resolveIfdefs(src, new Set(), HERO));
     expect({
       oceanVert: await plain(OCEAN_VERT),
@@ -30,8 +31,8 @@ describe('Low and Medium programs', () => {
       sprayVert: await plain(GPU_SPRAY_VERT),
       sprayFrag: await plain(GPU_SPRAY_FRAG),
     }).toEqual({
-      oceanVert: 'a01c8d6adf949f23aef3501760b3bcfad8660627ec44028a58956bf18b06f213',
-      oceanFrag: '493f3e0444619d0aafc19193ab3dd2b04acd79bd0e491c4a05bdfbd72d430b48',
+      oceanVert: '3f9adac1e60bcf2cb5e0497144dab2e29263d0c88bb7108748ed24b4ab633130',
+      oceanFrag: '985ee69325deda3e0dcd1030425c1bd9b6f86aa4a0a7b80b41cdc7965db5821e',
       sprayVert: 'dc86f314467a8306c3d0cce20720f980184a6b9c9e5410930d449109ad57159f',
       sprayFrag: '8b49d2c26e3ba041ff2aa5738af75afbeb75ce2267f7f7ec5a8318af79ba4673',
     });
