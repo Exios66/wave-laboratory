@@ -39,6 +39,32 @@ describe('cargo ship dressing', () => {
     expect(cargoRoles(createVesselDefinition('trawler'))).toBeNull();
   });
 
+  it('replaces the funnel top fittings and exhausts from the dressed funnel', () => {
+    const r = cargoRoles(def)!;
+    const f = def.superstructure[r.funnel]!;
+    const top = f.center.z + f.size.z / 2;
+    // The small accent box standing on the funnel top would float beside the tapered funnel.
+    const onTop = def.superstructure
+      .map((b, i) => [b, i] as const)
+      .filter(
+        ([b, i]) =>
+          i !== r.funnel &&
+          b.material === 'accent' &&
+          Math.abs(b.center.z - b.size.z / 2 - top) < 1 &&
+          Math.abs(b.center.x - f.center.x) < f.size.x / 2 + 2,
+      )
+      .map(([, i]) => i);
+    expect(onTop.length).toBeGreaterThan(0);
+    expect(r.funnelFittings.sort()).toEqual(onTop.sort());
+    const dress = new CargoDress(def, 'v1', r, sharedMaterials());
+    for (const i of onTop) expect(dress.replaced.has(i)).toBe(true);
+    // Smoke leaves from the exhaust pipes' tops, over the funnel (body frame).
+    expect(Math.abs(dress.exhaust.x - f.center.x)).toBeLessThan(f.size.x / 2);
+    expect(Math.abs(dress.exhaust.y - f.center.y)).toBeLessThan(f.size.y / 2);
+    expect(dress.exhaust.z).toBeGreaterThan(top);
+    expect(dress.exhaust.z).toBeLessThan(top + 1);
+  });
+
   it('keeps each replacement inside its box', () => {
     const roles = cargoRoles(def) as CargoRoles;
     const dress = new CargoDress(def, 'v1', roles, sharedMaterials());
@@ -51,9 +77,14 @@ describe('cargo ship dressing', () => {
       expect(inside, `${piece.role} ${JSON.stringify(piece.bounds)}`).toBe(true);
     }
     expect([...dress.replaced].sort((a, b) => a - b)).toEqual(
-      [roles.accommodation, roles.bridge, ...roles.glass, roles.funnel, ...roles.lifeboats].sort(
-        (a, b) => a - b,
-      ),
+      [
+        roles.accommodation,
+        roles.bridge,
+        ...roles.glass,
+        roles.funnel,
+        ...roles.funnelFittings,
+        ...roles.lifeboats,
+      ].sort((a, b) => a - b),
     );
   });
 

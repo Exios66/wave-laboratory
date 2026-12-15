@@ -33,6 +33,8 @@ export interface CargoRoles {
   bridge: number;
   glass: number[];
   funnel: number;
+  /** Accent boxes standing on the funnel top (an exhaust casing), drawn by the dressed funnel. */
+  funnelFittings: number[];
   lifeboats: number[];
 }
 
@@ -156,7 +158,8 @@ const top = (b: VisualBox) => b.center.z + b.size.z / 2;
 /**
  * The roles of the cargo ship's boxes, or null for any other type (or if one is missing).
  * accommodation: the largest deckhouse; bridge: the deckhouse wider than it with the highest
- * top; funnel: the largest accent box at least 2 m on a side; lifeboats: deckhouse boxes at most
+ * top; funnel: the largest accent box at least 2 m on a side, and its fittings the accent boxes
+ * standing on its top; lifeboats: deckhouse boxes at most
  * 1.5 m wide and at least 4 m long.
  */
 export function cargoRoles(def: VesselDefinition): CargoRoles | null {
@@ -184,7 +187,16 @@ export function cargoRoles(def: VesselDefinition): CargoRoles | null {
     if (bridge < 0 || top(b) > top(ss[bridge]!)) bridge = i;
   });
   if (bridge < 0) return null;
-  return { accommodation, bridge, glass, funnel, lifeboats };
+  const f = ss[funnel]!;
+  const funnelFittings: number[] = [];
+  ss.forEach((b, i) => {
+    if (i === funnel || b.material !== 'accent') return;
+    const foot = b.center.z - b.size.z / 2;
+    if (Math.abs(foot - top(f)) < 1 && Math.abs(b.center.x - f.center.x) < f.size.x / 2 + 2) {
+      funnelFittings.push(i);
+    }
+  });
+  return { accommodation, bridge, glass, funnel, funnelFittings, lifeboats };
 }
 
 export class CargoDress {
@@ -194,6 +206,8 @@ export class CargoDress {
   /** Boxes of `def.superstructure` the dressing draws in place of the plain box. */
   readonly replaced: ReadonlySet<number>;
   readonly pieces: DressPiece[] = [];
+  /** Where funnel smoke leaves the dressed funnel: the exhaust pipes' tops [m, body frame]. */
+  readonly exhaust = { x: 0, y: 0, z: 0 };
   /** Meshes (draw calls) and triangles in `group`. */
   draws = 0;
   triangles = 0;
@@ -231,6 +245,7 @@ export class CargoDress {
       roles.bridge,
       ...roles.glass,
       roles.funnel,
+      ...roles.funnelFittings,
       ...roles.lifeboats,
     ]);
     this.buildAccommodation(roles);
@@ -578,6 +593,9 @@ export class CargoDress {
       );
       this.add(this.pipe, pipe, 'funnel', index);
     }
+    this.exhaust.x = cx;
+    this.exhaust.y = -cz;
+    this.exhaust.z = y0 + height + 0.4;
   }
 
   /** Merge a fitting's parts and add it as one piece. */
