@@ -204,6 +204,33 @@ describe('home reef under the default start', () => {
     layer.dispose();
   });
 
+  it('fills the water with the starfield on a glow night over blue water, in the same draws', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const blue = (glowNight: number) => {
+      const f = makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight });
+      f.camera.position.set(5000, -8, -5000);
+      layer.update(f);
+      return { specks: layer.speckCount, calls: layer.activeDrawCalls, life: layer.lifeCount };
+    };
+    const plain = blue(0);
+    const glow = blue(1);
+    expect(plain.specks).toBe(1500);
+    expect(glow.specks).toBe(1500);
+    expect(glow.calls).toBe(plain.calls);
+    expect(glow.life).toBe(0);
+    // On the shelf the bloom fills the pool from the base 600.
+    const shelf = (glowNight: number) => {
+      layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight }));
+      return { specks: layer.speckCount, calls: layer.activeDrawCalls };
+    };
+    const shelfPlain = shelf(0);
+    const shelfGlow = shelf(1);
+    expect(shelfPlain.specks).toBe(600);
+    expect(shelfGlow.specks).toBe(1500);
+    expect(shelfGlow.calls).toBe(shelfPlain.calls);
+    layer.dispose();
+  });
+
   it('glows brighter on a glow night', () => {
     const layer = new UnderwaterSceneryLayer();
     layer.update(

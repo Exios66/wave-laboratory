@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { kelpLook, reefGlow, sandPatch, shallowCaustic, vividGrade } from './reefLook';
+import {
+  BLOOM_HUES,
+  bloomHue,
+  bloomParticles,
+  kelpLook,
+  nebulaVeil,
+  reefGlow,
+  sandPatch,
+  shallowCaustic,
+  vividGrade,
+} from './reefLook';
+import { mulberry32 } from '../../core/rng';
 import { UnderwaterPass, type UnderwaterParams } from './UnderwaterPass';
 import { createUwUniforms, patchUnderwaterMaterial } from './uwMaterials';
 
@@ -139,5 +150,45 @@ describe('sand and shallows in the full-tier shader', () => {
       expect(before.slice(opener, before.indexOf('\n', opener))).toContain('UW_DETAIL');
       expect(before.lastIndexOf('#endif')).toBeLessThan(opener);
     }
+  });
+});
+
+describe('the bloom: starfield and nebula', () => {
+  it('fills the particle pool on a glow night without a new draw', () => {
+    expect(bloomParticles(false, 0)).toBe(600);
+    expect(bloomParticles(true, 0)).toBe(1500);
+    expect(bloomParticles(false, 1)).toBe(1500);
+    expect(bloomParticles(true, 1)).toBe(1500);
+    expect(bloomParticles(false, 0.5)).toBeGreaterThan(600);
+    expect(bloomParticles(false, 0.5)).toBeLessThan(1500);
+    expect(bloomParticles(false, NaN)).toBe(600);
+  });
+
+  it('colours the starfield cyan, teal, violet and magenta in about equal shares', () => {
+    const rnd = mulberry32(99);
+    const counts = BLOOM_HUES.map(() => 0);
+    for (let i = 0; i < 1000; i++) {
+      const rgb = bloomHue(rnd());
+      const k = BLOOM_HUES.findIndex((h) => h.every((c, j) => c === rgb[j]));
+      expect(k).toBeGreaterThanOrEqual(0);
+      counts[k]!++;
+    }
+    expect(BLOOM_HUES).toHaveLength(4);
+    for (const n of counts) {
+      expect(n / 1000).toBeGreaterThanOrEqual(0.15);
+      expect(n / 1000).toBeLessThanOrEqual(0.35);
+    }
+    const [cyan, teal, violet, magenta] = BLOOM_HUES;
+    expect(cyan![2]).toBeGreaterThan(cyan![0]!); // blue-green, no red
+    expect(teal![1]).toBeGreaterThan(teal![0]!);
+    expect(violet![2]).toBeGreaterThan(violet![0]!); // more blue than red
+    expect(magenta![0]).toBeGreaterThan(magenta![1]!); // red and blue over green
+  });
+
+  it('turns the far water indigo on a glow night and leaves it alone otherwise', () => {
+    const [r, g, b] = nebulaVeil(1);
+    expect(b).toBeGreaterThan(r);
+    expect(r).toBeGreaterThan(g);
+    expect(nebulaVeil(0)).toEqual([0, 0, 0]);
   });
 });

@@ -702,6 +702,8 @@ export class LabRenderer implements LabRendererApi {
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
     // Fish share the scenery's caustic and hull-shadow uniforms.
     this.marineLife.setUnderwaterUniforms(this.underwaterScenery.uniforms);
+    // Fish schools stir a glow night's bloom (the marine life updates after the scenery: a frame late).
+    this.underwaterScenery.setFlarePoints(this.marineLife.flarePoints);
     const caps = decideCapabilities(readCapabilities(gl));
     this.capsMaxQuality = caps.maxQuality;
     const texType = oceanTextureType(caps);

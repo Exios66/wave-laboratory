@@ -487,6 +487,8 @@ export class MarineLifeLayer implements SceneryLayer {
 
     const t = frame.t;
     const pose = this.pose;
+    let flares = 0;
+    for (const p of this.flarePoints) p.set(1e6, 1e6, 1e6);
     for (const m of this.meshes) {
       if (!m.mesh.visible) continue;
       const arr = m.mesh.instanceMatrix.array as Float32Array;
@@ -514,6 +516,7 @@ export class MarineLifeLayer implements SceneryLayer {
           arr[o + 13] = -pose.depth;
           arr[o + 14] = -pose.y;
           arr[o + 15] = 1;
+          if (i === 0) flares = this.noteFlare(pose.x, -pose.depth, -pose.y, cam, flares);
         }
       }
       m.mesh.instanceMatrix.needsUpdate = true;
@@ -521,6 +524,27 @@ export class MarineLifeLayer implements SceneryLayer {
   }
 
   /** Dispose the meshes, materials and geometries and remove the meshes from the group. */
+  /**
+   * The four schools nearest the camera (Three.js world, nearest first; unused slots far away):
+   * where fish stir a glow night's bloom to flare (uwParticles `uFlarePts`).
+   */
+  readonly flarePoints: THREE.Vector3[] = Array.from(
+    { length: 4 },
+    () => new THREE.Vector3(1e6, 1e6, 1e6),
+  );
+
+  /** Insert a school's lead fish into the nearest-four list; returns how many slots are filled. */
+  private noteFlare(x: number, y: number, z: number, cam: THREE.Vector3, filled: number): number {
+    const pts = this.flarePoints;
+    const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z);
+    let k = filled;
+    while (k > 0 && pts[k - 1]!.distanceTo(cam) > d) k--;
+    if (k >= 4) return filled;
+    for (let j = Math.min(filled, 3); j > k; j--) pts[j]!.copy(pts[j - 1]!);
+    pts[k]!.set(x, y, z);
+    return Math.min(4, filled + 1);
+  }
+
   dispose(): void {
     for (const m of this.meshes) {
       m.mesh.dispose();

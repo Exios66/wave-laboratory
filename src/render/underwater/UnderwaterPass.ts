@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import type { WebGLRenderer } from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { HULL_SHADOW_GLSL } from './hullShadow';
-import type { VividGrade } from './reefLook';
+import { NEBULA_NOISE_GLSL, NEBULA_VEIL_GLSL, type VividGrade } from './reefLook';
 import { depthGrade } from './seafloor';
 import { SURFACE_LIGHT_GLSL } from './uwMaterials';
 
@@ -92,6 +92,8 @@ export const UnderwaterShader = {
     uniform vec3 uVShallow;
     uniform float uVShallowMix;
     uniform float uVGlow;
+    ${NEBULA_NOISE_GLSL}
+    ${NEBULA_VEIL_GLSL}
     #endif
     ${SURFACE_LIGHT_GLSL}
     void main() {
@@ -150,6 +152,15 @@ export const UnderwaterShader = {
       float veilLum = dot(veil, uvLw);
       veil = mix(veil, uVShallow * veilLum / max(dot(uVShallow, uvLw), 1e-4), uVShallowMix);
       veil = max(mix(vec3(dot(veil, uvLw)), veil, uVVeilSat), 0.0);
+      if (uVGlow > 0.001) {
+        // Glow nights: the far water leans to indigo, with a faint violet-teal cloud sampled
+        // twice along the ray (reefLook.ts nebulaVeil).
+        float n1 = uwnNoise((uCamPos + rd * 14.0) / 18.0 + vec3(0.0, uTime * 0.004, 0.0));
+        float n2 = uwnNoise((uCamPos + rd * 34.0) / 26.0 - vec3(uTime * 0.003, 0.0, 0.0));
+        vec3 cloud = mix(vec3(0.05, 0.012, 0.09), vec3(0.008, 0.045, 0.05), n2)
+          * smoothstep(0.35, 0.85, 0.5 * (n1 + n2)) * uVGlow;
+        veil = veil * (1.0 - uVGlow) + uwNebulaVeil(uVGlow) + cloud;
+      }
       vec3 outc = objc + veil * (1.0 - T) + rays;
       float lum = dot(outc, uvLw);
       outc = mix(vec3(lum), outc, uVSat) * uTint;

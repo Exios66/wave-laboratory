@@ -52,7 +52,7 @@ import {
 } from './uwGeometry';
 import { sandRipple } from './ripples';
 import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
-import { kelpLook, reefGlow } from './reefLook';
+import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
   patchUnderwaterMaterial,
@@ -405,6 +405,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly wreckMesh: THREE.InstancedMesh;
   private readonly particles = new MarineParticles(MAX_PARTICLES);
   private particleCountNow = 0;
+  private flarePts: readonly THREE.Vector3[] = [];
+  private readonly lastCam = new THREE.Vector3();
+  private lastCamT = -Infinity;
 
   /** Snapped seabed grid centre and the env depth it was built for. */
   private seabedKey = '';
@@ -529,6 +532,26 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   }
 
   /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
+  /** Specks of marine snow and plankton drawn this frame. */
+  get speckCount(): number {
+    return this.particleCountNow;
+  }
+
+  /** Where fish schools stir the bloom (Three.js world; `MarineLifeLayer.flarePoints`). */
+  setFlarePoints(points: readonly THREE.Vector3[]): void {
+    this.flarePts = points;
+  }
+
+  /** Camera speed [m/s] over the wall clock, for the bloom's flare around a moving diver. */
+  private cameraSpeed(frame: SceneryFrame): number {
+    const p = frame.camera.position;
+    const dt = frame.wallT - this.lastCamT;
+    const v = dt > 1e-3 && dt < 1 ? this.lastCam.distanceTo(p) / dt : 0;
+    this.lastCam.copy(p);
+    this.lastCamT = frame.wallT;
+    return Number.isFinite(v) ? v : 0;
+  }
+
   /** Strength of the reef's night glow this frame (0 by day). */
   get lifeGlow(): number {
     return this.lifeGlowUniform.value;
@@ -647,7 +670,13 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     }
 
     // 4. Marine snow / bioluminescence (blue water on every tier, shelf on full).
-    const count = draws.particles ? particleCount(tier, mode === 'blue') : 0;
+    const bloom = Math.min(1, Math.max(0, frame.glowNight ?? 0));
+    // High and Ultra: a glow night fills the speck pool (the starfield) in the same draw.
+    const count = !draws.particles
+      ? 0
+      : tier === 'full'
+        ? bloomParticles(mode === 'blue', bloom)
+        : particleCount(tier, mode === 'blue');
     this.particleCountNow = count;
     this.particles.points.visible = count > 0;
     if (count > 0) {
@@ -666,6 +695,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         drift: [Math.sin(rad) * drift, -Math.cos(rad) * drift],
         sunTravel: [u.uUwSunTravel.value.x, u.uUwSunTravel.value.y, u.uUwSunTravel.value.z],
         sparkle: particleSparkle(frame.daylight, atm.causticStrength, bio),
+        bloom: tier === 'full' ? bloom : 0,
+        camSpeed: this.cameraSpeed(frame),
+        flarePts: this.flarePts,
       });
     }
   }

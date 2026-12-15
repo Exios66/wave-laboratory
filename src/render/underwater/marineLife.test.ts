@@ -39,6 +39,21 @@ function frame(over: Partial<SceneryFrame> = {}): SceneryFrame {
 }
 
 describe('MarineLifeLayer', () => {
+  it('offers the four nearest schools as flare points for the bloom', () => {
+    const layer = new MarineLifeLayer();
+    const f = frame();
+    f.camera.position.set(-4, -8, 150);
+    layer.update(f);
+    const pts = layer.flarePoints;
+    expect(pts).toHaveLength(4);
+    const near = pts.filter((p) => p.length() < 1e5);
+    expect(near.length).toBeGreaterThan(0);
+    const d = near.map((p) => p.distanceTo(f.camera.position));
+    expect([...d].sort((a, b) => a - b)).toEqual(d);
+    for (const p of near) expect(p.y).toBeLessThan(0);
+    layer.dispose();
+  });
+
   it('draws nothing when surfaced or disabled', () => {
     const layer = new MarineLifeLayer();
     layer.update(frame({ underwater: false }));

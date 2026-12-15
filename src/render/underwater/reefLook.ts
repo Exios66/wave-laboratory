@@ -156,3 +156,80 @@ float uwShallowCaustic(float depth) {
   return 1.0 + 0.6 * (1.0 - smoothstep(0.0, 30.0, depth));
 }
 `;
+
+// --- The bloom: starfield and nebula (Task 7) ------------------------------------------------
+
+/** Specks in use on the full tier on an ordinary night (blue water, shelf) and the pool's size. */
+const BASE_SPECKS = { blue: 1500, shelf: 600 } as const;
+const SPECK_POOL = 1500;
+
+/** Specks in use on the full tier at glow-night strength `bloom` (0–1): the base, up to the pool. */
+export function bloomParticles(blue: boolean, bloom: number): number {
+  const base = blue ? BASE_SPECKS.blue : BASE_SPECKS.shelf;
+  const b = Number.isFinite(bloom) ? clamp(bloom, 0, 1) : 0;
+  return Math.round(base + (SPECK_POOL - base) * b);
+}
+
+/**
+ * The bloom's hues (linear RGB): the blue-green of dinoflagellates and ostracods (cyan, teal) and
+ * the violet and magenta of fluorescent zooplankton, in equal shares.
+ */
+export const BLOOM_HUES: readonly (readonly [number, number, number])[] = [
+  [0.15, 0.9, 1.0],
+  [0.1, 0.85, 0.6],
+  [0.55, 0.3, 1.0],
+  [1.0, 0.25, 0.85],
+];
+
+/** A speck's hue from its hash `h` in [0, 1). GLSL twin `uwBloomHue`. */
+export function bloomHue(h: number): [number, number, number] {
+  const k = Math.min(3, Math.max(0, Math.floor((Number.isFinite(h) ? h : 0) * 4)));
+  const c = BLOOM_HUES[k]!;
+  return [c[0], c[1], c[2]];
+}
+
+/** Deep indigo the far water leans to on a glow night (linear RGB). */
+const NEBULA: readonly [number, number, number] = [0.02, 0.007, 0.06];
+
+/** What the far water adds at glow-night strength `glow` (0–1): indigo, black at 0. */
+export function nebulaVeil(glow: number): [number, number, number] {
+  const g = Number.isFinite(glow) ? clamp(glow, 0, 1) : 0;
+  return [NEBULA[0] * g, NEBULA[1] * g, NEBULA[2] * g];
+}
+
+const vec3 = (c: readonly number[]) => `vec3(${c.map((v) => v.toFixed(3)).join(', ')})`;
+
+/** GLSL twin of `bloomHue` for the particle program. */
+export const BLOOM_HUE_GLSL = /* glsl */ `
+vec3 uwBloomHue(float h) {
+  return h < 0.25 ? ${vec3(BLOOM_HUES[0]!)} : h < 0.5 ? ${vec3(BLOOM_HUES[1]!)}
+    : h < 0.75 ? ${vec3(BLOOM_HUES[2]!)} : ${vec3(BLOOM_HUES[3]!)};
+}
+`;
+
+/** Cheap 3-D value noise in [0, 1] (shared by the starfield's nebulae and the veil's cloud). */
+export const NEBULA_NOISE_GLSL = /* glsl */ `
+float uwnHash(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+float uwnNoise(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(uwnHash(i), uwnHash(i + vec3(1.0, 0.0, 0.0)), f.x),
+      mix(uwnHash(i + vec3(0.0, 1.0, 0.0)), uwnHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(uwnHash(i + vec3(0.0, 0.0, 1.0)), uwnHash(i + vec3(1.0, 0.0, 1.0)), f.x),
+      mix(uwnHash(i + vec3(0.0, 1.0, 1.0)), uwnHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+    f.z);
+}
+`;
+
+/** GLSL twin of `nebulaVeil`. */
+export const NEBULA_VEIL_GLSL = /* glsl */ `
+vec3 uwNebulaVeil(float glow) {
+  return ${vec3(NEBULA)} * clamp(glow, 0.0, 1.0);
+}
+`;
