@@ -32,7 +32,7 @@ instruments. Every experiment is **deterministic**: the same experiment file
 always produces the same sea, the same weather and the same ship response.
 
 <div align="center">
-<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 972 unit and statistical physics tests." width="100%"/>
+<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 1125 unit and statistical physics tests." width="100%"/>
 </div>
 
 It runs entirely in your browser: a React 19 UI, a fixed-step physics kernel in
