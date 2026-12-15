@@ -224,6 +224,13 @@ describe('the glowing sea from above', () => {
     expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uBloomSea');
   });
 
+  it('adds the glow before the data overlays, which replace the colour and keep their ramps', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const glow = hero.indexOf('col += uBloomSea');
+    expect(glow).toBeGreaterThan(0);
+    expect(glow).toBeLessThan(hero.indexOf('if (uOverlay > 0.5 && uOverlay < 1.5)'));
+  });
+
   it('is zero unless a glow night is on, and below High', () => {
     expect(seaGlow('ultra', 0)).toBe(0);
     expect(seaGlow('high', 0)).toBe(0);

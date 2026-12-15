@@ -1673,6 +1673,11 @@ void main() {
   col = mix(col, foamCol, foam * 0.95);
 #endif
 
+#ifdef HERO_WATER
+  // Glow nights: wakes, breaking crests and foam flash cyan-white and the sea body glows faintly
+  // (before the data overlays, which replace the colour).
+  col += uBloomSea * (0.02 * SEA_GLOW_CYAN + 0.6 * foam * mix(SEA_GLOW_CYAN, vec3(1.0), 0.5));
+#endif
   if (uOverlay > 0.5 && uOverlay < 1.5) {
     float u = clamp(vEta / max(0.25, uHs * 0.75) * 0.5 + 0.5, 0.0, 1.0);
     col = ramp5(u,
@@ -1734,10 +1739,6 @@ void main() {
       srgbToLinear(vec3(0.993, 0.906, 0.145)));
   }
 
-#ifdef HERO_WATER
-  // Glow nights: wakes, breaking crests and foam flash cyan-white and the sea body glows faintly.
-  col += uBloomSea * (0.02 * SEA_GLOW_CYAN + 0.6 * foam * mix(SEA_GLOW_CYAN, vec3(1.0), 0.5));
-#endif
   // From below the sea is its own medium: shade the underside and leave the fog to the
   // absorption pass (or the scene fog on the fallback path).
   if (uUnderwater > 0.5) {
