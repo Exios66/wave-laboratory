@@ -102,7 +102,13 @@ import {
 } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
 import { setShipDetail } from './vessel/boxDetail';
-import { MAX_SHADOW_SPAN, shadowSpan, shipAoMode, shipDetailOn } from './vessel/shipDetail';
+import {
+  holdShadowSpan,
+  MAX_SHADOW_SPAN,
+  shadowSpan,
+  shipAoMode,
+  shipDetailOn,
+} from './vessel/shipDetail';
 import {
   godRaySteps,
   HULL_SHADOW_LAYER,
@@ -1421,7 +1427,9 @@ export class LabRenderer implements LabRendererApi {
       const scale = Math.sqrt(Math.max(def.beam, 2) / 10);
       const n = Math.min(40, Math.floor(level * 45 * budget * scale * dt + Math.random()));
       if (n <= 0) continue;
-      const at = rotate(state.attitude, view.smokeFrom);
+      // A dressed funnel smokes from its exhaust pipes, which replace the boxes on its top.
+      const from = view.dressed?.group.visible ? view.dressed.dress.exhaust : view.smokeFrom;
+      const at = rotate(state.attitude, from);
       const v = state.velocity;
       this.smoke.emit(
         {
@@ -1859,10 +1867,13 @@ export class LabRenderer implements LabRendererApi {
     if (!u.value || u.value === depth) u.value = depth;
   }
 
+  /** The shadow span in use (`holdShadowSpan`), null until the first fit. */
+  private heldShadowSpan: number | null = null;
+
   /**
    * The shadow map's span this frame (vessel/shipDetail.ts `shadowSpan`): fitted to the vessel
-   * nearest the orbit centre (within 200 m), in 10 m steps so the texel grid holds still while
-   * the camera drifts.
+   * nearest the orbit centre (within 200 m), in 10 m steps held against small changes
+   * (`holdShadowSpan`) so the texel grid holds still while the camera drifts and the ship heaves.
    */
   private fitShadowSpan(): number {
     let nearest: VesselView | null = null;
@@ -1882,9 +1893,10 @@ export class LabRenderer implements LabRendererApi {
           this.cinematic,
         )
       : shadowSpan(0, null, this.cinematic);
-    const snapped = Math.min(MAX_SHADOW_SPAN, Math.ceil(span / 10) * 10);
-    this.stats.ship.shadowSpan = snapped;
-    return snapped;
+    const held = holdShadowSpan(span, this.heldShadowSpan);
+    this.heldShadowSpan = held;
+    this.stats.ship.shadowSpan = held;
+    return held;
   }
 
   private updateShadows(): void {

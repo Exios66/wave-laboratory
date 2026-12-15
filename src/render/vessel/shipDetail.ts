@@ -53,3 +53,14 @@ export function shadowSpan(
   const view = (cinematic ? 2.5 : 3) * camDistance;
   return Math.min(MAX_SHADOW_SPAN, Math.max(fit, view));
 }
+
+/**
+ * The shadow span in 10 m steps, held against small changes: it grows as soon as the fitted span
+ * needs more room, but shrinks only once the fitted span is a step and a half below the one in
+ * use, so a ship heaving near a step boundary does not flip the texel grid back and forth.
+ */
+export function holdShadowSpan(span: number, previous: number | null): number {
+  const target = Math.min(MAX_SHADOW_SPAN, Math.ceil(span / 10) * 10);
+  if (previous === null || target > previous) return target;
+  return span > previous - 15 ? previous : target;
+}
