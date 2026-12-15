@@ -10,7 +10,7 @@ import { mulberry32 } from '../../core/rng';
 import { HULL_SHADOW_GLSL } from './hullShadow';
 import { SURFACE_LIGHT_GLSL } from './uwMaterials';
 
-const VERT = /* glsl */ `
+export const PARTICLE_VERT = /* glsl */ `
 attribute vec4 aSeed;
 uniform vec3 uCam;
 uniform float uTime;
@@ -62,7 +62,7 @@ void main() {
 }
 `;
 
-const FRAG = /* glsl */ `
+export const PARTICLE_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uOpacity;
 varying float vFade;
@@ -111,8 +111,8 @@ export class MarineParticles {
     );
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
     this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
+      vertexShader: PARTICLE_VERT,
+      fragmentShader: PARTICLE_FRAG,
       uniforms: {
         uCam: { value: new THREE.Vector3() },
         uTime: { value: 0 },

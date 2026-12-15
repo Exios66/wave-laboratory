@@ -18,7 +18,7 @@ import { HULL_SHADOW_GLSL } from './hullShadow';
 import { depthGrade } from './seafloor';
 import { SURFACE_LIGHT_GLSL } from './uwMaterials';
 
-const UnderwaterShader = {
+export const UnderwaterShader = {
   name: 'UnderwaterShader',
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
