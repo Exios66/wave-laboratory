@@ -116,7 +116,6 @@ float uwNoise3(vec3 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(uwNoise(p.xz + y * 17.13), uwNoise(p.xz + (y + 1.0) * 17.13), f);
 }
-${SAND_GLSL}
 #endif
 `;
 
@@ -241,7 +240,11 @@ varying vec3 vUwPlant;
 #endif`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${CAUSTIC_GLSL}`)
+      .replace(
+        '#include <common>',
+        // The sand helpers stay out of CAUSTIC_GLSL, which the hull's pinned fouling program shares.
+        `#include <common>\n${CAUSTIC_GLSL}\n#ifdef UW_DETAIL\n${SAND_GLSL}\n#endif`,
+      )
       .replace('#include <color_fragment>', `#include <color_fragment>\n${SEABED_COLOR_GLSL}`)
       .replace(
         '#include <normal_fragment_maps>',
