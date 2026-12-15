@@ -13,7 +13,8 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { UNDERWATER_BUDGET, UnderwaterSceneryLayer } from '../underwater/scenery';
+import { underwaterExtras } from '../underwater/hullShadow';
+import { MAX_PLANTS, UNDERWATER_BUDGET, UnderwaterSceneryLayer } from '../underwater/scenery';
 import { IslandLayer } from './islands';
 import { SURF_RING_CAP, SURF_RING_RANGE, SurfRingLayer, type SurfAnchor } from './surfRings';
 import {
@@ -271,11 +272,77 @@ describe('underwater budget enforced on the real layer', () => {
     layer.dispose();
   });
 
+  /** Detail defines on the layer's mesh materials (seabed, plants, coral/rock, wrecks). */
+  const detailDefines = (layer: UnderwaterSceneryLayer, name: string): boolean[] => {
+    const out: boolean[] = [];
+    layer.object.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) out.push(name in ((m as THREE.Material).defines ?? {}));
+    });
+    return out;
+  };
+
+  it('adds material detail only on the full tier, and removes it again', () => {
+    const layer = new UnderwaterSceneryLayer();
+    for (const tier of ['mid', 'lite'] as const) {
+      layer.update(makeFrame(cam, { underwater: true, tier, cameraDepth: 8, daylight: 0.9 }));
+      expect(detailDefines(layer, 'UW_DETAIL').every((d) => !d)).toBe(true);
+    }
+    layer.update(makeFrame(cam, { underwater: true, tier: 'full', cameraDepth: 8, daylight: 0.9 }));
+    const full = detailDefines(layer, 'UW_DETAIL');
+    expect(full.length).toBeGreaterThan(0);
+    expect(full.every((d) => d)).toBe(true);
+    layer.update(makeFrame(cam, { underwater: true, tier: 'mid', cameraDepth: 8, daylight: 0.9 }));
+    expect(detailDefines(layer, 'UW_DETAIL').every((d) => !d)).toBe(true);
+    layer.dispose();
+  });
+
+  it('doubles the plants on Cinematic, within the instance cap', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const at = { underwater: true, tier: 'full' as const, cameraDepth: 8, daylight: 0.9 };
+    layer.update(makeFrame(cam, at));
+    const plain = layer.plantCount;
+    expect(plain).toBeGreaterThan(0);
+    layer.update(makeFrame(cam, { ...at, cinematic: true }));
+    const cine = layer.plantCount;
+    expect(cine).toBeGreaterThan(plain);
+    expect(cine).toBeLessThanOrEqual(Math.min(2 * plain, MAX_PLANTS));
+    expect(MAX_PLANTS).toBe(5600);
+    // Without Cinematic, High and Ultra keep the old cap.
+    expect(plain).toBeLessThanOrEqual(MAX_PLANTS / 2);
+    // Still the same draw calls: more instances, not more meshes.
+    expect(drawCalls(layer.object)).toBe(UNDERWATER_BUDGET.full - 1);
+    layer.update(makeFrame(cam, at));
+    expect(layer.plantCount).toBe(plain);
+    layer.dispose();
+  });
+
   it('costs zero draw calls when switched off, even while submerged', () => {
     const layer = new UnderwaterSceneryLayer();
     layer.setEnabled(false);
     layer.update(makeFrame(cam, { underwater: true, cameraDepth: 8 }));
     expect(drawCalls(layer.object)).toBe(0);
     layer.dispose();
+  });
+});
+
+describe('underwater extras budget', () => {
+  it('costs nothing with the camera surfaced, whatever the setting', () => {
+    for (const q of ['low', 'medium', 'high', 'ultra'] as const) {
+      for (const cinematic of [false, true]) {
+        expect(underwaterExtras(q, cinematic, false)).toEqual({ shadow: 0, ao: false, dof: false });
+      }
+    }
+  });
+
+  it('gives the mid and lite tiers no hull shadow', () => {
+    expect(underwaterExtras('low', false, true).shadow).toBe(0);
+    expect(underwaterExtras('medium', false, true).shadow).toBe(0);
+    expect(underwaterExtras('high', false, true)).toEqual({ shadow: 1024, ao: false, dof: false });
+    expect(underwaterExtras('ultra', false, true)).toEqual({ shadow: 2048, ao: true, dof: false });
+    expect(underwaterExtras('ultra', true, true)).toEqual({ shadow: 2048, ao: true, dof: true });
+    // Cinematic is an Ultra setting: at High it adds nothing.
+    expect(underwaterExtras('high', true, true)).toEqual({ shadow: 1024, ao: false, dof: false });
   });
 });

@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
 import { HOME_REEF, HOME_REEF_CREST } from './seafloor';
+import { buildPlantGeometry } from './uwGeometry';
+import { MarineParticles, particleSparkle } from './uwParticles';
+import { backlitGain } from './uwMaterials';
 import {
   kelpSwayAngle,
   reefsNear,
@@ -193,5 +196,85 @@ describe('home reef under the default start', () => {
     layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full' }));
     expect(layer.activeDrawCalls).toBeGreaterThanOrEqual(4);
     layer.dispose();
+  });
+});
+
+describe('plant detail', () => {
+  it('marks each vertex with its position across the blade, from -1 to 1', () => {
+    const geo = buildPlantGeometry();
+    const across = geo.getAttribute('aAcross');
+    expect(across).toBeDefined();
+    expect(across.itemSize).toBe(1);
+    expect(across.count).toBe(geo.getAttribute('position').count);
+    const v = Array.from(across.array as Float32Array);
+    expect(Math.min(...v)).toBe(-1);
+    expect(Math.max(...v)).toBe(1);
+  });
+
+  it('lights blades from behind only in daylight, toward the sun', () => {
+    expect(backlitGain(0, 1)).toBe(0);
+    expect(backlitGain(1, 0)).toBe(0);
+    expect(backlitGain(1, 1)).toBeGreaterThan(0);
+    expect(backlitGain(1, 1)).toBeLessThanOrEqual(1);
+    expect(backlitGain(0.5, 1)).toBeLessThan(backlitGain(1, 1));
+  });
+});
+
+describe('shared underwater uniforms', () => {
+  it('zeroes the caustic light when the camera surfaces, so hulls show none from above', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.setEnabled(true);
+    layer.update(makeFrame({ underwater: true }));
+    expect(layer.uniforms.uUwCaustic.value).toBeGreaterThan(0);
+    layer.update(makeFrame({ underwater: false }));
+    expect(layer.uniforms.uUwCaustic.value).toBe(0);
+    layer.update(makeFrame({ underwater: true }));
+    layer.setEnabled(false);
+    layer.update(makeFrame({ underwater: true }));
+    expect(layer.uniforms.uUwCaustic.value).toBe(0);
+    layer.dispose();
+  });
+});
+
+describe('hull shadow on the scenery', () => {
+  it('switches the shadow test on every scenery material and back off', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const texture = new THREE.Texture();
+    const matrix = new THREE.Matrix4().makeTranslation(1, 2, 3);
+    const mats = () => {
+      const out = new Set<THREE.Material>();
+      layer.object.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (m && (o as THREE.Mesh).isMesh) out.add(m as THREE.Material);
+      });
+      return [...out];
+    };
+    layer.setShadow({ texture, matrix });
+    expect(layer.uniforms.uUwShadow.value).toBe(texture);
+    expect(layer.uniforms.uUwShadowMatrix.value.equals(matrix)).toBe(true);
+    for (const m of mats()) expect(m.defines).toHaveProperty('UW_SHADOW');
+    layer.setShadow(null);
+    for (const m of mats()) expect(m.defines ?? {}).not.toHaveProperty('UW_SHADOW');
+    layer.dispose();
+  });
+});
+
+describe('lit particles', () => {
+  it('adds particle detail only when asked, and removes it again', () => {
+    const p = new MarineParticles(16);
+    const defines = () => (p.points.material as THREE.ShaderMaterial).defines ?? {};
+    expect(defines()).not.toHaveProperty('UW_PARTICLE_DETAIL');
+    p.setDetail(true);
+    expect(defines()).toHaveProperty('UW_PARTICLE_DETAIL');
+    p.setDetail(false);
+    expect(defines()).not.toHaveProperty('UW_PARTICLE_DETAIL');
+    p.dispose();
+  });
+
+  it('sparkles only in daylight, never while the plankton glows, and at most fully', () => {
+    expect(particleSparkle(0, 1, false)).toBe(0);
+    expect(particleSparkle(1, 0.8, true)).toBe(0);
+    expect(particleSparkle(1, 0.8, false)).toBeCloseTo(0.8, 9);
+    expect(particleSparkle(2, 2, false)).toBe(1);
   });
 });

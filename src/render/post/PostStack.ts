@@ -10,6 +10,8 @@
  * Passes are an ordered list. The underwater absorption fog sits right after the scene pass
  * (it reads the target's depth texture) and forces the chain on while the camera is submerged,
  * even with every user effect off; on the 'light' tier that is the only time the cost is paid.
+ * Ahead of it, on Ultra, `UnderwaterAoPass` draws contact shadows into its own targets; after
+ * it, on Cinematic, `UnderwaterDofPass` blurs by depth and copies the result back. Neither swaps.
  *
  * Antialiasing: the canvas MSAA does not carry into off-screen targets, so on the 'full' tier
  * the HDR target is itself multisampled (up to 4x). The 'light' tier (phones, software GPUs)
@@ -28,7 +30,9 @@ import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import type { PostSettings } from '../api';
+import { DEFAULT_POST, type PostSettings } from '../api';
+import { UnderwaterAoPass } from '../underwater/UnderwaterAoPass';
+import { UnderwaterDofPass } from '../underwater/UnderwaterDofPass';
 import { UnderwaterPass, type UnderwaterParams } from '../underwater/UnderwaterPass';
 import { jitterOffset } from './taa';
 import { LensPass } from './LensPass';
@@ -116,6 +120,8 @@ export class PostStack {
   private bloom: UnrealBloomPass | null = null;
   private grade: ShaderPass | null = null;
   private underwaterPass: UnderwaterPass | null = null;
+  private aoPass: UnderwaterAoPass | null = null;
+  private dofPass: UnderwaterDofPass | null = null;
   private taaPass: TaaPass | null = null;
   private lensPass: LensPass | null = null;
   private lensDrops: readonly Droplet[] = [];
@@ -123,14 +129,7 @@ export class PostStack {
   private shaftParams: ShaftParams | null = null;
   private readonly sceneDone = new MarkerPass();
   private underwater: UnderwaterParams | null = null;
-  private settings: PostSettings = {
-    bloom: false,
-    grain: false,
-    vignette: false,
-    taa: false,
-    lens: false,
-    shafts: false,
-  };
+  private settings: PostSettings = { ...DEFAULT_POST };
   private taaAllowed = true;
   private taaFrame = 0;
   private jittered = false;
@@ -259,8 +258,20 @@ export class PostStack {
   setUnderwater(params: UnderwaterParams | null): void {
     this.underwater = params;
     this.underwaterPass?.set(params);
+    if (this.aoPass) this.aoPass.enabled = this.aoRunning;
+    if (this.dofPass) this.dofPass.enabled = this.dofRunning;
     // Surfacing with every effect off: the HDR targets are not needed any more.
     if (params === null && this.composer && !this.active) this.disposeComposer();
+  }
+
+  /** Whether the underwater ambient occlusion draws this frame (Ultra and Cinematic, submerged). */
+  get aoRunning(): boolean {
+    return this.supported && this.underwater?.ao === true;
+  }
+
+  /** Whether the underwater depth of field draws this frame (Cinematic, submerged). */
+  get dofRunning(): boolean {
+    return this.supported && this.underwater?.dof === true;
   }
 
   /** Whether the sun glint and lightning should be boosted above 1.0 for the bloom pass. */
@@ -350,13 +361,23 @@ export class PostStack {
     const grade = new ShaderPass(GradeShader);
     const underwater = new UnderwaterPass(this.camera);
     underwater.set(this.underwater);
+    const ao = new UnderwaterAoPass(this.camera);
+    ao.enabled = this.aoRunning;
+    underwater.setAoTexture(ao.texture);
+    const dof = new UnderwaterDofPass(this.camera);
+    dof.enabled = this.dofRunning;
     const taa = new TaaPass(this.camera);
     const lens = new LensPass();
     const shafts = new SunShaftPass();
     const passes: Pass[] = [
       new RenderPass(this.scene, this.camera),
       this.sceneDone,
+      // Draws into its own half-size targets only; the underwater pass multiplies it in.
+      ao,
       underwater,
+      // Right after the underwater pass's swap: the scene depth is in the write buffer. Blurs
+      // into its own target and copies back, so the buffers after it are unchanged.
+      dof,
       // Reads the scene target's depth: only ever on while the underwater pass is off.
       taa,
       // In the air, so after TAA (its noise stays out of the history) and before the lens.
@@ -371,6 +392,8 @@ export class PostStack {
     this.bloom = bloom;
     this.grade = grade;
     this.underwaterPass = underwater;
+    this.aoPass = ao;
+    this.dofPass = dof;
     this.taaPass = taa;
     this.lensPass = lens;
     this.shaftPass = shafts;
@@ -399,6 +422,8 @@ export class PostStack {
     this.bloom = null;
     this.grade = null;
     this.underwaterPass = null;
+    this.aoPass = null;
+    this.dofPass = null;
     this.taaPass = null;
     this.lensPass = null;
     this.shaftPass = null;

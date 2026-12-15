@@ -17,7 +17,7 @@ function setup(halfFloat = true) {
   return { camera, post };
 }
 
-const UNDER = { kd: [0.1, 0.05, 0.03], inscatter: [0, 0.1, 0.2] } as const;
+const UNDER = { kd: [0.1, 0.05, 0.03], inscatter: [0, 0.1, 0.2], raySteps: 12 } as const;
 
 describe('PostStack temporal antialiasing', () => {
   it('runs only when asked for, above water and outside the Plane view', () => {
@@ -134,6 +134,40 @@ describe('PostStack wet lens', () => {
     post.setLensDrops([drop]);
     post.setUnderwater(UNDER);
     expect(post.lensRunning).toBe(false);
+  });
+});
+
+describe('PostStack underwater ambient occlusion', () => {
+  it('runs only while submerged with occlusion asked for', () => {
+    const { post } = setup();
+    expect(post.aoRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, ao: true });
+    expect(post.aoRunning).toBe(true);
+    post.setUnderwater({ ...UNDER, ao: false });
+    expect(post.aoRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, ao: true });
+    post.setUnderwater(null);
+    expect(post.aoRunning).toBe(false);
+  });
+});
+
+describe('PostStack underwater depth of field', () => {
+  it('runs only while submerged with Cinematic depth of field asked for', () => {
+    const { post } = setup();
+    expect(post.dofRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    expect(post.dofRunning).toBe(true);
+    post.setUnderwater({ ...UNDER, dof: false });
+    expect(post.dofRunning).toBe(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    post.setUnderwater(null);
+    expect(post.dofRunning).toBe(false);
+  });
+
+  it('is off without the half-float chain', () => {
+    const { post } = setup(false);
+    post.setUnderwater({ ...UNDER, dof: true });
+    expect(post.dofRunning).toBe(false);
   });
 });
 

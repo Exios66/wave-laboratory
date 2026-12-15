@@ -60,6 +60,30 @@ describe('marine life model', () => {
     }
   });
 
+  it('doubles the life on Cinematic, never past twice the tier cap', () => {
+    for (const tier of TIERS) {
+      let grew = false;
+      for (let n = 0; n < 20; n++) {
+        const x = n * 377 - 4000;
+        const y = n * -211 + 900;
+        const plain = planMarineLife(x, y, tier, sites(x, y));
+        const cine = planMarineLife(x, y, tier, sites(x, y), true);
+        let a = 0;
+        let b = 0;
+        for (const sp of MARINE_SPECIES) {
+          a += plain.totals[sp];
+          b += cine.totals[sp];
+          expect(cine.totals[sp]).toBeLessThanOrEqual(2 * (MARINE_BUDGET[tier].caps[sp] ?? 0));
+        }
+        expect(b).toBeLessThanOrEqual(2 * a);
+        expect(b).toBeLessThanOrEqual(2 * marineInstanceCap(tier));
+        expect(b).toBeGreaterThanOrEqual(a);
+        if (b > a) grew = true;
+      }
+      if (tier === 'full') expect(grew).toBe(true);
+    }
+  });
+
   it('has no fish on the lite tier', () => {
     const plan = planMarineLife(0, 0, 'lite', sites(0, 0));
     expect(plan.totals.baitfish + plan.totals.reef + plan.totals.tuna + plan.totals.ray).toBe(0);

@@ -60,6 +60,7 @@ function hash3(x: number, y: number, z: number): number {
 export function buildPlantGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
+  const across: number[] = [];
   const segs = 6;
   const ribbons = 3;
   for (let r = 0; r < ribbons; r++) {
@@ -89,6 +90,7 @@ export function buildPlantGeometry(): THREE.BufferGeometry {
       ] as const;
       for (const [x, y, z] of verts) {
         pos.push(x * ca + z * sa + bx, y, -x * sa + z * ca);
+        across.push(Math.sign(x));
       }
       const g0 = 0.45 + 0.55 * t0;
       const g1 = 0.45 + 0.55 * t1;
@@ -98,6 +100,8 @@ export function buildPlantGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  // -1 on one edge of the ribbon, 1 on the other: the detail shader draws a midrib at 0.
+  geo.setAttribute('aAcross', new THREE.Float32BufferAttribute(across, 1));
   geo.computeVertexNormals();
   return geo;
 }

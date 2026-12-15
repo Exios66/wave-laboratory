@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { ResolutionGovernor } from './deviceProfile';
-import { FramePacer, frameCapFor, governorTarget, NO_SIGNALS, shouldRun } from './framePacing';
+import {
+  capForPreference,
+  FRAME_CAPS,
+  FramePacer,
+  frameCapFor,
+  governorTarget,
+  NO_SIGNALS,
+  shouldRun,
+} from './framePacing';
 
 describe('frameCapFor', () => {
   it('is uncapped by default', () => expect(frameCapFor(NO_SIGNALS)).toBe(0));
@@ -57,5 +65,25 @@ describe('capped frames and the resolution governor', () => {
     const bad = new ResolutionGovernor(0.5, 1, 55);
     for (let i = 0; i < 300; i++) bad.frame(1 / 30);
     expect(bad.scale).toBeLessThan(1);
+  });
+});
+
+describe('capForPreference', () => {
+  const unplugged = { ...NO_SIGNALS, batteryLevel: 0.8, charging: false };
+  it('lists every setting the Settings dialog offers', () => {
+    expect(FRAME_CAPS).toEqual(['auto', 'unlimited', '60', '30']);
+  });
+  it('on auto, applies the power rules and caps whenever the device is unplugged', () => {
+    expect(capForPreference('auto', NO_SIGNALS)).toBe(0);
+    expect(capForPreference('auto', unplugged)).toBe(30);
+    expect(capForPreference('auto', { ...NO_SIGNALS, software: true })).toBe(30);
+    expect(capForPreference('auto', { ...NO_SIGNALS, saveData: true })).toBe(30);
+    expect(capForPreference('auto', { ...NO_SIGNALS, batteryLevel: 0.1, charging: true })).toBe(0);
+  });
+  it('honours an explicit choice whatever the power situation', () => {
+    const strained = { ...unplugged, software: true, saveData: true };
+    expect(capForPreference('unlimited', strained)).toBe(0);
+    expect(capForPreference('60', strained)).toBe(60);
+    expect(capForPreference('30', NO_SIGNALS)).toBe(30);
   });
 });

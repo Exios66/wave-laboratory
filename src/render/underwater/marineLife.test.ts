@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
 import { MarineLifeLayer } from './marineLife';
+import { createUwUniforms } from './uwMaterials';
 import {
   fishPose,
   makeFishPose,
@@ -128,5 +129,58 @@ describe('MarineLifeLayer', () => {
       }
       layer.dispose();
     }
+  });
+});
+
+describe('lit fish', () => {
+  const meshes = (layer: MarineLifeLayer) =>
+    layer.object.children.filter(
+      (o): o is THREE.InstancedMesh => (o as THREE.InstancedMesh).isInstancedMesh,
+    );
+
+  it('lights the fish with a standard material on the full tier only, keeping each draw', () => {
+    const layer = new MarineLifeLayer();
+    layer.setUnderwaterUniforms(createUwUniforms());
+    layer.update(frame({ tier: 'mid' }));
+    const before = meshes(layer);
+    const lambert = before.map((m) => m.material);
+    const fish = before.filter(
+      (m) => (m.material as THREE.Material).type === 'MeshLambertMaterial',
+    );
+    expect(fish.length).toBeGreaterThanOrEqual(5);
+
+    layer.update(frame({ tier: 'full' }));
+    const after = meshes(layer);
+    expect(after).toEqual(before);
+    for (const m of fish) {
+      expect(m.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect((m.material as THREE.MeshStandardMaterial).roughness).toBe(0.45);
+    }
+
+    layer.update(frame({ tier: 'mid' }));
+    expect(meshes(layer).map((m) => m.material)).toEqual(lambert);
+    layer.dispose();
+  });
+
+  it('countershades and lights the fish with the shared caustics', () => {
+    const layer = new MarineLifeLayer();
+    const uw = createUwUniforms();
+    layer.setUnderwaterUniforms(uw);
+    layer.update(frame({ tier: 'full' }));
+    const mat = meshes(layer)[0]!.material as THREE.MeshStandardMaterial;
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mat.onBeforeCompile(shader as never, null as never);
+    expect(shader.uniforms.uUwCaustic).toBe(uw.uUwCaustic);
+    expect(shader.fragmentShader).toContain('mix(0.55, 1.25, smoothstep(-0.6, 0.6, vFishUp))');
+    expect(shader.fragmentShader).toContain('uwCaustic(');
+    layer.setShadow(true);
+    expect(mat.defines).toHaveProperty('UW_SHADOW');
+    layer.setShadow(false);
+    expect(mat.defines ?? {}).not.toHaveProperty('UW_SHADOW');
+    layer.dispose();
   });
 });
