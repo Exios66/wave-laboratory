@@ -10,7 +10,9 @@ import {
   sparkleGain,
 } from './heroWater';
 import { resolveIfdefs } from './glslPreprocess';
-import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT } from './shaders';
+import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT, SKY_FRAG } from './shaders';
+import * as THREE from 'three';
+import { SkyLighting } from '../scenery/lighting';
 
 const HERO = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST']);
 
@@ -176,5 +178,39 @@ describe('hero defines in a compiled program', () => {
   it('finds none in a Low or Medium program, nor in names that only contain them', () => {
     expect(heroDefinesInProgram(key(oceanDefines('medium', false)))).toEqual([]);
     expect(heroDefinesInProgram(key({ NOT_HERO_WATER: '', HERO_WATER_X: '1' }))).toEqual([]);
+  });
+});
+
+describe('the night sky from below', () => {
+  it("shows the night sky through Snell's window on High and Ultra", () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const start = hero.indexOf('vec3 underwaterSurface(');
+    const body = hero.slice(start, hero.indexOf('\n}\n', start));
+    expect(body).toContain('uwNightSky(');
+    expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uwNightSky');
+  });
+
+  it('leaves the sky dome program unchanged', async () => {
+    // Pinned before the star chunk was shared with the ocean (reef plan Task 8).
+    expect(await sha256(SKY_FRAG)).toBe(
+      '5b482d48cc5d9b2951b41af2897078f58d0f1fbf0ccbe87565e39f4fc4c04da0',
+    );
+  });
+
+  it('gives the ocean the same star frame as the sky dome', () => {
+    const sky = new THREE.ShaderMaterial({ uniforms: {} });
+    const ocean: Record<string, THREE.IUniform> = {};
+    new SkyLighting({
+      renderer: {} as THREE.WebGLRenderer,
+      scene: new THREE.Scene(),
+      sun: new THREE.DirectionalLight(),
+      hemi: new THREE.HemisphereLight(),
+      skyMaterial: sky,
+      oceanUniforms: ocean,
+    });
+    for (const k of ['uStars', 'uCelestial', 'uGalPole', 'uGalCentre']) {
+      expect(ocean[k], k).toBeDefined();
+      expect(ocean[k]).toBe(sky.uniforms[k]);
+    }
   });
 });
