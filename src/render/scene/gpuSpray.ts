@@ -20,7 +20,7 @@ export class GpuSprayPool {
   readonly object: THREE.Points;
   readonly capacity: number;
   private readonly style: ParticleStyle;
-  private readonly material: THREE.ShaderMaterial;
+  readonly material: THREE.ShaderMaterial;
   private readonly pos: Float32Array;
   private readonly vel: Float32Array;
   private readonly misc: Float32Array;
@@ -34,7 +34,8 @@ export class GpuSprayPool {
   private expiry = 0;
   private dirty: RingRange[] = [];
 
-  constructor(capacity: number, style: ParticleStyle = SPRAY_STYLE) {
+  /** With `mist`, the pool draws soft, large, forward-scattering puffs (the MIST define). */
+  constructor(capacity: number, style: ParticleStyle = SPRAY_STYLE, opts: { mist?: boolean } = {}) {
     this.capacity = capacity;
     this.style = style;
     this.pos = new Float32Array(capacity * 3);
@@ -67,6 +68,7 @@ export class GpuSprayPool {
       },
       vertexShader: GPU_SPRAY_VERT,
       fragmentShader: GPU_SPRAY_FRAG,
+      ...(opts.mist ? { defines: { MIST: '' } } : {}),
       transparent: true,
       depthWrite: false,
     });

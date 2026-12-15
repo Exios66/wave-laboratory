@@ -81,6 +81,23 @@
   (fast rise, slow fall) from heave, roll, speed and Hs. The foam collar, bow cushion and bow-wave
   crest are terms in the existing wake shader, driven by `WakeSource.contact` (1 for surface hulls,
   0 for a submerged submarine), so they add no draw calls.
+- **Hero water (High and Ultra).** `render/ocean/heroWater.ts` decides the ocean program's
+  defines from the device-capped quality and the Cinematic preference (`oceanDefines`):
+  `HERO_WATER` on High and Ultra, `HERO_CINEMATIC` on Ultra with Cinematic. `LabRenderer` sets
+  them on the ocean material and recompiles only when the set changes (`sameDefines`). Low and
+  Medium compile exactly the program they did before: `heroWater.test.ts` resolves the hero
+  `#ifdef`s away (`ocean/glslPreprocess.ts`) and pins the sha256 of each resulting source. Under
+  `HERO_WATER` the foam gets relief (a surface-gradient normal from screen derivatives of the foam
+  height), cavity darkening, light through thin foam and sun sparkle (`sparkleGain`, faded out
+  where a pixel covers too much water to hold a glint); fine ripple octaves fade in near the
+  camera in a wind (`fineRippleWeight`, a fourth octave under `HERO_CINEMATIC`) and take their
+  share out of the far mean-square slope so distant roughness does not change; each wake's bow
+  crest tilts the normal by `bowWaveLift(speed, length)` (`scene/wakes.ts`, zero below Froude
+  0.08, full at 0.3). Ultra doubles the surface detail texture to 512² with the same physical
+  ripple band (`foamTextureSize`, `GpuOcean.setSurfaceDetailSize`). A second GPU spray pool
+  compiled with `MIST` carries large, soft, sun-lit puffs (Henyey–Greenstein forward scattering,
+  `mistGlow`) after bow slams and heavy spray, budgeted by `MIST_BUDGET` in
+  `scene/particles.ts`; Cinematic on Ultra doubles the spray and mist pools (`sprayBudget`).
 - **Underwater view.** The renderer has no CPU ocean height, so the main thread sends the camera
   position with each `advance`/`step` message (`cameraProbe`, only while the camera is low enough
   to matter) and the worker answers with `SimFrame.cameraSurface` (`OceanField.surface`: η and
