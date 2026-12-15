@@ -51,7 +51,14 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, REEF_KINDS, seabedLifeNear } from './seabedLife';
+import {
+  buildLifeGeometry,
+  LIFE_CAP,
+  LIFE_GLSL,
+  LIFE_RANGE,
+  REEF_KINDS,
+  seabedLifeNear,
+} from './seabedLife';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
@@ -395,6 +402,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly lifeMat: THREE.MeshStandardMaterial;
   /** Strength of the reef's night glow (`reefGlow`), shared with the life material. */
   private readonly lifeGlowUniform = { value: 0 };
+  /** Reach of the pieces kept [m] (`lifeFar`), shared with the life material's distance fade. */
+  private readonly lifeFarUniform = { value: LIFE_RANGE };
   private readonly lifeMesh: THREE.Mesh;
   private lifeX = Number.NaN;
   private lifeY = Number.NaN;
@@ -467,7 +476,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       side: THREE.DoubleSide,
     });
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
-    patchSeabedLife(this.lifeMat, this.lifeGlowUniform);
+    patchSeabedLife(this.lifeMat, this.lifeGlowUniform, this.lifeFarUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -565,6 +574,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   /** Of `lifeCount`, the reef's fans, sponges, corals and rock (High and Ultra only). */
   get reefLifeCount(): number {
     return this.lifeCount > 0 ? this.reefSpecs : 0;
+  }
+  /** Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` cut the list. */
+  get lifeFar(): number {
+    return this.lifeFarUniform.value;
   }
 
   /** Number of active draw calls in the current frame (0 when surfaced). */
@@ -671,6 +684,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
           seabedDepthAt(x, y, envDepth, reefs),
         );
         this.lifeSpecs = specs.length;
+        // Nearest first: when the cap cut the list short, the last piece kept marks the reach.
+        const last = specs.length >= LIFE_CAP ? specs[specs.length - 1] : undefined;
+        this.lifeFarUniform.value = last
+          ? Math.min(LIFE_RANGE, Math.hypot(last.x - worldX, last.y - worldY))
+          : LIFE_RANGE;
         this.reefSpecs = specs.filter((sp) => REEF_KINDS.includes(sp.kind)).length;
       }
       this.lifeMesh.visible = this.lifeSpecs > 0;
@@ -861,27 +879,39 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
  * anemone tentacles sway and crabs scuttle, from the `aAnim` attribute and the shared wall-time
  * uniform. Its own program (define and cache key), so no other underwater material changes.
  */
-function patchSeabedLife(material: THREE.MeshStandardMaterial, glow: { value: number }): void {
+function patchSeabedLife(
+  material: THREE.MeshStandardMaterial,
+  glow: { value: number },
+  far: { value: number },
+): void {
   material.defines = { ...material.defines, SEABED_LIFE: '' };
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
     shader.uniforms.uLifeGlow = glow;
+    shader.uniforms.uLifeFar = far;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\n${LIFE_GLSL}`,
+        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeFar;\n${LIFE_GLSL}`,
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);\nvLifeGlow = aGlow;',
+        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);\nvLifeGlow = aGlow;\n' +
+          'vLifeFade = lifeFade(length(aAnim.zw - cameraPosition.xz), uLifeFar, floor(aAnim.x + 0.001));',
       );
     // The reef's own light (reefLook.ts reefGlow), added after the caustics, unshadowed.
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec3 vLifeGlow;\nuniform float uLifeGlow;',
+        '#include <common>\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeGlow;',
+      )
+      // Distance fade: a screen-door dither, so the mesh stays opaque and sorts as before.
+      .replace(
+        '#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\n' +
+          'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vLifeFade) discard;',
       )
       .replace(
         '#include <aomap_fragment>',

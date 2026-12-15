@@ -10,6 +10,7 @@ import {
   LIFE_RANGE,
   LIFE_VERTEX_BUDGET,
   LifeShapeCache,
+  lifeFade,
   type LifeKind,
   type LifeSpec,
   REEF_KINDS,
@@ -429,5 +430,23 @@ describe('life mesh rebuilds', () => {
     const specs = seabedLifeNear(0, 0, LIFE_RANGE, DEEP, reefs);
     buildLifeGeometry(specs, depthAt, cache).dispose();
     expect(cache.size).toBeLessThanOrEqual(50);
+  });
+});
+
+describe('life fade', () => {
+  it('fades pieces out before the edge of the reach, and thin fans sooner', () => {
+    expect(lifeFade(10, 70, LIFE_CODE.brain)).toBe(1);
+    expect(lifeFade(45, 70, LIFE_CODE.brain)).toBe(1);
+    const mid = lifeFade(52, 70, LIFE_CODE.brain);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1);
+    expect(lifeFade(60, 70, LIFE_CODE.brain)).toBe(0);
+    // A nearer cut where the cap stops the list short of the full reach.
+    expect(lifeFade(30, 40, LIFE_CODE.arch)).toBe(0);
+    // Fan lattices (centimetre strips) go before they shrink below a pixel.
+    expect(lifeFade(20, 70, LIFE_CODE.fan)).toBe(1);
+    expect(lifeFade(40, 70, LIFE_CODE.fan)).toBe(0);
+    expect(lifeFade(Number.NaN, 70, LIFE_CODE.brain)).toBe(1);
+    expect(LIFE_GLSL).toContain('float lifeFade(float dist, float far, float code)');
   });
 });

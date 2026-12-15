@@ -372,3 +372,27 @@ describe('lit particles', () => {
     expect(particleSparkle(2, 2, false)).toBe(1);
   });
 });
+
+describe('reef reach', () => {
+  it('fades the life mesh out short of its reach, discarding faded pieces by dither', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0.9 }));
+    expect(layer.lifeFar).toBeGreaterThan(20);
+    expect(layer.lifeFar).toBeLessThanOrEqual(70);
+    const mesh = layer.object.getObjectByName('underwater-life') as THREE.Mesh;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const shader = {
+      uniforms: {},
+      defines: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect((shader.uniforms as Record<string, { value: number }>).uLifeFar!.value).toBe(
+      layer.lifeFar,
+    );
+    expect(shader.vertexShader).toContain('vLifeFade = lifeFade(');
+    expect(shader.fragmentShader).toMatch(/if \(.*vLifeFade.*\) discard;/);
+    layer.dispose();
+  });
+});

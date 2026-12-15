@@ -238,6 +238,32 @@ export function crabOffset(phase: number, t: number): [number, number] {
   return [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m];
 }
 
+/** Pieces finish fading this far inside the reach [m], so a camera that has drifted up to the
+ * rebuild step (10 m) toward the edge never sees a piece pop in or out. */
+export const LIFE_FADE_INSET = 10;
+/** Length of the fade [m]. */
+export const LIFE_FADE_SPAN = 15;
+/** Fan lattices (centimetre strips) fade over this range [m], before they shrink below a pixel. */
+export const FAN_FADE: readonly [number, number] = [25, 40];
+
+function step01(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * How much of a piece is drawn (1 whole, 0 gone; the shader dithers between), from its anchor's
+ * distance `dist` [m] to the camera and the reach `far` [m] of the pieces kept. The same as the
+ * shader's `lifeFade`.
+ */
+export function lifeFade(dist: number, far: number, code: number): number {
+  if (!Number.isFinite(dist) || !Number.isFinite(far)) return 1;
+  const end = far - LIFE_FADE_INSET;
+  let f = 1 - step01(end - LIFE_FADE_SPAN, end, dist);
+  if (code === LIFE_CODE.fan) f = Math.min(f, 1 - step01(FAN_FADE[0], FAN_FADE[1], dist));
+  return f;
+}
+
 /** The vertex-shader motion, the same as {@link crabOffset} and the anemones' sway. */
 export const LIFE_GLSL = /* glsl */ `
 float lifeHash(float k, float ph) {
@@ -253,6 +279,14 @@ vec2 crabOffset(float ph, float t) {
   float k = floor(s);
   float m = smoothstep(${(1 - CRAB_MOVE).toFixed(2)}, 1.0, s - k);
   return mix(lifeSpot(k, ph), lifeSpot(k + 1.0, ph), m);
+}
+float lifeFade(float dist, float far, float code) {
+  float end = far - ${LIFE_FADE_INSET.toFixed(1)};
+  float f = 1.0 - smoothstep(end - ${LIFE_FADE_SPAN.toFixed(1)}, end, dist);
+  if (abs(code - ${LIFE_CODE.fan.toFixed(1)}) < 0.5) {
+    f = min(f, 1.0 - smoothstep(${FAN_FADE[0].toFixed(1)}, ${FAN_FADE[1].toFixed(1)}, dist));
+  }
+  return f;
 }
 vec3 lifeMotion(vec4 anim, float t) {
   float kind = floor(anim.x + 0.001);
