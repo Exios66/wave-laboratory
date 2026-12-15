@@ -177,7 +177,7 @@ describe('cargo ship dressing', () => {
   it('stows an anchor in a pocket on each bow', () => {
     const dress = new CargoDress(def, 'v1', cargoRoles(def)!, sharedMaterials());
     expect(dress.pieces.filter((p) => p.role === 'anchor')).toHaveLength(2);
-    const [port, starboard] = dress.anchors;
+    const [port, starboard] = dress.anchors as [THREE.Mesh, THREE.Mesh];
     const aft = Math.min(...def.renderHull.positions.filter((_, i) => i % 3 === 0));
     const edge = deckRing(def, 0).filter((p) => p[1] < 0);
     for (const [mesh, sign] of [
@@ -199,7 +199,7 @@ describe('cargo ship dressing', () => {
 
   it('hides the starboard anchor while it is down', () => {
     const dress = new CargoDress(def, 'v1', cargoRoles(def)!, sharedMaterials());
-    const [port, starboard] = dress.anchors;
+    const [port, starboard] = dress.anchors as [THREE.Mesh, THREE.Mesh];
     dress.setAnchorDown(true);
     expect(starboard.visible).toBe(false);
     expect(port.visible).toBe(true);

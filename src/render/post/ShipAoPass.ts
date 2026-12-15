@@ -62,7 +62,7 @@ export class ShipAoPass extends Pass {
   private readonly compositeMaterial: THREE.ShaderMaterial;
   private readonly quad = new FullScreenQuad();
   private readonly layers = new THREE.Layers();
-  private readonly clear = new THREE.Color();
+  private readonly savedClear = new THREE.Color();
   private width = 1;
   private height = 1;
 
@@ -148,7 +148,7 @@ export class ShipAoPass extends Pass {
     const prevBackground = this.scene.background;
     const prevMask = cam.layers.mask;
     const prevAlpha = renderer.getClearAlpha();
-    renderer.getClearColor(this.clear);
+    renderer.getClearColor(this.savedClear);
 
     // 1. The vessels alone, depth only.
     this.scene.overrideMaterial = this.prepassMaterial;
@@ -161,7 +161,7 @@ export class ShipAoPass extends Pass {
     cam.layers.mask = prevMask;
     this.scene.overrideMaterial = prevOverride;
     this.scene.background = prevBackground;
-    renderer.setClearColor(this.clear, prevAlpha);
+    renderer.setClearColor(this.savedClear, prevAlpha);
 
     // 2. Occlusion over the whole scene depth.
     this.ao.render(renderer, writeBuffer, readBuffer);

@@ -5,6 +5,8 @@ import { createVesselDefinition } from '../../vessel/definition';
 import type { VesselDefinition, VisualMaterial } from '../../vessel/api';
 import { boxMeshes, type BoxMeshDeps } from './boxMeshes';
 
+declare const process: { env: Record<string, string | undefined> };
+
 export const testBoxDeps: BoxMeshDeps = {
   material: (kind, palette) => new THREE.MeshStandardMaterial({ color: palette[kind] ?? 0x888888 }),
   texture: () => new THREE.Texture(),
