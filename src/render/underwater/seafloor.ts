@@ -169,9 +169,12 @@ export function maxCameraDepthAt(
 // Budgets
 // ---------------------------------------------------------------------------------------------
 
-/** Hard cap on extra draw calls underwater per tier (seabed, plants, rocks/coral, wrecks, particles, shafts). */
+/**
+ * Hard cap on extra draw calls underwater per tier (seabed, plants, rocks/coral, wrecks, seabed
+ * life, particles, shafts).
+ */
 export const UNDERWATER_BUDGET: Record<SceneryTier, number> = {
-  full: 6,
+  full: 7,
   mid: 3,
   lite: 1,
 };
@@ -181,6 +184,8 @@ export interface UnderwaterDraws {
   plants: boolean;
   hard: boolean;
   wrecks: boolean;
+  /** Starfish, urchins, sea cucumbers, anemones and crabs (`seabedLife.ts`). */
+  life: boolean;
   particles: boolean;
   shafts: boolean;
 }
@@ -188,7 +193,7 @@ export interface UnderwaterDraws {
 /**
  * Which underwater draws run for a tier and floor mode. Priority order keeps the total within
  * {@link UNDERWATER_BUDGET}: on a shelf lite is just the seabed, mid adds plants and coral/rocks,
- * full adds wrecks, particulate and shafts; in blue water the floor layers vanish and the
+ * full adds wrecks, seabed life, particulate and shafts; in blue water the floor layers vanish and the
  * particulate (every tier) and shafts (full) take over.
  */
 export function underwaterDraws(tier: SceneryTier, mode: SeafloorMode): UnderwaterDraws {
@@ -197,13 +202,22 @@ export function underwaterDraws(tier: SceneryTier, mode: SeafloorMode): Underwat
     plants: false,
     hard: false,
     wrecks: false,
+    life: false,
     particles: false,
     shafts: false,
   };
   if (mode === 'blue') return { ...none, particles: true, shafts: tier === 'full' };
   if (tier === 'lite') return { ...none, seabed: true };
   if (tier === 'mid') return { ...none, seabed: true, plants: true, hard: true };
-  return { seabed: true, plants: true, hard: true, wrecks: true, particles: true, shafts: true };
+  return {
+    seabed: true,
+    plants: true,
+    hard: true,
+    wrecks: true,
+    life: true,
+    particles: true,
+    shafts: true,
+  };
 }
 
 export function countDraws(d: UnderwaterDraws): number {
