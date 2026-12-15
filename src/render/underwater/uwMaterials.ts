@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { HULL_SHADOW_GLSL } from './hullShadow';
 import { UW_BLADE_H } from './uwGeometry';
+import { SAND_GLSL } from './reefLook';
 
 export interface UwUniforms {
   uUwTime: { value: number };
@@ -115,6 +116,7 @@ float uwNoise3(vec3 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(uwNoise(p.xz + y * 17.13), uwNoise(p.xz + (y + 1.0) * 17.13), f);
 }
+${SAND_GLSL}
 #endif
 `;
 
@@ -138,6 +140,11 @@ const SEABED_COLOR_GLSL = /* glsl */ `
   // Darker, finer silt in the hollows of the relief noise.
   float uwSilt = smoothstep(0.55, 0.85, uwNoise(uwP * 0.07 + 11.0));
   diffuseColor.rgb *= uwShade * mix(1.0, 0.8, uwSilt);
+#ifdef UW_DETAIL
+  // Patches of pale-pink coral sand, green algal film and darker rubble (reefLook.ts sandPatch).
+  // A guard of its own keeps the pinned base text of this block unchanged (reefPins.test.ts).
+  diffuseColor.rgb *= uwSandPatch(uwP);
+#endif
 #endif
 #if defined(UW_DETAIL) && defined(UW_PLANT)
   // Each blade its own green: up to 8% toward yellow or blue-green, and a little brighter or darker.
@@ -253,6 +260,10 @@ varying vec3 vUwPlant;
 #ifdef UW_SHADOW
   // Caustics are the direct sun: none in the hull's shadow.
   uwC *= 1.0 - uwHullShadow(vUwWorld);
+#endif
+#ifdef UW_DETAIL
+  // Brighter caustics on shallow floors (reefLook.ts shallowCaustic).
+  uwC *= uwShallowCaustic(uwDepth);
 #endif
   totalEmissiveRadiance += diffuseColor.rgb * uwC * uUwCaustic * uwFade * uwUp * 0.9;
 #if defined(UW_DETAIL) && defined(UW_PLANT)

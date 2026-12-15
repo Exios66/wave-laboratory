@@ -52,7 +52,7 @@ import {
 } from './uwGeometry';
 import { sandRipple } from './ripples';
 import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
-import { reefGlow } from './reefLook';
+import { kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
   patchUnderwaterMaterial,
@@ -617,12 +617,12 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     if (draws.plants || draws.hard || draws.wrecks) {
       const moved = Math.hypot(worldX - this.floraX, worldY - this.floraY) > 10;
       this.plantDensity = frame.cinematic === true && tier === 'full' ? 2 : 1;
-      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}`;
+      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}:${tier}`;
       if (moved || key !== this.floraKey || Number.isNaN(this.floraX)) {
         this.floraX = worldX;
         this.floraY = worldY;
         this.floraKey = key;
-        this.rebuildInstances(worldX, worldY, envDepth, draws, reefs);
+        this.rebuildInstances(worldX, worldY, envDepth, draws, reefs, tier === 'full');
       }
     }
 
@@ -713,6 +713,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     envDepth: number,
     draws: { plants: boolean; hard: boolean; wrecks: boolean },
     reefs: readonly ReefSource[],
+    full: boolean,
   ): void {
     const features = underwaterFeaturesNear(worldX, worldY, UW_FLORA_RANGE, envDepth, reefs);
     let plantIdx = 0;
@@ -750,8 +751,13 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         if (plant) {
           this.tmpQ.setFromAxisAngle(up, rnd() * Math.PI * 2);
           if (f.kind === 'kelp') {
-            this.tmpS.set(sc, sc * (0.8 + 0.5 * rnd()), sc);
+            // High and Ultra: kelp holdfast on rock grows tall and golden (reefLook.ts kelpLook).
+            const look = kelpLook(full && reliefNoise(ox, oy) < -0.35);
+            this.tmpS.set(sc, sc * (0.8 + 0.5 * rnd()) * look.scale, sc);
             this.tmpC.setHSL(0.14 + 0.1 * rnd(), 0.45 + 0.2 * rnd(), 0.3 + 0.1 * rnd());
+            this.tmpC.r *= look.rgb[0];
+            this.tmpC.g *= look.rgb[1];
+            this.tmpC.b *= look.rgb[2];
           } else {
             this.tmpS.set(sc * 2, sc * (0.2 + 0.14 * rnd()), sc * 2);
             this.tmpC.setHSL(0.24 + 0.1 * rnd(), 0.55, 0.38 + 0.1 * rnd());
