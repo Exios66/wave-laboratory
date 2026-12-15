@@ -121,6 +121,25 @@ describe('box detail', () => {
     expect(resolveIfdefs(sh.fragmentShader, new Set(), NAMES)).not.toContain(FOOT);
   });
 
+  it('adds finer detail only with the Cinematic define', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyBoxDetail(mat, { grime: 1, rust: 1 });
+    const frag = compiled(mat).fragmentShader;
+    const detail = resolveIfdefs(frag, new Set(['SHIP_DETAIL']), NAMES);
+    const cine = resolveIfdefs(frag, new Set(['SHIP_DETAIL', 'SHIP_CINEMATIC']), NAMES);
+    const plain = resolveIfdefs(frag, new Set(), NAMES);
+    expect(cine).not.toBe(detail);
+    // The bevel fades out a third later as a pixel grows.
+    expect(detail).toContain('1.5 * fwidth');
+    expect(cine).toContain('1.0 * fwidth');
+    expect(cine).not.toContain('1.5 * fwidth');
+    // Wear gains a second, finer octave of noise.
+    const FINE = 'wNoise(wp * 23.0)';
+    expect(cine).toContain(FINE);
+    expect(detail).not.toContain(FINE);
+    expect(plain).toBe(resolveIfdefs(THREE.ShaderLib.standard.fragmentShader, new Set(), NAMES));
+  });
+
   it('ignores materials it did not patch', () => {
     const mat = new THREE.MeshStandardMaterial();
     const v0 = mat.version;

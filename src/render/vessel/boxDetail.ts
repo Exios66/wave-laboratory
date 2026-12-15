@@ -76,7 +76,7 @@ void boxEdge(out float edgeDist, out int across) {
 #endif`;
 
 /**
- * Worn paint, and the foot of deckhouse walls darkened by up to 35% where they meet the deck
+ * Worn paint (with Cinematic, a finer octave chips the worn edges), and the foot of deckhouse walls darkened by up to 35% where they meet the deck
  * (containers already carry a darker foot in their painted texture). Grime darkens the lowest 0.8 m of each wall; rust weeps in streaks of uneven
  * length (up to 2 m) from the top edge of walls; within 6 cm of any edge the paint is worn,
  * rust-tinted on rusting types and paler on clean ones. All of it scales with the type's
@@ -97,7 +97,13 @@ const FRAG_WEAR = `
   float streak = smoothstep(0.55, 0.85, wNoise(vec2(across * 1.9, 3.7)));
   float reach = 0.3 + 1.7 * wNoise(vec2(across * 0.7, 9.1));
   float rust = uBoxWear.y * streak * (1.0 - smoothstep(0.0, reach, fromTop)) * wall;
-  float worn = (1.0 - smoothstep(0.0, 0.06, wE)) * smoothstep(0.35, 0.65, wNoise(wp * 9.0));
+  float wornN = wNoise(wp * 9.0);
+  #ifdef SHIP_CINEMATIC
+  // A second, finer octave chips the worn edges; it fades out before its cells shrink to a pixel.
+  float fineCells = 23.0 * max(fwidth(wp.x), fwidth(wp.y));
+  wornN = mix(wornN, wNoise(wp * 23.0), 0.35 * (1.0 - smoothstep(0.25, 0.75, fineCells)));
+  #endif
+  float worn = (1.0 - smoothstep(0.0, 0.06, wE)) * smoothstep(0.35, 0.65, wornN);
   boxRust = max(rust, worn * uBoxWear.y);
   // Contact darkening: light reaches the foot of a wall from half the sky at most.
   diffuseColor.rgb *= 1.0 - uBoxFoot * 0.35 * (1.0 - smoothstep(0.0, 0.8, footH)) * wall;
