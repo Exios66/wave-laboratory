@@ -427,6 +427,8 @@ export class LabRenderer implements LabRendererApi {
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
+    events: { rainbow: 0, meteor: false, spout: false },
+    seabedLife: 0,
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -1843,6 +1845,10 @@ export class LabRenderer implements LabRendererApi {
     this.stats.taa = this.post.taaRunning;
     this.stats.lens = this.post.lensRunning;
     this.stats.shafts = this.post.shaftsRunning;
+    this.stats.events.rainbow = this.curtains.bowStrength;
+    this.stats.events.meteor = this.meteors.active;
+    this.stats.events.spout = this.spout.active;
+    this.stats.seabedLife = this.underwaterScenery.lifeCount;
     this.gpuTimer.end();
     this.stats.gpuMs = this.gpuTimer.ms;
     this.stats.gpuPasses = this.gpuTimer.passes;

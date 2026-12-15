@@ -19,11 +19,11 @@ Wave Laboratory populates the horizon and underwater column with deterministic, 
 
 | Tier   | Resolved from                 | Max Traffic Hulls (`TRAFFIC_BUDGET`) | Max Structure Cells (`STRUCTURE_BUDGET`) | Max Underwater Draw Calls (`UNDERWATER_BUDGET`) |
 | ------ | ----------------------------- | ------------------------------------ | ---------------------------------------- | ----------------------------------------------- |
-| `full` | Quality `high` / `ultra`      | 12                                   | 3                                        | 6                                               |
+| `full` | Quality `high` / `ultra`      | 12                                   | 3                                        | 7                                               |
 | `mid`  | Quality `medium` (phones)     | 8                                    | 2                                        | 3                                               |
 | `lite` | Quality `low` or software GPU | 4                                    | 0                                        | 1                                               |
 
-Underwater draws: full = seabed, plants, coral/rock, wrecks, particles, and the god-ray shafts (one draw in the absorption pass); mid = seabed, plants, coral/rock; lite = seabed. In blue water the floor layers go: every tier draws the particles, and the full tier also draws the shafts (2 draws on full, 1 on mid and lite). Surfaced cost is 0.
+Underwater draws: full = seabed, plants, coral/rock, wrecks, seabed life, particles, and the god-ray shafts (one draw in the absorption pass); mid = seabed, plants, coral/rock; lite = seabed. In blue water the floor layers go: every tier draws the particles, and the full tier also draws the shafts (2 draws on full, 1 on mid and lite). Surfaced cost is 0.
 
 Submerged extras by quality (`underwaterExtras` in `render/underwater/hullShadow.ts`; all off when surfaced):
 
@@ -56,6 +56,20 @@ Ships close up follow the same settings (`render/vessel/shipDetail.ts`; Low and 
 The dressed cargo ship (stepped accommodation with walkways and galleries, bridge wings, a banded funnel, lifeboats on davits, deck gear, lashing walkways and anchors) adds 9 draw calls on High and up; no other ship type adds any. The ship AO pass costs one vessel depth prepass and one SAO pass on Ultra, and does not run under water.
 
 Island reefs: when `islands` is on and the sea is deep, `reefsNear` turns each island into a `ReefSource`; `floorDepthAt(x, y, envDepth, reefs)` gives a 1.5 to 4 m lagoon floor, then a 1:8 shelf (60 m deep roughly 430 m past the lagoon edge, influence ends at 600 m). The floor, plants, coral, rocks and wrecks draw only where that floor exists (`floorModeAt`); the camera clamp over a reef is `maxCameraDepthAt`. Far from every island, or with islands off, ordinary deep water is blue water with no floor (draws: particles, plus the shafts on full). The one exception is the home reef below, which stays visible with islands off. Islands start at least 450 m from the origin, so the default start gets its own **home reef** (`HOME_REEF`): a submerged seamount centred on the origin with an 8 to 14 m crest (radius 250 m) and flanks shelving at 1:6 into blue water by about 800 m, dressed with the same kelp, coral, rocks and the Flight 19 Avenger. It is scenery only: no island above water, so islands, traffic and navigation clear zones ignore it, and physics keeps `env.depth` (the wave field and hull hydrostatics never see it). It follows the `underwater` toggle and is independent of the `islands` toggle.
+
+Seabed life (`render/underwater/seabedLife.ts`, full tier only): starfish, sea urchins, sea cucumbers, anemones and crabs on every floor in reach (shelves, island lagoons, the home reef), none in blue water or below 60 m. Placement is an 11 m hash grid (about one creature per 30 m² on a reef) standing each creature on the seabed as drawn, with more urchins and anemones on a reef than on open sand. They are drawn about twice life size, like the plants, so they read from the Underwater camera; up to `LIFE_CAP` (900) creatures within 70 m are merged into one vertex-coloured mesh, rebuilt as the camera moves 10 m. Anemone tentacles sway and crabs scuttle a metre or two and stop, both closed-form in wall time in the vertex shader. One draw call.
+
+### Chance events in the sky
+
+Each is a pure function of a fixed seed and the clock, so the same moment always shows the same event, and each costs nothing while absent (`RendererStats.events` reports them):
+
+| Event          | Module                                           | When                                                                                                                                | Tiers         | Draw calls                     |
+| -------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------ |
+| Rainbow        | `render/sky/rainbow.ts`                          | Rain over 2 mm/h and the sun 0°–42° up; fades under cloud from 0.6 to 0.85 cover. Two extra curtains stand at the bow's feet        | Medium and up | none (on the rain curtains)    |
+| Shooting stars | `render/sky/meteors.ts`, `meteorLayer.ts`        | Sun 10° down, cloud under 0.4, visibility from 10 km; about one every 40 s, more before dawn; 1 in 12 a fireball with a green train | Medium and up | 1 while a meteor is in the sky |
+| Waterspout     | `render/sky/waterspout.ts`, `waterspoutLayer.ts` | A squall over 0.3 with rain over 4 mm/h and cloud over 0.6; half of the 10-minute slots hold one, 2–5 minutes long, 1.5–4 km away   | High and up   | 1 while standing               |
+
+Meteors and waterspouts are hidden while the camera is under water.
 
 Each cap lives in the module that enforces it (`render/scenery/traffic.ts`, `render/underwater/scenery.ts`).
 
