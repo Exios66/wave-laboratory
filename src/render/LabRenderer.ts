@@ -74,7 +74,7 @@ import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
 import { spoutGate } from './sky/waterspout';
-import { easeGlow, glowNightTarget } from './underwater/glowNight';
+import { GlowNightState } from './underwater/glowNight';
 import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
@@ -679,8 +679,9 @@ export class LabRenderer implements LabRendererApi {
     last: NaN,
     sampledAt: -Infinity,
     squallAt: null as number | null,
-    primed: false,
   };
+  /** The glow as shown: each night decided once, eased, and never brighter than the dark. */
+  private readonly glowState = new GlowNightState();
   private lastRenderAt = 0;
   private readonly vesselPositions: THREE.Vector3[] = [];
   /** Map-chosen point the orbit camera glides to (Three.js axes), or null to follow the fleet. */
@@ -2232,19 +2233,21 @@ export class LabRenderer implements LabRendererApi {
       g.sampledAt = clock;
       if (squall >= 0.3) g.squallAt = clock;
     }
-    const target = glowNightTarget({
-      clockHours: clock,
-      // The sky's daylight (0 once the sun is 9° down), not the light level with its moonlight
-      // floor: that floor would hold every glow night at a third of its strength.
-      daylight: this.lightState?.daylight ?? this.daylight,
-      cloud,
-      windSpeed: wind,
-      stormHoursAgo: g.squallAt === null ? null : clock - g.squallAt,
-      seed: GLOW_NIGHT_SEED,
-    });
-    // A page that opens on a glow night starts lit; after that the glow fades in and out.
-    this.glowNight = g.primed ? easeGlow(this.glowNight, target, this.wallDt) : target;
-    g.primed = true;
+    // Each night is decided once; a page that opens on a glow night starts lit; after that the
+    // glow fades in and out over about a minute, but never outlasts the dark at dawn.
+    this.glowNight = this.glowState.step(
+      {
+        clockHours: clock,
+        // The sky's daylight (0 once the sun is 9° down), not the light level with its moonlight
+        // floor: that floor would hold every glow night at a third of its strength.
+        daylight: this.lightState?.daylight ?? this.daylight,
+        cloud,
+        windSpeed: wind,
+        stormHoursAgo: g.squallAt === null ? null : clock - g.squallAt,
+        seed: GLOW_NIGHT_SEED,
+      },
+      this.wallDt,
+    );
     // High and Ultra: the wakes and crests glow too (from above).
     this.ocean.uniforms.uBloomSea!.value = seaGlow(this.quality, this.glowNight);
   }

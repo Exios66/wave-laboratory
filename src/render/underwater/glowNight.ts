@@ -64,3 +64,37 @@ export function easeGlow(current: number, target: number, dt: number): number {
   const step = Number.isFinite(dt) && dt > 0 ? dt / FADE_S : 0;
   return from + Math.min(step, Math.max(-step, goal - from));
 }
+
+/** What `GlowNightState.step` reads each frame (as for `glowNightTarget`). */
+export type GlowNightInput = Parameters<typeof glowNightTarget>[0];
+
+/**
+ * The glow as shown, frame by frame. Each night is decided once, the first time it is dark
+ * (so a lapsing squall memory or a gust cannot switch it off mid-night); the shown value eases
+ * toward its target over about a minute but never exceeds the current darkness, so dawn follows
+ * the clock at any clock rate. The first step starts at the target (a page opened mid-night).
+ */
+export class GlowNightState {
+  shown = 0;
+  private night = Number.NaN;
+  private glows = false;
+  private primed = false;
+
+  step(i: GlowNightInput, dt: number): number {
+    const dark = Number.isFinite(i.clockHours)
+      ? 1 - smooth(0, 0.35, Number.isFinite(i.daylight) ? i.daylight : 1)
+      : 0;
+    const clear = 1 - smooth(0.15, 0.3, Number.isFinite(i.cloud) ? i.cloud : 1);
+    const night = Number.isFinite(i.clockHours) ? nightNumber(i.clockHours) : Number.NaN;
+    if (night !== this.night && dark > 0) {
+      this.night = night;
+      const chance = glowNightChance(i.windSpeed < CALM_WIND, i.stormHoursAgo);
+      this.glows = isGlowNight(night, i.seed, chance);
+    }
+    const target = night === this.night && this.glows ? dark * clear : 0;
+    const eased = this.primed ? easeGlow(this.shown, target, dt) : target;
+    this.primed = true;
+    this.shown = Math.min(eased, dark);
+    return this.shown;
+  }
+}
