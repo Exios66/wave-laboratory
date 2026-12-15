@@ -1317,6 +1317,9 @@ export class LabRenderer implements LabRendererApi {
     this.spout.update({
       t,
       dt,
+      // Weather without squalls (Calm, say) dissolves a standing spout in seconds, paused or not.
+      squalls: wf?.weather.squalls.enabled === true,
+      wallDt: this.wallDt,
       gateAt: (x, z) =>
         wf ? spoutGate(wf.squall(x, -z, t), wf.rainAt(x, -z, t), wf.cloudAt(x, -z, t)) : 0,
       windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),

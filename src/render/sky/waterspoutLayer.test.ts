@@ -77,6 +77,18 @@ describe('WaterspoutLayer', () => {
     expect(layer.active).toBe(false);
   });
 
+  it('dissolves within seconds when the weather no longer brings squalls, even while paused', () => {
+    const layer = new WaterspoutLayer();
+    layer.update({ ...base, tier: 'full', dt: 10 });
+    expect(layer.gate).toBe(1);
+    // Switched to Calm, paused: no sim time passes, but the screen keeps its wall clock.
+    const calm = { ...base, tier: 'full' as const, gateAt: () => 0, squalls: false, dt: 0 };
+    layer.update({ ...calm, wallDt: 3 });
+    expect(layer.active).toBe(true);
+    layer.update({ ...calm, wallDt: 3 });
+    expect(layer.active).toBe(false);
+  });
+
   it('reads as a dark rope against the sky beneath a squall, at most a little see-through', () => {
     // Behind it the overcast under a squall is about 0.35 (linear); a funnel as light as that
     // vanished in the browser. In full daylight it is a dark grey and nearly opaque at its edges.

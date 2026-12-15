@@ -39,7 +39,7 @@ export function spoutGate(squall: number, rainMmH: number, cloud: number): numbe
 }
 
 /** The gate opens over about 5 s and closes over about 90 s, so a formed spout outlives its squall. */
-const GATE_OPEN_S = 5;
+export const GATE_OPEN_S = 5;
 const GATE_CLOSE_S = 90;
 
 /**
@@ -47,12 +47,18 @@ const GATE_CLOSE_S = 90;
  * finite, positive time (the renderer's first frame has no previous frame to measure from) leaves
  * the gate where it is, a gate that is not a number restarts from closed and a target that is not
  * a number counts as calm: a NaN would never close again and would reach the spout's opacity.
+ * `closeS` [s] is how long a full gate takes to close (90 s for a squall passing on).
  */
-export function easeSpoutGate(eased: number, target: number, dt: number): number {
+export function easeSpoutGate(
+  eased: number,
+  target: number,
+  dt: number,
+  closeS: number = GATE_CLOSE_S,
+): number {
   const from = Number.isFinite(eased) ? eased : 0;
   const goal = Number.isFinite(target) ? target : 0;
   const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  const rate = goal > from ? 1 / GATE_OPEN_S : 1 / GATE_CLOSE_S;
+  const rate = goal > from ? 1 / GATE_OPEN_S : 1 / closeS;
   return from + Math.min(rate * step, Math.max(-rate * step, goal - from));
 }
 

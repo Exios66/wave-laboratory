@@ -10,13 +10,21 @@
  */
 import * as THREE from 'three';
 import type { SceneryTier } from '../scenery/types';
-import { easeSpoutGate, spoutAt, spoutPhase } from './waterspout';
+import { easeSpoutGate, GATE_OPEN_S, spoutAt, spoutPhase } from './waterspout';
 
 export interface WaterspoutInput {
   /** Sim time [s]. */
   t: number;
   /** Frame time [s]; a step that is not a finite positive time holds the gate where it is. */
   dt: number;
+  /**
+   * The weather can bring squalls (false after switching to one without, such as Calm): a
+   * standing spout then dissolves over {@link GATE_OPEN_S} on `wallDt`, paused or not, instead of
+   * outliving a squall that has passed. Leave it out for weather with squalls.
+   */
+  squalls?: boolean;
+  /** Wall-clock frame time [s], which runs while paused; used only when `squalls` is false. */
+  wallDt?: number;
   /** spoutGate() for the weather at a point of the sea (Three x and z [m]), 0–1. */
   gateAt: (x: number, z: number) => number;
   /** Compass bearing the wind blows FROM [rad]. */
@@ -107,7 +115,7 @@ export class WaterspoutLayer {
   /** The spout the anchor belongs to (its start time), and where it formed. */
   private anchorStart = Number.NaN;
   private readonly anchor = new THREE.Vector3();
-  /** The gate at the spout, eased: open over 5 s, closed over 90 s (see easeSpoutGate). */
+  /** The gate at the spout, eased: open over 5 s, closed over 90 s, or 5 s once squalls are off. */
   private eased = 0;
 
   constructor() {
@@ -175,7 +183,10 @@ export class WaterspoutLayer {
       );
       target = input.gateAt(this.object.position.x, this.object.position.z);
     }
-    this.eased = easeSpoutGate(this.eased, target, input.dt);
+    this.eased =
+      input.squalls === false
+        ? easeSpoutGate(this.eased, 0, input.wallDt ?? input.dt, GATE_OPEN_S)
+        : easeSpoutGate(this.eased, target, input.dt);
     // `!(gate > 0)` also turns away a gate that is not a number.
     if (!s || phase <= 0 || input.tier !== 'full' || !(this.eased > 0)) return;
     this.object.scale.set(1, CLOUD_BASE, 1);
