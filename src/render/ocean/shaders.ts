@@ -1168,6 +1168,9 @@ vec2 rainRipples(vec2 p, float rate) {
 // transmittance, so the window is rippled by the waves; beyond it the ray is totally internally
 // reflected and shows the water's own colour. Foam occludes the sky, so it reads dark.
 #ifdef HERO_WATER
+// Glow nights (heroWater.ts seaGlow): dinoflagellates flash where the water is disturbed.
+uniform float uBloomSea;
+const vec3 SEA_GLOW_CYAN = vec3(0.25, 0.9, 1.0);
 uniform float uStars;
 uniform mat3 uCelestial;
 uniform vec3 uGalPole;
@@ -1731,6 +1734,10 @@ void main() {
       srgbToLinear(vec3(0.993, 0.906, 0.145)));
   }
 
+#ifdef HERO_WATER
+  // Glow nights: wakes, breaking crests and foam flash cyan-white and the sea body glows faintly.
+  col += uBloomSea * (0.02 * SEA_GLOW_CYAN + 0.6 * foam * mix(SEA_GLOW_CYAN, vec3(1.0), 0.5));
+#endif
   // From below the sea is its own medium: shade the underside and leave the fog to the
   // absorption pass (or the scene fog on the fallback path).
   if (uUnderwater > 0.5) {

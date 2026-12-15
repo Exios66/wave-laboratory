@@ -7,6 +7,7 @@ import {
   heroDefinesInProgram,
   oceanDefines,
   sameDefines,
+  seaGlow,
   sparkleGain,
 } from './heroWater';
 import { resolveIfdefs } from './glslPreprocess';
@@ -212,5 +213,24 @@ describe('the night sky from below', () => {
       expect(ocean[k], k).toBeDefined();
       expect(ocean[k]).toBe(sky.uniforms[k]);
     }
+  });
+});
+
+describe('the glowing sea from above', () => {
+  it('lights the foam and the sea body with uBloomSea on High and Ultra only', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    expect(hero).toContain('uniform float uBloomSea;');
+    expect(hero).toMatch(/col \+= uBloomSea \* \(0\.02 \* SEA_GLOW_CYAN \+ 0\.6 \* foam \* /);
+    expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uBloomSea');
+  });
+
+  it('is zero unless a glow night is on, and below High', () => {
+    expect(seaGlow('ultra', 0)).toBe(0);
+    expect(seaGlow('high', 0)).toBe(0);
+    expect(seaGlow('high', 0.8)).toBeCloseTo(0.8, 6);
+    expect(seaGlow('ultra', 1)).toBe(1);
+    expect(seaGlow('medium', 1)).toBe(0);
+    expect(seaGlow('low', 1)).toBe(0);
+    expect(seaGlow('ultra', NaN)).toBe(0);
   });
 });

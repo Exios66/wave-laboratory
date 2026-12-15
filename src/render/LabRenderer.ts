@@ -52,6 +52,7 @@ import {
   heroDefinesInProgram,
   oceanDefines,
   sameDefines,
+  seaGlow,
 } from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
@@ -2233,6 +2234,8 @@ export class LabRenderer implements LabRendererApi {
       seed: GLOW_NIGHT_SEED,
     });
     this.glowNight = easeGlow(this.glowNight, target, this.wallDt);
+    // High and Ultra: the wakes and crests glow too (from above).
+    this.ocean.uniforms.uBloomSea!.value = seaGlow(this.quality, this.glowNight);
   }
 
   /** Advance the wall clock the scenery runs on (before the camera, which may ride a plane). */
