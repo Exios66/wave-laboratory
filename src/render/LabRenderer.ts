@@ -69,6 +69,7 @@ import {
 } from './rideCamera';
 import { SailorLayer } from './scenery/sailors';
 import { SurfRingLayer } from './scenery/surfRings';
+import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
 import {
   lensDropletRate,
@@ -472,6 +473,7 @@ export class LabRenderer implements LabRendererApi {
   /** Foam around the rocks and buoys the two layers above put in the sea; updated after them. */
   private readonly surf = new SurfRingLayer([this.islands, this.traffic]);
   private readonly curtains = new RainCurtainLayer();
+  private readonly meteors = new MeteorLayer();
   /** Drops on the camera lens in rain and spray (see `stepDroplets`). */
   private readonly lensState: { drops: Droplet[]; carry: number } = { drops: [], carry: 0 };
   private readonly layers: SceneryLayer[] = [
@@ -809,6 +811,7 @@ export class LabRenderer implements LabRendererApi {
     });
     for (const layer of this.layers) this.scene.add(layer.object);
     this.scene.add(this.curtains.object);
+    this.scene.add(this.meteors.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -1246,6 +1249,20 @@ export class LabRenderer implements LabRendererApi {
       sunDir: this.lightState && !this.lightState.lightIsMoon ? this.lightState.sunDir : null,
       cloud,
     });
+    // Shooting stars on a clear night (Medium and up), in wall-clock time like the lens drops.
+    const sunY = this.lightState?.sunDir.y ?? 1;
+    this.meteors.update({
+      wallT: this.wallT,
+      hours: this.lightState?.timeOfDay ?? 12,
+      sunElevationDeg: THREE.MathUtils.radToDeg(Math.asin(Math.min(1, Math.max(-1, sunY)))),
+      cloud,
+      visibilityKm: visibility / 1000,
+      tier,
+      camera: this.camera,
+      heightPx: size.y,
+    });
+    // Seen from under the water the sky is a bright window, not a starfield.
+    if (this.underwater) this.meteors.object.visible = false;
     // Spindrift blown off the crests reaches a camera near the sea in a gale.
     const spray = lensSprayRate(wind, cam.y - this.surfaceNow);
     const rate = this.underwater || tier === 'lite' ? 0 : lensDropletRate(rain, spray, this.mode);
@@ -2314,6 +2331,8 @@ export class LabRenderer implements LabRendererApi {
     }
     this.scene.remove(this.curtains.object);
     this.curtains.dispose();
+    this.scene.remove(this.meteors.object);
+    this.meteors.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
