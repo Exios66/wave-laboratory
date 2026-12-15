@@ -38,6 +38,23 @@ export function spoutGate(squall: number, rainMmH: number, cloud: number): numbe
   return smoothstep(0.3, 0.6, squall) * smoothstep(4, 6, rainMmH) * smoothstep(0.6, 0.75, cloud);
 }
 
+/** The gate opens over about 5 s and closes over about 90 s, so a formed spout outlives its squall. */
+const GATE_OPEN_S = 5;
+const GATE_CLOSE_S = 90;
+
+/**
+ * One step of the eased gate from `eased` toward `target` over `dt` [s]. A step that is not a
+ * finite, positive time (the renderer's first frame has no previous frame to measure from) leaves
+ * the gate where it is, and a gate that is not a number restarts from closed: a NaN would never
+ * close again and would reach the spout's opacity.
+ */
+export function easeSpoutGate(eased: number, target: number, dt: number): number {
+  const from = Number.isFinite(eased) ? eased : 0;
+  const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+  const rate = target > from ? 1 / GATE_OPEN_S : 1 / GATE_CLOSE_S;
+  return from + Math.min(rate * step, Math.max(-rate * step, target - from));
+}
+
 /** The spout standing at sim time `t` [s], or null. */
 export function spoutAt(seed: number, t: number): Spout | null {
   const slot = Math.floor(t / SPOUT_SLOT_S);

@@ -139,7 +139,8 @@ export class WaterspoutLayer {
 
   update(input: WaterspoutInput): void {
     this.object.visible = false;
-    if (input.tier !== 'full' || input.gate <= 0) return;
+    // `!(gate > 0)` also turns away a gate that is not a number.
+    if (input.tier !== 'full' || !(input.gate > 0)) return;
     const s = spoutAt(this.seed, input.t);
     if (!s) return;
     const phase = spoutPhase(s, input.t);

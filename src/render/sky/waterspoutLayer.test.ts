@@ -42,6 +42,11 @@ describe('WaterspoutLayer', () => {
     expect(mesh!.visible).toBe(true);
   });
 
+  it('draws nothing for a gate that is not a number', () => {
+    layer.update({ ...base, tier: 'full', gate: Number.NaN });
+    expect(layer.active).toBe(false);
+  });
+
   it('stands on the sea and reaches the cloud base', () => {
     const [mesh] = meshes(layer);
     layer.update({ ...base, tier: 'full' });

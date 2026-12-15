@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SPOUT_SLOT_S, spoutAt, spoutGate, spoutPhase } from './waterspout';
+import { SPOUT_SLOT_S, easeSpoutGate, spoutAt, spoutGate, spoutPhase } from './waterspout';
 
 describe('waterspout gate', () => {
   it('needs a squall, heavy rain and a heavy overcast', () => {
@@ -7,6 +7,22 @@ describe('waterspout gate', () => {
     expect(spoutGate(0.8, 4, 0.8)).toBe(0);
     expect(spoutGate(0.8, 10, 0.6)).toBe(0);
     expect(spoutGate(0.8, 10, 0.8)).toBe(1);
+  });
+
+  it('opens over about 5 s and closes over about 90 s', () => {
+    expect(easeSpoutGate(0, 1, 1)).toBeCloseTo(0.2, 6);
+    expect(easeSpoutGate(1, 0, 1)).toBeCloseTo(1 - 1 / 90, 6);
+    expect(easeSpoutGate(0.95, 1, 1)).toBe(1);
+  });
+
+  it('stays a number through a first frame with no time step', () => {
+    // The renderer's first frame has no previous frame, so its time step is NaN (or infinite
+    // after a long pause). A NaN gate would never close again and paint NaN into the frame.
+    for (const dt of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1]) {
+      expect(easeSpoutGate(0, 0, dt)).toBe(0);
+      expect(easeSpoutGate(0.4, 1, dt)).toBe(0.4);
+    }
+    expect(easeSpoutGate(Number.NaN, 0, 1)).toBe(0);
   });
 });
 

@@ -71,7 +71,7 @@ import { SailorLayer } from './scenery/sailors';
 import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
-import { spoutGate } from './sky/waterspout';
+import { easeSpoutGate, spoutGate } from './sky/waterspout';
 import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
@@ -1273,12 +1273,10 @@ export class LabRenderer implements LabRendererApi {
     if (this.underwater) this.meteors.object.visible = false;
     // A waterspout under a squall (High and up). The gate opens over about 5 s; once a spout has
     // formed it outlives the passing squall front by a minute or two rather than vanishing with it.
-    const spoutTarget = spoutGate(this.windSample.squall, rain, cloud);
-    const spoutRate = spoutTarget > this.spoutGateEased ? 1 / 5 : 1 / 90;
-    this.spoutGateEased += THREE.MathUtils.clamp(
-      spoutTarget - this.spoutGateEased,
-      -spoutRate * dt,
-      spoutRate * dt,
+    this.spoutGateEased = easeSpoutGate(
+      this.spoutGateEased,
+      spoutGate(this.windSample.squall, rain, cloud),
+      dt,
     );
     this.spout.update({
       t,
