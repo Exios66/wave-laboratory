@@ -112,7 +112,13 @@ import {
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { applyBoxDetail, setBoxFrame, setShipDetail } from './vessel/boxDetail';
-import { bevelRadius, shipAoMode, shipDetailOn } from './vessel/shipDetail';
+import {
+  bevelRadius,
+  MAX_SHADOW_SPAN,
+  shadowSpan,
+  shipAoMode,
+  shipDetailOn,
+} from './vessel/shipDetail';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   godRaySteps,
@@ -254,8 +260,6 @@ const BUDGET: Record<
 /** mistPuffs counts per second of a sustained burst (a slam lasts a fraction of one). */
 const MIST_RATE = 3;
 
-/** Width of the square the sun's shadow map covers, centred on the camera's focus [m]. */
-const SHADOW_SPAN = 260;
 /** Distance of the shadow camera from the focus, toward the sun [m]. */
 const SHADOW_DISTANCE = 800;
 
@@ -431,7 +435,7 @@ export class LabRenderer implements LabRendererApi {
     textures: 0,
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
-    ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: SHADOW_SPAN },
+    ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -1856,6 +1860,34 @@ export class LabRenderer implements LabRendererApi {
     if (!u.value || u.value === depth) u.value = depth;
   }
 
+  /**
+   * The shadow map's span this frame (vessel/shipDetail.ts `shadowSpan`): fitted to the vessel
+   * nearest the orbit centre (within 200 m), in 10 m steps so the texel grid holds still while
+   * the camera drifts.
+   */
+  private fitShadowSpan(): number {
+    let nearest: VesselView | null = null;
+    let best = 200 * 200;
+    for (const view of this.vessels.values()) {
+      const p = view.group.position;
+      const d = (p.x - this.orbitCentre.x) ** 2 + (p.z - this.orbitCentre.z) ** 2;
+      if (d < best) {
+        best = d;
+        nearest = view;
+      }
+    }
+    const span = nearest
+      ? shadowSpan(
+          this.camera.position.distanceTo(nearest.group.position),
+          nearest.definition.length,
+          this.cinematic,
+        )
+      : shadowSpan(0, null, this.cinematic);
+    const snapped = Math.min(MAX_SHADOW_SPAN, Math.ceil(span / 10) * 10);
+    this.stats.ship.shadowSpan = snapped;
+    return snapped;
+  }
+
   private updateShadows(): void {
     const size = this.lightTier || this.underwater ? 0 : BUDGET[this.quality].shadow;
     const u = this.ocean.uniforms;
@@ -1897,7 +1929,8 @@ export class LabRenderer implements LabRendererApi {
       });
     }
     const cam = sun.shadow.camera;
-    const half = SHADOW_SPAN / 2;
+    const span = this.fitShadowSpan();
+    const half = span / 2;
     cam.left = -half;
     cam.right = half;
     cam.top = half;
@@ -1908,7 +1941,7 @@ export class LabRenderer implements LabRendererApi {
     const basis = this.shadowBasis.lookAt(dir, this.shadowZero, THREE.Object3D.DEFAULT_UP);
     const focus = this.shadowFocus.copy(this.orbitCentre).setY(0);
     const local = focus.applyMatrix4(this.shadowInv.copy(basis).invert());
-    const texel = SHADOW_SPAN / size;
+    const texel = span / size;
     local.x = Math.round(local.x / texel) * texel;
     local.y = Math.round(local.y / texel) * texel;
     focus.copy(local).applyMatrix4(basis);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bevelRadius, shipAoMode, shipDetailOn } from './shipDetail';
+import { bevelRadius, shadowSpan, shipAoMode, shipDetailOn } from './shipDetail';
 
 describe('ship detail tiers', () => {
   it('turns ship detail on for High and Ultra only', () => {
@@ -25,5 +25,13 @@ describe('ship detail tiers', () => {
     }
     expect(shipAoMode('ultra', false)).toBe('half');
     expect(shipAoMode('ultra', true)).toBe('full');
+  });
+
+  it('fits the sun shadow to the ship near the camera', () => {
+    expect(shadowSpan(400, 118, false)).toBe(260);
+    expect(shadowSpan(30, 118, false)).toBe(158);
+    expect(shadowSpan(30, 118, true)).toBe(138);
+    expect(shadowSpan(5, 8, false)).toBe(48);
+    expect(shadowSpan(30, null, false)).toBe(260);
   });
 });

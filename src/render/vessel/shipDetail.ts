@@ -34,3 +34,22 @@ export function shipAoMode(quality: OceanQuality, cinematic: boolean): ShipAoMod
   if (quality !== 'ultra') return 'off';
   return cinematic ? 'full' : 'half';
 }
+
+/** Widest the sun's shadow map ever spans [m] (the whole near field, seen from afar). */
+export const MAX_SHADOW_SPAN = 260;
+
+/**
+ * Width of the sun's shadow map [m] on High and Ultra. Up close it shrinks to the ship near the
+ * camera with a margin (or three camera distances, if more), so the same map has finer texels
+ * where they are seen; from afar, or with no ship near, it keeps the whole near field.
+ */
+export function shadowSpan(
+  camDistance: number,
+  shipLength: number | null,
+  cinematic: boolean,
+): number {
+  if (shipLength === null) return MAX_SHADOW_SPAN;
+  const fit = shipLength + (cinematic ? 20 : 40);
+  const view = (cinematic ? 2.5 : 3) * camDistance;
+  return Math.min(MAX_SHADOW_SPAN, Math.max(fit, view));
+}
