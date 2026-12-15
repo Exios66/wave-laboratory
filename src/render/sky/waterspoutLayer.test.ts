@@ -77,6 +77,17 @@ describe('WaterspoutLayer', () => {
     expect(layer.active).toBe(false);
   });
 
+  it('reads as a dark rope against the sky beneath a squall, at most a little see-through', () => {
+    // Behind it the overcast under a squall is about 0.35 (linear); a funnel as light as that
+    // vanished in the browser. In full daylight it is a dark grey and nearly opaque at its edges.
+    const layer = new WaterspoutLayer();
+    layer.update({ ...base, tier: 'full', light: 1 });
+    const mat = meshes(layer)[0]!.material as THREE.ShaderMaterial;
+    const c = mat.uniforms.uColor!.value as THREE.Color;
+    expect(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b).toBeLessThan(0.25);
+    expect(mat.uniforms.uAlpha!.value).toBeGreaterThanOrEqual(0.8);
+  });
+
   it('stands on the sea and reaches the cloud base', () => {
     const layer = new WaterspoutLayer();
     const [mesh] = meshes(layer);

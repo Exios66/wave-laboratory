@@ -2,11 +2,11 @@
  * A waterspout under a squall: one open cylinder, shaped in the vertex shader into a slender,
  * gently bending funnel from the cloud base down to the sea, where it flares into a sheath of
  * spray. It reaches down from the cloud as it forms, twists slowly, drifts with the wind from
- * where it formed and thins away as it dissolves. It needs a squall where it stands, not where
- * the camera is: seen from inside the squall's downpour a spout 1.5–4 km off would be lost in the
- * rain, so they are seen, as at sea, from the clearer air ahead of or behind a squall line. Translucent grey-white, densest where the eye
- * looks through the most of its wall, and fogged like the rest of the distance. Visual only; High
- * and up.
+ * where it formed and thins away as it dissolves. A dark grey rope against the brighter sky
+ * beneath the squall, nearly opaque at its edges, with paler spray at its foot; fogged like the
+ * rest of the distance. It needs a squall where it stands, not where the camera is: from inside
+ * the squall's downpour a spout 1.5–4 km off would be lost in the rain, so spouts are seen, as at
+ * sea, from the clearer air ahead of or behind a squall line. Visual only; High and up.
  */
 import * as THREE from 'three';
 import type { SceneryTier } from '../scenery/types';
@@ -79,17 +79,18 @@ void main() {
   vec3 v = normalize(cameraPosition - vWorld);
   float facing = abs(dot(normalize(vNormal), v));
   // Seen through more wall at the edges, but soft right at the silhouette.
-  float wall = smoothstep(0.0, 0.3, facing) * (0.45 + 0.55 * (1.0 - facing));
+  float wall = smoothstep(0.0, 0.3, facing) * (0.65 + 0.35 * (1.0 - facing));
   // Spiral bands of denser condensation, wound by the twist.
   float bands = 0.75 + 0.25 * sin(vAngle * 3.0 + vH * 30.0);
-  // Fades into the cloud at the top; the spray sheath is paler and thinner.
+  // Fades into the cloud at the top; the spray sheath at the foot is paler and thinner.
   float top = 1.0 - smoothstep(0.85, 1.0, vH);
   float sheath = 1.0 - smoothstep(0.0, 0.08, vH);
   float a = wall * bands * top * mix(1.0, 0.5, sheath) * uAlpha;
   // While forming it hangs from the cloud: the lower end is still open air.
   a *= smoothstep(1.0 - uReach, 1.0 - uReach + 0.06, vH) + step(0.999, uReach);
   if (a < 0.003) discard;
-  vec3 col = uColor * mix(1.0, 1.35, sheath);
+  // A dark rope against the brighter sky beneath the squall; white-grey spray at the sea.
+  vec3 col = uColor * mix(1.0, 3.5, sheath);
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -117,7 +118,7 @@ export class WaterspoutLayer {
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
         {
-          uColor: { value: new THREE.Color(0.6, 0.62, 0.66) },
+          uColor: { value: new THREE.Color(0.16, 0.17, 0.19) },
           uAlpha: { value: 0 },
           uTime: { value: 0 },
           uTwist: { value: 0.5 },
@@ -183,9 +184,9 @@ export class WaterspoutLayer {
     u.uReach!.value = Math.min(1, age / 0.3);
     u.uTime!.value = input.t - s.start;
     u.uTwist!.value = s.twist;
-    u.uAlpha!.value = 0.55 * phase * Math.min(1, this.eased);
+    u.uAlpha!.value = 0.85 * phase * Math.min(1, this.eased);
     const k = 0.3 + 0.7 * Math.min(1, Math.max(0, input.light));
-    (u.uColor!.value as THREE.Color).setRGB(0.6 * k, 0.62 * k, 0.66 * k);
+    (u.uColor!.value as THREE.Color).setRGB(0.16 * k, 0.17 * k, 0.19 * k);
     this.object.visible = true;
   }
 
