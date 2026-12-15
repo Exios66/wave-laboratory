@@ -5,8 +5,15 @@ import {
   crabOffset,
   LIFE_CAP,
   LIFE_CELL,
+  LIFE_CODE,
+  LIFE_GLSL,
   LIFE_RANGE,
+  LIFE_VERTEX_BUDGET,
   type LifeKind,
+  type LifeSpec,
+  REEF_KINDS,
+  TABLE_MAX_DEPTH,
+  REEF_PALETTES,
   seabedLifeInCell,
   seabedLifeNear,
 } from './seabedLife';
@@ -41,7 +48,11 @@ describe('seabed life placement', () => {
     expect(near.length).toBeGreaterThan(50);
     expect(near.length).toBeLessThanOrEqual(LIFE_CAP);
     const kinds = new Set<LifeKind>(near.map((s) => s.kind));
-    expect([...kinds].sort()).toEqual(['anemone', 'crab', 'cucumber', 'starfish', 'urchin']);
+    for (const k of ['anemone', 'crab', 'cucumber', 'starfish', 'urchin'] as const)
+      expect(kinds.has(k), k).toBe(true);
+    // On High and Ultra the reef itself: fans, sponges, corals and rock.
+    for (const k of ['fan', 'tube', 'brain', 'table', 'softcoral', 'outcrop'] as const)
+      expect(kinds.has(k), k).toBe(true);
     for (const s of near) expect(Math.hypot(s.x, s.y)).toBeLessThanOrEqual(LIFE_RANGE);
   });
 
@@ -142,6 +153,8 @@ describe('seabed life geometry', () => {
     const anim = geo.getAttribute('aAnim') as THREE.BufferAttribute;
     const base = new Map<string, { x: number; z: number; y: number }>();
     for (let i = 0; i < pos.count; i++) {
+      // Outcrops and arches are sunk into the floor on purpose, so they never float on a slope.
+      if (Math.floor(anim.getX(i) + 1e-3) >= LIFE_CODE.outcrop) continue;
       const key = `${anim.getZ(i)},${anim.getW(i)}`;
       const b = base.get(key);
       if (!b || pos.getY(i) < b.y)
@@ -174,14 +187,149 @@ describe('seabed life geometry', () => {
     for (let i = 0; i < pos.count; i++) {
       const kind = Math.floor(anim.getX(i) + 1e-3);
       expect(kind).toBeGreaterThanOrEqual(0);
-      expect(kind).toBeLessThanOrEqual(4);
-      // The anchor is the creature's spot (Three axes: z is −y); its vertices are within 2 m.
+      expect(kind).toBeLessThanOrEqual(LIFE_CODE.arch);
+      // The anchor is the creature's spot (Three axes: z is −y); a creature's vertices are within
+      // 2 m of it, a coral's within 3 m, and rock (sunk up to 1.5 m) within its 6 m reach.
+      const rock = kind >= LIFE_CODE.outcrop;
+      const reach = rock ? 6 : kind > LIFE_CODE.crab ? 3 : 2;
       const ax = anim.getZ(i);
       const az = anim.getW(i);
-      expect(Math.hypot(pos.getX(i) - ax, pos.getZ(i) - az)).toBeLessThan(2);
+      expect(Math.hypot(pos.getX(i) - ax, pos.getZ(i) - az)).toBeLessThan(reach);
       const floor = -depthAt(ax, -az);
-      expect(pos.getY(i)).toBeGreaterThan(floor - 0.2);
-      expect(pos.getY(i)).toBeLessThan(floor + 2);
+      expect(pos.getY(i)).toBeGreaterThan(floor - (rock ? 1.6 : 0.2));
+      expect(pos.getY(i)).toBeLessThan(floor + (rock ? 7 : kind > LIFE_CODE.crab ? 3.2 : 2));
     }
+  });
+});
+
+async function sha256(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const isReefKind = (k: LifeKind) => (REEF_KINDS as readonly LifeKind[]).includes(k);
+
+/** One spec of a kind at the origin of a flat 10 m floor, facing +x, at scale 1. */
+function single(kind: LifeKind, phase = 0.3): THREE.BufferGeometry {
+  const spec: LifeSpec = { kind, x: 0, y: 0, yaw: 0, scale: 1, phase };
+  return buildLifeGeometry([spec], () => 10);
+}
+
+describe('the reef (High and Ultra)', () => {
+  /** Every cell's life over 60 × 60 cells around the home reef: crest, flanks and beyond. */
+  const around: { cx: number; cy: number; life: LifeSpec[] }[] = [];
+  for (let iy = -30; iy < 30; iy++)
+    for (let ix = -30; ix < 30; ix++)
+      around.push({
+        cx: (ix + 0.5) * LIFE_CELL,
+        cy: (iy + 0.5) * LIFE_CELL,
+        life: seabedLifeInCell(ix, iy, DEEP, reefs),
+      });
+  const onReef = (c: { cx: number; cy: number }) => Math.hypot(c.cx, c.cy) <= HOME_REEF.radius;
+  const reefCells = around.filter(
+    (c) => onReef(c) && (floorDepthAt(c.cx, c.cy, DEEP, reefs) ?? 1e9) <= SHELF_MAX_DEPTH,
+  );
+
+  it('grows a reef only on the reef: fans, sponges, brain, table and soft coral', () => {
+    let corals = 0;
+    for (const c of around) {
+      for (const s of c.life) {
+        if (!isReefKind(s.kind) || s.kind === 'outcrop') continue;
+        expect(onReef(c), `${s.kind} at ${s.x}, ${s.y}`).toBe(true);
+        expect(floorDepthAt(s.x, s.y, DEEP, reefs)!).toBeLessThanOrEqual(SHELF_MAX_DEPTH);
+        corals++;
+      }
+    }
+    expect(corals).toBeGreaterThan(reefCells.length);
+    // Blue water: nothing at all.
+    for (let ix = -5; ix < 5; ix++) expect(seabedLifeInCell(ix, 100, DEEP, [])).toEqual([]);
+  });
+
+  it('puts table coral only on the upper reef (floor under 25 m)', () => {
+    let tables = 0;
+    for (const c of around)
+      for (const s of c.life)
+        if (s.kind === 'table') {
+          expect(floorDepthAt(s.x, s.y, DEEP, reefs)!).toBeLessThan(TABLE_MAX_DEPTH);
+          tables++;
+        }
+    expect(tables).toBeGreaterThan(0);
+  });
+
+  it('keeps arches rare and outcrops common', () => {
+    const arches = reefCells.reduce(
+      (n, c) => n + c.life.filter((s) => s.kind === 'arch').length,
+      0,
+    );
+    expect(arches).toBeGreaterThan(0);
+    expect(arches / reefCells.length).toBeLessThanOrEqual(1 / 20);
+    const withOutcrop = reefCells.filter((c) => c.life.some((s) => s.kind === 'outcrop')).length;
+    expect(withOutcrop / reefCells.length).toBeGreaterThanOrEqual(0.2);
+    // On a plain 20 m sandy shelf, an outcrop now and then.
+    let sand = 0;
+    let cells = 0;
+    for (let iy = 0; iy < 30; iy++)
+      for (let ix = 0; ix < 30; ix++) {
+        const life = seabedLifeInCell(ix, iy, 20, []);
+        expect(life.some((s) => isReefKind(s.kind) && s.kind !== 'outcrop')).toBe(false);
+        if (life.some((s) => s.kind === 'outcrop')) sand++;
+        cells++;
+      }
+    expect(sand).toBeGreaterThan(0);
+    expect(sand / cells).toBeLessThan(0.1);
+  });
+
+  it('leaves the existing creatures where they were', async () => {
+    // Snapshot of the base (6723d4d): every cell's creatures over the home reef (40 × 40 cells)
+    // and a 20 m shelf (10 × 10), serialised and hashed.
+    const out: LifeSpec[][] = [];
+    const old = (l: LifeSpec[]) => l.filter((s) => !isReefKind(s.kind));
+    for (let iy = -20; iy < 20; iy++)
+      for (let ix = -20; ix < 20; ix++) out.push(old(seabedLifeInCell(ix, iy, DEEP, reefs)));
+    for (let iy = 0; iy < 10; iy++)
+      for (let ix = 0; ix < 10; ix++) out.push(old(seabedLifeInCell(ix, iy, 20, [])));
+    expect(await sha256(JSON.stringify(out))).toBe(
+      'd85d5936ad013cc3a8f2d5e66c618ce34d4a048715afd5ca98321f131ed9532c',
+    );
+  });
+
+  it('stays within the vertex budget at the cap', () => {
+    const specs = seabedLifeNear(0, 0, 300, DEEP, reefs);
+    expect(specs.length).toBe(LIFE_CAP);
+    const geo = buildLifeGeometry(specs, (x, y) => floorDepthAt(x, y, DEEP, reefs) ?? 0);
+    expect(geo.getAttribute('position').count).toBeLessThanOrEqual(LIFE_VERTEX_BUDGET);
+    geo.dispose();
+  });
+
+  it('sways fans and soft coral, scuttles only crabs', () => {
+    const swayOf = (kind: LifeKind) => {
+      const a = single(kind).getAttribute('aAnim') as THREE.BufferAttribute;
+      let max = 0;
+      for (let i = 0; i < a.count; i++)
+        max = Math.max(max, a.getX(i) - Math.floor(a.getX(i) + 1e-3));
+      return max;
+    };
+    expect(swayOf('fan')).toBeGreaterThan(0);
+    expect(swayOf('softcoral')).toBeGreaterThan(0);
+    for (const k of ['brain', 'table', 'tube', 'outcrop', 'arch'] as const)
+      expect(swayOf(k), k).toBe(0);
+    expect(LIFE_GLSL).toContain('kind > 3.5 && kind < 4.5');
+  });
+
+  it('paints the reef warm against the blue', () => {
+    for (const k of ['fan', 'tube', 'softcoral'] as const) {
+      expect(REEF_PALETTES[k].length).toBeGreaterThan(1);
+      for (const [r, , b] of REEF_PALETTES[k]) expect(r, k).toBeGreaterThan(b);
+    }
+  });
+
+  it('builds a thin fan', () => {
+    const geo = single('fan');
+    geo.computeBoundingBox();
+    const size = geo.boundingBox!.getSize(new THREE.Vector3());
+    // Facing +x: the face spans z (and y); the fan is thin along x.
+    expect(size.x).toBeLessThan(0.15 * size.z);
+    expect(size.z).toBeGreaterThanOrEqual(0.6);
+    expect(size.z).toBeLessThanOrEqual(1.0);
   });
 });
