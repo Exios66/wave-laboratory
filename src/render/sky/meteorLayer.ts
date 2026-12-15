@@ -55,6 +55,7 @@ void main() {
 `;
 
 const FRAG = /* glsl */ `
+#include <common>
 uniform float uHead;
 uniform float uGlow;
 uniform float uTrain;
@@ -71,6 +72,8 @@ void main() {
   float crossed = step(vU, uHead);
   col += vec3(0.35, 0.9, 0.55) * crossed * uTrain;
   gl_FragColor = vec4(col * across * uAlpha, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
