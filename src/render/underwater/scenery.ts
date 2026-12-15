@@ -34,6 +34,7 @@ import {
   floorDepthAt,
   floorModeAt,
   HOME_REEF,
+  homeReefCrest,
   REEF_INFLUENCE,
   type ReefSource,
   refractedSunDirection,
@@ -117,14 +118,15 @@ export function seabedDepthAt(
 
 /**
  * Reefs near world `(x, y)` that can shape the floor in view: the islands' shelves (`islands`) and
- * the submerged home reef under the default start (`home`, on whenever the underwater scenery is).
+ * the submerged home reef under the default start (`home`, on whenever the underwater scenery is),
+ * its crest lowered below the deepest hull in the experiment (`draft` [m], see `homeReefCrest`).
  */
 export function reefsNear(
   x: number,
   y: number,
-  opts: { islands?: boolean; home?: boolean } = {},
+  opts: { islands?: boolean; home?: boolean; draft?: number } = {},
 ): ReefSource[] {
-  const { islands = true, home = true } = opts;
+  const { islands = true, home = true, draft = 0 } = opts;
   const out: ReefSource[] = [];
   if (islands) {
     for (const i of islandsNear(x, y, REEF_INFLUENCE + 200)) {
@@ -135,7 +137,7 @@ export function reefsNear(
     home &&
     Math.hypot(x - HOME_REEF.x, y - HOME_REEF.y) < HOME_REEF.radius + REEF_INFLUENCE + 250
   ) {
-    out.push(HOME_REEF);
+    out.push({ ...HOME_REEF, crest: homeReefCrest(draft) });
   }
   return out;
 }
@@ -415,6 +417,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private reefY = Number.NaN;
   private reefVersion = 0;
   private reefIslands = false;
+  private reefDraft = 0;
 
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpP = new THREE.Vector3();
@@ -556,15 +559,18 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Reefs lift a floor out of deep water: the home reef under the start (always), and each
     // island's shelf (with islands on). Refreshed as the camera moves or the islands toggle.
     const islandsOn = frame.islands === true;
+    const draft = frame.deepestDraft ?? 0;
     if (
       Number.isNaN(this.reefX) ||
       islandsOn !== this.reefIslands ||
+      draft !== this.reefDraft ||
       Math.hypot(worldX - this.reefX, worldY - this.reefY) > 20
     ) {
       this.reefX = worldX;
       this.reefY = worldY;
       this.reefIslands = islandsOn;
-      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn });
+      this.reefDraft = draft;
+      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn, draft });
       this.reefVersion++;
     }
     const reefs = this.reefs;

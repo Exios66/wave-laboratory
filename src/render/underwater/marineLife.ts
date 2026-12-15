@@ -292,6 +292,7 @@ export class MarineLifeLayer implements SceneryLayer {
   /** Water depth and island state the plan was made for (as the underwater scenery sees them). */
   private planDepth = Number.NaN;
   private planIslands = false;
+  private planDraft = 0;
   private reefs: readonly ReefSource[] = [];
   /** Seabed under a fish, from the same depth and reefs as the scenery layer. */
   private readonly seabed = (x: number, y: number): number =>
@@ -404,12 +405,14 @@ export class MarineLifeLayer implements SceneryLayer {
     envDepth: number,
     islands: boolean,
     cinematic: boolean,
+    draft: number,
   ): void {
     const t = tier ?? 'full';
     this.planCinematic = cinematic;
     this.planDepth = envDepth;
     this.planIslands = islands;
-    this.reefs = reefsNear(wx, wy, { islands });
+    this.planDraft = draft;
+    this.reefs = reefsNear(wx, wy, { islands, draft });
     this.gatherSites(wx, wy);
     this.plan = planMarineLife(wx, wy, t, this.sites, cinematic);
     this.planX = wx;
@@ -459,15 +462,17 @@ export class MarineLifeLayer implements SceneryLayer {
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
     const cinematic = frame.cinematic === true;
+    const draft = frame.deepestDraft ?? 0;
     if (
       this.plan === null ||
       tier !== this.planTier ||
       cinematic !== this.planCinematic ||
       envDepth !== this.planDepth ||
       islands !== this.planIslands ||
+      draft !== this.planDraft ||
       Math.hypot(wx - this.planX, wy - this.planY) > REPLAN_DISTANCE
     ) {
-      this.replan(wx, wy, tier, envDepth, islands, cinematic);
+      this.replan(wx, wy, tier, envDepth, islands, cinematic, draft);
     }
 
     // Lit fish on the full tier; the lower tiers keep their Lambert programs.

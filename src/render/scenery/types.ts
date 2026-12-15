@@ -109,6 +109,8 @@ export interface SceneryFrame {
   cameraDepth?: number;
   /** Still-water depth of the experiment [m]: sets the seafloor depth (or blue water when deep). */
   waterDepth?: number;
+  /** Draft [m] of the deepest hull in the experiment: the home reef keeps clear of its keel. */
+  deepestDraft?: number;
   /** Island scenery is on: islands raise reef shelves out of deep water. */
   islands?: boolean;
   /** Current Jerlov water type, for underwater tinting and bioluminescence. */

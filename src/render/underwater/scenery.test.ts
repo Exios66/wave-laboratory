@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
-import { HOME_REEF, HOME_REEF_CREST } from './seafloor';
+import { HOME_REEF, HOME_REEF_CREST, homeReefCrest } from './seafloor';
 import { buildPlantGeometry } from './uwGeometry';
 import { MarineParticles, particleSparkle } from './uwParticles';
 import { backlitGain } from './uwMaterials';
@@ -175,15 +175,41 @@ describe('island reef shelves in deep water', () => {
 });
 
 describe('home reef under the default start', () => {
+  it('lowers the home reef under the deepest hull in the experiment', () => {
+    const shallow = reefsNear(0, 0, { islands: false, draft: 7 }).find(
+      (r) => r.kind === 'seamount',
+    )!;
+    const deep = reefsNear(0, 0, { islands: false, draft: 21 }).find((r) => r.kind === 'seamount')!;
+    expect(shallow.crest).toEqual(homeReefCrest(7));
+    expect(deep.crest![0]).toBeGreaterThanOrEqual(63);
+  });
+
   it('has flora, rocks, coral and the Avenger site on the seamount in the default 4000 m sea', () => {
     const reefs = reefsNear(0, 0, { islands: false });
-    expect(reefs).toContain(HOME_REEF);
+    expect(reefs).toContainEqual({ ...HOME_REEF, crest: HOME_REEF_CREST });
     const near = underwaterFeaturesNear(0, 0, 200, 4000, reefs);
     const kinds = new Set(near.map((f) => f.kind));
     for (const k of ['kelp', 'grass', 'rock', 'coral', 'wreck-avenger'] as const) {
       expect(kinds.has(k)).toBe(true);
     }
     for (const f of near) expect(f.depth).toBeLessThanOrEqual(HOME_REEF_CREST[1] + 3);
+  });
+
+  it('redraws the floor deeper when a deeper-draft ship joins the experiment', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const floorY = () => {
+      const mesh = layer.object.getObjectByName('underwater-seabed') as THREE.Mesh;
+      const p = mesh.geometry.getAttribute('position');
+      let sum = 0;
+      for (let i = 0; i < p.count; i++) sum += p.getY(i);
+      return sum / p.count;
+    };
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: 7 }));
+    const feeder = floorY();
+    expect(feeder).toBeLessThan(-HOME_REEF_CREST[0] + 3);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: 21 }));
+    expect(floorY()).toBeLessThan(feeder - 30);
+    layer.dispose();
   });
 
   it('draws the floor layers at the default start with islands off, within budget', () => {

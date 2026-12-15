@@ -2238,12 +2238,20 @@ export class LabRenderer implements LabRendererApi {
       cameraDepth: this.stats.cameraDepth,
       waterType: this.env?.waterType ?? 'oceanic-ib',
       waterDepth: this.env?.depth,
+      deepestDraft: this.deepestDraft(),
       islands: this.ambience.islands,
       tier: this.sceneryTier,
       cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
     };
     for (const layer of this.layers) layer.update(frame);
+  }
+
+  /** Draft [m] of the deepest hull afloat in the experiment (0 with none): the home reef keeps clear. */
+  private deepestDraft(): number {
+    let draft = 0;
+    for (const view of this.vessels.values()) draft = Math.max(draft, view.definition.draft);
+    return draft;
   }
 
   /** Ship wakes along each hull's track (visual only; see scene/wakes.ts). */
@@ -2907,7 +2915,7 @@ export class LabRenderer implements LabRendererApi {
     const ex = tx + reach * sy;
     const ez = tz + reach * cy;
     const reefs = this.ambience.underwater
-      ? reefsNear(ex, -ez, { islands: this.ambience.islands })
+      ? reefsNear(ex, -ez, { islands: this.ambience.islands, draft: this.deepestDraft() })
       : [];
     this.uwLimit = maxCameraDepthAt(ex, -ez, this.env?.depth ?? 4000, reefs);
     const y = -Math.min(this.uwDepth, this.uwLimit);
