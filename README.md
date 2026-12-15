@@ -7,11 +7,11 @@
 
 # Wave Laboratory
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](tsconfig.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](tsconfig.json)
 [![Three.js / WebGL 2](https://img.shields.io/badge/Three.js-WebGL_2-2DD4BF?style=for-the-badge)](src/render)
 [![Deterministic](https://img.shields.io/badge/sea-deterministic_seed-38BDF8?style=for-the-badge)](docs/PLAN.md)
 
-[![972 tests, unit and validation (Vitest, run locally)](https://img.shields.io/badge/tests-972-informational)](#quickstart)
+[![1125 tests, unit and validation (Vitest)](https://img.shields.io/badge/tests-1125-informational)](#quickstart)
 [![Live demo](https://img.shields.io/badge/demo-live_on_Pages-6C63FF)](https://exios66.github.io/wave-laboratory/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](src/ui)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_22-339933?logo=node.js&logoColor=white)](package.json)
@@ -192,7 +192,7 @@ axe on desktop and phone-sized viewports.
 ## Quickstart
 
 > [!NOTE]
-> **Verified locally:** the suite runs `972 passed (106 files)` on Node 22 with
+> **Verified locally:** the suite runs `1125 passed (121 files)` on Node 22 with
 > `pnpm`; `pnpm dev` serves at [http://localhost:5173](http://localhost:5173)
 > and `pnpm build` produces the Pages build.
 
@@ -217,8 +217,10 @@ pnpm dev          # http://localhost:5173
 | `pnpm deploy:pages`                            | Build the site into `docs/` and commit it (Pages serves `main` / `docs`)           |
 
 > [!TIP]
-> There are no GitHub Actions workflows. Quality checks run locally
-> (`pnpm check`, `pnpm test:e2e`), so a green suite means your machine ran it.
+> GitHub Actions runs `pnpm check` on every pull request and on `main`, and checks each
+> pull request description against the template. Browser tests (`pnpm test:e2e`) run
+> locally. Dependabot proposes updates once a month, minor and patch releases grouped
+> into one pull request.
 
 ## Using the lab
 
