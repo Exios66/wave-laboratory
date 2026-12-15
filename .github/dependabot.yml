@@ -1,0 +1,34 @@
+# Keeps dependencies and workflow actions current without burying the repository in pull
+# requests: one monthly run per ecosystem, minor and patch updates grouped into a single pull
+# request, and only a handful open at once. Major updates arrive one per pull request, since
+# each needs its own look.
+version: 2
+updates:
+  - package-ecosystem: npm # also reads pnpm-lock.yaml
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    groups:
+      # three is still on 0.x, so every minor release can change the API and the look of the
+      # water: it gets its own pull request, checked against screenshots, never a group.
+      three:
+        patterns: [three, '@types/three']
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1; move TypeScript when it catches up.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # Node types follow the oldest Node the project supports ("engines" in package.json).
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']

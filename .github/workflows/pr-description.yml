@@ -12,6 +12,10 @@ permissions:
 
 jobs:
   description:
+    # Dependabot writes its own description (release notes, no screenshots), so its pull requests
+    # skip this check; a skipped job still satisfies a required check. The Check workflow still
+    # runs the full test suite on them.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
