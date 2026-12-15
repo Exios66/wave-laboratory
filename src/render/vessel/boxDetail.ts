@@ -56,6 +56,7 @@ vBoxAxes = normalMatrix;
 const FRAG_DECL = `
 #ifdef SHIP_DETAIL
 uniform vec2 uBoxWear; // (grime, rust) of the vessel type
+uniform float uBoxFoot; // contact darkening at the foot of walls: 1 on deckhouses, 0 on containers
 varying vec3 vBoxLocal;
 varying vec4 vBoxHalf;
 varying mat3 vBoxAxes;
@@ -75,7 +76,8 @@ void boxEdge(out float edgeDist, out int across) {
 #endif`;
 
 /**
- * Worn paint. Grime darkens the lowest 0.8 m of each wall; rust weeps in streaks of uneven
+ * Worn paint, and the foot of deckhouse walls darkened by up to 35% where they meet the deck
+ * (containers already carry a darker foot in their painted texture). Grime darkens the lowest 0.8 m of each wall; rust weeps in streaks of uneven
  * length (up to 2 m) from the top edge of walls; within 6 cm of any edge the paint is worn,
  * rust-tinted on rusting types and paler on clean ones. All of it scales with the type's
  * weathering, so the validation hull and the submarine stay clean.
@@ -97,6 +99,8 @@ const FRAG_WEAR = `
   float rust = uBoxWear.y * streak * (1.0 - smoothstep(0.0, reach, fromTop)) * wall;
   float worn = (1.0 - smoothstep(0.0, 0.06, wE)) * smoothstep(0.35, 0.65, wNoise(wp * 9.0));
   boxRust = max(rust, worn * uBoxWear.y);
+  // Contact darkening: light reaches the foot of a wall from half the sky at most.
+  diffuseColor.rgb *= 1.0 - uBoxFoot * 0.35 * (1.0 - smoothstep(0.0, 0.8, footH)) * wall;
   diffuseColor.rgb *= mix(vec3(1.0), vec3(0.55, 0.6, 0.5), boxGrime * 0.6);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.12, 0.04), boxRust * 0.7);
   diffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb * 1.25 + 0.04, vec3(1.0)),
@@ -140,20 +144,25 @@ const FRAG_NORMAL = `
 
 /**
  * Patch a ship box material. Chains onto whatever patch the material already has (the deckhouse
- * windows). `opts` carries the type's weathering, for the paint wear drawn with the detail.
+ * windows). `opts` carries the type's weathering, for the paint wear drawn with the detail, and
+ * `foot` (0–1) the contact darkening at the foot of walls.
  */
 export function applyBoxDetail(
   mat: THREE.MeshStandardMaterial,
-  opts: { grime: number; rust: number },
+  opts: { grime: number; rust: number; foot?: number },
 ): void {
   const previous = mat.onBeforeCompile;
   const previousKey = mat.customProgramCacheKey;
   mat.userData.boxDetail = true;
-  const uniforms = { uBoxWear: { value: new THREE.Vector2(opts.grime, opts.rust) } };
+  const uniforms = {
+    uBoxWear: { value: new THREE.Vector2(opts.grime, opts.rust) },
+    uBoxFoot: { value: opts.foot ?? 0 },
+  };
   mat.userData.boxDetailUniforms = uniforms;
   mat.onBeforeCompile = (shader, renderer) => {
     previous.call(mat, shader, renderer);
     shader.uniforms.uBoxWear = uniforms.uBoxWear;
+    shader.uniforms.uBoxFoot = uniforms.uBoxFoot;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${VERT_DECL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>${VERT_MAIN}`);

@@ -112,7 +112,7 @@ import {
 import { ModelLibrary } from './scenery/models';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { applyBoxDetail, setBoxFrame, setShipDetail } from './vessel/boxDetail';
-import { bevelRadius, shipDetailOn } from './vessel/shipDetail';
+import { bevelRadius, shipAoMode, shipDetailOn } from './vessel/shipDetail';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   godRaySteps,
@@ -1022,6 +1022,9 @@ export class LabRenderer implements LabRendererApi {
       for (const mat of view.materials) setShipDetail(mat, on, this.cinematic);
     }
     this.stats.ship.detail = on;
+    const ao = this.vessels.size ? shipAoMode(this.quality, this.cinematic) : 'off';
+    this.post.setShipAo(ao);
+    this.stats.ship.ao = ao;
   }
 
   /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
@@ -1495,6 +1498,8 @@ export class LabRenderer implements LabRendererApi {
       maxLength = Math.max(maxLength, definition.length);
     }
     if (!this.userMoved) this.radius = THREE.MathUtils.clamp(maxLength * 2.4, 28, 700);
+    // The ship AO pass only runs while there are ships to darken.
+    this.applyShipDetail();
     const views = [...this.vessels.values()];
     for (const layer of this.layers) layer.setVessels?.(views);
     this.applySelection();
@@ -2385,7 +2390,7 @@ export class LabRenderer implements LabRendererApi {
             mat,
             box.material === 'cargo'
               ? { grime: 0, rust: 0.25 * wear.rust }
-              : { grime: wear.grime, rust: wear.rust },
+              : { grime: wear.grime, rust: wear.rust, foot: 1 },
           );
         }
         if (box.material === 'cargo') {

@@ -25,3 +25,12 @@ export function bevelRadius(material: VisualMaterial, modelled: boolean, yawed: 
   if (material === 'superstructure' || material === 'accent') return 0.04;
   return 0;
 }
+
+/**
+ * Ambient occlusion over the ships above water: Ultra draws it at half size, Ultra with
+ * Cinematic at full size. Lower tiers rely on the foot darkening drawn in the box shader.
+ */
+export function shipAoMode(quality: OceanQuality, cinematic: boolean): ShipAoMode {
+  if (quality !== 'ultra') return 'off';
+  return cinematic ? 'full' : 'half';
+}

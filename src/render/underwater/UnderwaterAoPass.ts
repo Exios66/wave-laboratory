@@ -3,7 +3,7 @@
  * rocks, wrecks and the hull meet the seabed. Under water the light is diffuse from every side,
  * so these creases are where the eye reads depth.
  *
- * SAO-style: at half resolution, 8 taps on a spiral turned per pixel around each point of the
+ * SAO-style: at half resolution (full with `scale: 1`), 8 taps on a spiral turned per pixel around each point of the
  * scene depth, then a 4×4 depth-aware blur so the pattern does not crawl (TAA is off underwater).
  * The result stays in this pass's own target; `UnderwaterPass` multiplies it into the colour
  * before the water fogs the frame. The composer's buffers are left alone (`needsSwap` false), so
@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 
-const DEPTH_GLSL = /* glsl */ `
+export const DEPTH_GLSL = /* glsl */ `
 uniform sampler2D tDepth;
 uniform float uNear;
 uniform float uFar;
@@ -30,7 +30,7 @@ vec3 viewPosAt(vec2 uv) {
   return vec3((uv * 2.0 - 1.0) * uTanHalf * vz, -vz);
 }`;
 
-const VERT = /* glsl */ `
+export const VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = uv;
@@ -130,9 +130,15 @@ export class UnderwaterAoPass extends Pass {
     fragmentShader: BLUR_FRAG,
   });
   private readonly quad = new FullScreenQuad();
+  /** Size of the occlusion targets against the frame: 0.5 (half) or 1 (full). */
+  scale: 0.5 | 1;
 
-  constructor(private readonly camera: THREE.PerspectiveCamera) {
+  constructor(
+    private readonly camera: THREE.PerspectiveCamera,
+    opts: { scale?: 0.5 | 1 } = {},
+  ) {
     super();
+    this.scale = opts.scale ?? 0.5;
     this.needsSwap = false;
     this.enabled = false;
     this.blurMaterial.uniforms.tAo!.value = this.aoTarget.texture;
@@ -148,8 +154,8 @@ export class UnderwaterAoPass extends Pass {
   }
 
   override setSize(width: number, height: number): void {
-    const w = Math.max(1, Math.floor(width / 2));
-    const h = Math.max(1, Math.floor(height / 2));
+    const w = Math.max(1, Math.floor(width * this.scale));
+    const h = Math.max(1, Math.floor(height * this.scale));
     this.aoTarget.setSize(w, h);
     this.blurTarget.setSize(w, h);
     (this.blurMaterial.uniforms.uTexel!.value as THREE.Vector2).set(1 / w, 1 / h);

@@ -105,6 +105,22 @@ describe('box detail', () => {
     expect(detail).toContain('wNoise');
   });
 
+  it('darkens the foot of deckhouse walls only with the define', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyBoxDetail(mat, { grime: 0, rust: 0, foot: 1 });
+    const uniforms = mat.userData.boxDetailUniforms as { uBoxFoot: { value: number } };
+    expect(uniforms.uBoxFoot.value).toBe(1);
+    const cargo = new THREE.MeshStandardMaterial();
+    applyBoxDetail(cargo, { grime: 0, rust: 0 });
+    expect(
+      (cargo.userData.boxDetailUniforms as { uBoxFoot: { value: number } }).uBoxFoot.value,
+    ).toBe(0);
+    const sh = compiled(mat);
+    const FOOT = 'uBoxFoot * 0.35';
+    expect(resolveIfdefs(sh.fragmentShader, new Set(['SHIP_DETAIL']), NAMES)).toContain(FOOT);
+    expect(resolveIfdefs(sh.fragmentShader, new Set(), NAMES)).not.toContain(FOOT);
+  });
+
   it('ignores materials it did not patch', () => {
     const mat = new THREE.MeshStandardMaterial();
     const v0 = mat.version;
