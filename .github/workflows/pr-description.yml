@@ -1,0 +1,27 @@
+name: Pull request description
+
+# Fails when a pull request description does not follow .github/pull_request_template.md:
+# missing sections, no screenshot under Evidence, unticked checklist, AI session links or
+# AI tool footers. Re-runs when the description is edited.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  description:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the description
+        # The body travels as an environment variable, never spliced into the script.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-pr-body.mjs
