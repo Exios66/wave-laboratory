@@ -138,3 +138,21 @@ the vessel definition.
 - The formula for the shadow span, within piece 4's limits.
 - Which shared textures to generate, and their sizes, within the memory limit.
 - How the cargo-ship module tells the renderer which boxes it replaces.
+
+## Corrections found while planning (my calls)
+
+- **Deckhouses and funnels already have modelled rounded edges** on every tier
+  (`RoundedBoxGeometry` in `LabRenderer.buildVessel`). So piece 1's shader bevel covers the
+  containers and the plain boxes too small for a modelled bevel. Deckhouses get edge wear from
+  piece 2 instead.
+- **Piece 3's High contact darkening is drawn in the shader**, at the foot of each deckhouse wall,
+  not in vertex colours. Vertex colours are shared by every tier, so changing them would change
+  Low and Medium.
+- **The Ultra contact-shadow pass turns the post chain on** whenever ships are in the scene.
+  On software GPUs the chain is otherwise off above water, so its cost counts toward the Ultra
+  limit, and the pass moves to Cinematic only if it breaks that limit.
+- **The cargo ship's dressing is a second set of meshes.** It is built the first time the quality
+  reaches High. Low and Medium keep drawing today's meshes, untouched.
+- Boxes turned about the vertical (the carrier's angled deck) get no shader bevel.
+- The stowed anchor that hides while the anchor is down is the starboard one. The chain is drawn
+  from the bow point.
