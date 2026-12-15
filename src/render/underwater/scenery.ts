@@ -628,7 +628,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
 
     // 3. Seabed life (full tier, shelf only), rebuilt as the camera moves.
     this.lifeMesh.visible = draws.life;
-    this.lifeGlowUniform.value = reefGlow(frame.daylight, 0);
+    this.lifeGlowUniform.value = reefGlow(frame.daylight, frame.glowNight ?? 0);
     if (draws.life) {
       const moved = Math.hypot(worldX - this.lifeX, worldY - this.lifeY) > 10;
       const key = `${envDepth}:${this.reefVersion}`;

@@ -204,6 +204,19 @@ describe('home reef under the default start', () => {
     layer.dispose();
   });
 
+  it('glows brighter on a glow night', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight: 1 }),
+    );
+    expect(layer.lifeGlow).toBeCloseTo(2.2, 6);
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 1, glowNight: 1 }),
+    );
+    expect(layer.lifeGlow).toBe(0);
+    layer.dispose();
+  });
+
   it('redraws the floor deeper when a deeper-draft ship joins the experiment', () => {
     const layer = new UnderwaterSceneryLayer();
     const floorY = () => {

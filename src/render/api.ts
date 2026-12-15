@@ -122,6 +122,8 @@ export interface EventStats {
   meteor: boolean;
   /** A waterspout is standing under a squall. */
   spout: boolean;
+  /** Glow-night strength 0–1: the reef glows and the plankton bloom (High and Ultra show it). */
+  glowNight: number;
 }
 
 /** Close-up ship detail (render/vessel/shipDetail.ts). */
