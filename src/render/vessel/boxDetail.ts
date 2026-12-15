@@ -79,8 +79,8 @@ void boxEdge(out float edgeDist, out int across) {
  * Worn paint (with Cinematic, a finer octave chips the worn edges), and the foot of deckhouse walls darkened by up to 35% where they meet the deck
  * (containers already carry a darker foot in their painted texture). Grime darkens the lowest 0.8 m of each wall; rust weeps in streaks of uneven
  * length (up to 2 m) from the top edge of walls; within 6 cm of any edge the paint is worn,
- * rust-tinted on rusting types and paler on clean ones. All of it scales with the type's
- * weathering, so the validation hull and the submarine stay clean.
+ * rust-tinted on rusting types and paler on lightly weathered ones. All of it scales with the
+ * type's weathering, so the validation hull and the submarine stay clean.
  */
 const FRAG_WEAR = `
 #ifdef SHIP_DETAIL
@@ -103,7 +103,9 @@ const FRAG_WEAR = `
   float fineCells = 23.0 * max(fwidth(wp.x), fwidth(wp.y));
   wornN = mix(wornN, wNoise(wp * 23.0), 0.35 * (1.0 - smoothstep(0.25, 0.75, fineCells)));
   #endif
-  float worn = (1.0 - smoothstep(0.0, 0.06, wE)) * smoothstep(0.35, 0.65, wornN);
+  // Clean types (the validation hull, the submarine) carry no wear at all.
+  float boxWeathered = smoothstep(0.0, 0.15, max(uBoxWear.x, uBoxWear.y));
+  float worn = (1.0 - smoothstep(0.0, 0.06, wE)) * smoothstep(0.35, 0.65, wornN) * boxWeathered;
   boxRust = max(rust, worn * uBoxWear.y);
   // Contact darkening: light reaches the foot of a wall from half the sky at most.
   diffuseColor.rgb *= 1.0 - uBoxFoot * 0.35 * (1.0 - smoothstep(0.0, 0.8, footH)) * wall;
@@ -132,11 +134,14 @@ const FRAG_NORMAL = `
   int i1;
   boxEdge(edgeDist, i1);
   float radius = vBoxHalf.w;
+  // Derivatives are taken before the branch: inside control flow that differs between
+  // neighbouring pixels they are undefined.
+  float edgeFw = fwidth(edgeDist);
   if (radius > 0.0 && edgeDist < radius) {
     #ifdef SHIP_CINEMATIC
-    float footprint = 1.0 * fwidth(edgeDist);
+    float footprint = 1.0 * edgeFw;
     #else
-    float footprint = 1.5 * fwidth(edgeDist);
+    float footprint = 1.5 * edgeFw;
     #endif
     float fade = clamp(radius / max(footprint, 1e-5), 0.0, 1.0);
     vec3 axis = vec3(0.0);
@@ -178,13 +183,23 @@ export function applyBoxDetail(
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${FRAG_ROUGH}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${FRAG_NORMAL}`);
   };
+  // The key the material had before this patch. Three's default key is the source of
+  // onBeforeCompile, so it is read with the previous hook in place.
+  const baseKey = (): string => {
+    const patched = mat.onBeforeCompile;
+    mat.onBeforeCompile = previous;
+    try {
+      return previousKey.call(mat);
+    } finally {
+      mat.onBeforeCompile = patched;
+    }
+  };
+  // With the detail off the patched source resolves to the unpatched one (every addition sits
+  // behind SHIP_DETAIL), so it keeps the unpatched key and shares that program on Low and Medium.
   mat.customProgramCacheKey = () => {
     const d = mat.defines ?? {};
-    return (
-      `${previousKey.call(mat)}|box-detail` +
-      ('SHIP_DETAIL' in d ? '-ship' : '') +
-      ('SHIP_CINEMATIC' in d ? '-cine' : '')
-    );
+    if (!('SHIP_DETAIL' in d)) return baseKey();
+    return `${baseKey()}|box-detail-ship` + ('SHIP_CINEMATIC' in d ? '-cine' : '');
   };
 }
 

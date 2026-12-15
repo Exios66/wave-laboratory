@@ -105,6 +105,47 @@ describe('box detail', () => {
     expect(detail).toContain('wNoise');
   });
 
+  it('takes the bevel footprint outside the per-pixel branch', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyBoxDetail(mat, { grime: 0.5, rust: 0.5 });
+    for (const on of [['SHIP_DETAIL'], ['SHIP_DETAIL', 'SHIP_CINEMATIC']]) {
+      const frag = resolveIfdefs(compiled(mat).fragmentShader, new Set(on), NAMES);
+      const branch = frag.indexOf('if (radius > 0.0 && edgeDist < radius)');
+      expect(branch).toBeGreaterThan(0);
+      // Derivatives are undefined inside non-uniform control flow (GLSL ES 3.00, 8.14.1).
+      expect(frag.indexOf('fwidth(edgeDist)')).toBeGreaterThan(0);
+      expect(frag.indexOf('fwidth(edgeDist)')).toBeLessThan(branch);
+    }
+  });
+
+  it('wears no paint on clean types', () => {
+    const mat = new THREE.MeshStandardMaterial();
+    applyBoxDetail(mat, { grime: 0, rust: 0 });
+    const frag = resolveIfdefs(compiled(mat).fragmentShader, new Set(['SHIP_DETAIL']), NAMES);
+    // Every wear term is scaled by the type's weathering, so (0, 0) leaves the paint untouched.
+    expect(frag).toMatch(/float worn = [^;]*boxWeathered/);
+    expect(frag).toContain(
+      'float boxWeathered = smoothstep(0.0, 0.15, max(uBoxWear.x, uBoxWear.y));',
+    );
+  });
+
+  it('keeps the program cache key while the detail is off', () => {
+    for (const windows of [false, true]) {
+      const plain = new THREE.MeshStandardMaterial();
+      const mat = new THREE.MeshStandardMaterial();
+      if (windows) {
+        applyWindows(plain);
+        applyWindows(mat);
+      }
+      applyBoxDetail(mat, { grime: 1, rust: 1 });
+      expect(mat.customProgramCacheKey()).toBe(plain.customProgramCacheKey());
+      setShipDetail(mat, true, false);
+      expect(mat.customProgramCacheKey()).not.toBe(plain.customProgramCacheKey());
+      setShipDetail(mat, false, false);
+      expect(mat.customProgramCacheKey()).toBe(plain.customProgramCacheKey());
+    }
+  });
+
   it('darkens the foot of deckhouse walls only with the define', () => {
     const mat = new THREE.MeshStandardMaterial();
     applyBoxDetail(mat, { grime: 0, rust: 0, foot: 1 });
@@ -130,9 +171,9 @@ describe('box detail', () => {
     const plain = resolveIfdefs(frag, new Set(), NAMES);
     expect(cine).not.toBe(detail);
     // The bevel fades out a third later as a pixel grows.
-    expect(detail).toContain('1.5 * fwidth');
-    expect(cine).toContain('1.0 * fwidth');
-    expect(cine).not.toContain('1.5 * fwidth');
+    expect(detail).toContain('1.5 * edgeFw');
+    expect(cine).toContain('1.0 * edgeFw');
+    expect(cine).not.toContain('1.5 * edgeFw');
     // Wear gains a second, finer octave of noise.
     const FINE = 'wNoise(wp * 23.0)';
     expect(cine).toContain(FINE);
