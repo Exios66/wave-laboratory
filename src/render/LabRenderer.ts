@@ -1242,6 +1242,9 @@ export class LabRenderer implements LabRendererApi {
       windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
       camera: this.camera,
       light,
+      // A bow needs the sun itself; moonlight is too faint to draw one here.
+      sunDir: this.lightState && !this.lightState.lightIsMoon ? this.lightState.sunDir : null,
+      cloud,
     });
     // Spindrift blown off the crests reaches a camera near the sea in a gale.
     const spray = lensSprayRate(wind, cam.y - this.surfaceNow);

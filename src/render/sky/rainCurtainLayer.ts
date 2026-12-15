@@ -2,11 +2,13 @@
  * Distant rain curtains: grey veils of rain hanging from the cloud base to the sea 2–8 km out,
  * upwind where the showers come from. One instanced mesh of upright quads that turn to face the
  * camera about the vertical, follow it (they are far enough that parallax would not show) and
- * fade into the fog like everything else at that range.
+ * fade into the fog like everything else at that range. With the sun low behind the camera a
+ * rainbow lies on them (sky/rainbow.ts), only as bright as the rain it falls on.
  */
 import * as THREE from 'three';
 import type { SceneryTier } from '../scenery/types';
 import { CURTAIN_CAP, curtainCount, curtainPlacement } from './rainCurtains';
+import { RAINBOW_GLSL, rainbowStrength } from './rainbow';
 
 /** How tall the curtains are: the sea up to a storm's cloud base [m]. */
 const CURTAIN_HEIGHT = 1400;
@@ -17,9 +19,11 @@ const VERT = /* glsl */ `
 #include <fog_pars_vertex>
 varying vec2 vUv;
 varying float vSeed;
+varying vec3 vWorld;
 void main() {
   vUv = uv;
   vSeed = float(gl_InstanceID);
+  vWorld = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
   vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -31,8 +35,12 @@ const FRAG = /* glsl */ `
 #include <fog_pars_fragment>
 uniform vec3 uColor;
 uniform float uOpacity;
+uniform vec3 uAntiSun;
+uniform float uBow;
 varying vec2 vUv;
 varying float vSeed;
+varying vec3 vWorld;
+${RAINBOW_GLSL}
 void main() {
   // Soft at both sides, densest just above the sea, thinning up into the cloud.
   float side = smoothstep(0.0, 0.3, vUv.x) * (1.0 - smoothstep(0.7, 1.0, vUv.x));
@@ -42,7 +50,13 @@ void main() {
   float shafts = 0.65 + 0.2 * sin(x * 2.3) + 0.15 * sin(x * 5.1 + 1.7);
   float a = side * height * shafts * uOpacity;
   if (a < 0.003) discard;
-  gl_FragColor = vec4(uColor, a);
+  vec3 col = uColor;
+  if (uBow > 0.0) {
+    // Sunlight scattered back by the drops: the angle of this view ray from the antisolar point.
+    float c = clamp(dot(normalize(vWorld - cameraPosition), uAntiSun), -1.0, 1.0);
+    col += uBow * rainbowColor(degrees(acos(c)));
+  }
+  gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
@@ -58,12 +72,21 @@ export interface RainCurtainInput {
   camera: THREE.Camera;
   /** Scene light level, 0 (night) to 1 (bright day). */
   light: number;
+  /** Direction toward the sun (Three axes), or null when the light is not the sun. */
+  sunDir: THREE.Vector3 | null;
+  /** Cloud cover where the camera is, 0–1. */
+  cloud: number;
 }
+
+/** Brightness of the bow at full strength, against the curtain's own grey. */
+const BOW_GAIN = 0.55;
 
 export class RainCurtainLayer {
   readonly object = new THREE.Group();
   /** Fixed, so the same storm always hangs the same curtains. */
   readonly seed = 0x5eed;
+  /** The rainbow's strength last frame (0 with no bow), for the renderer's stats. */
+  bowStrength = 0;
   private readonly geometry: THREE.PlaneGeometry;
   private readonly material: THREE.ShaderMaterial;
   private readonly mesh: THREE.InstancedMesh;
@@ -81,7 +104,12 @@ export class RainCurtainLayer {
     this.material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { uColor: { value: new THREE.Color(0.55, 0.58, 0.62) }, uOpacity: { value: 0.5 } },
+        {
+          uColor: { value: new THREE.Color(0.55, 0.58, 0.62) },
+          uOpacity: { value: 0.5 },
+          uAntiSun: { value: new THREE.Vector3(0, -1, 0) },
+          uBow: { value: 0 },
+        },
       ]),
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -102,6 +130,14 @@ export class RainCurtainLayer {
     const n = curtainCount(input.rainMmH, input.tier);
     this.mesh.count = n;
     this.mesh.visible = n > 0;
+    const sun = input.sunDir;
+    const elevation = sun
+      ? THREE.MathUtils.radToDeg(Math.asin(Math.min(1, Math.max(-1, sun.y))))
+      : -90;
+    this.bowStrength = n > 0 && sun ? BOW_GAIN * rainbowStrength(elevation, input.cloud) : 0;
+    const uniforms = this.material.uniforms;
+    uniforms.uBow!.value = this.bowStrength;
+    if (sun) (uniforms.uAntiSun!.value as THREE.Vector3).copy(sun).negate().normalize();
     if (n === 0) return;
     const cam = input.camera.position;
     for (let i = 0; i < n; i++) {
