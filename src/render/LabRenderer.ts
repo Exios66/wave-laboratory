@@ -91,6 +91,7 @@ import {
 } from './scenery/types';
 import { DEFAULT_WILDLIFE_SEED, WildlifeLayer } from './scenery/wildlife';
 import { MarineLifeLayer } from './underwater/marineLife';
+import { vividGrade } from './underwater/reefLook';
 import {
   detailKit,
   detailTextures,
@@ -3001,6 +3002,11 @@ export class LabRenderer implements LabRendererApi {
         shadow,
         ao: extras.ao,
         dof: extras.dof,
+        // The heightened reef grade on High and Ultra (Low and Medium keep the base grade).
+        vivid:
+          this.quality === 'high' || this.quality === 'ultra'
+            ? vividGrade(optics.attenuation, this.stats.cameraDepth, this.lightLevel, 0)
+            : null,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.
