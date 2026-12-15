@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { VesselDefinition, VisualBox } from '../../vessel/api';
+import type { TriangleMesh, VesselDefinition, VisualBox } from '../../vessel/api';
 import { setBoxFrame } from './boxDetail';
 import { HULL_COLORS } from './boxMeshes';
 import {
@@ -36,6 +36,13 @@ export interface CargoRoles {
   lifeboats: number[];
 }
 
+/** The forecastle's deck-gear region [m, body x] and the deck edge it was laid out from. */
+interface Forecastle {
+  from: number;
+  to: number;
+  edge: V3[];
+}
+
 /** One piece of dressing, for tests: which role and box it stands for, and its extent. */
 export interface DressPiece {
   role:
@@ -47,7 +54,11 @@ export interface DressPiece {
     | 'bollard'
     | 'fairlead'
     | 'winch'
-    | 'lashing';
+    | 'lashing'
+    | 'anchor'
+    | 'hawse'
+    | 'windlass'
+    | 'chain';
   /** The box it stands for, or null for fittings no box stands for (deck gear). */
   box: number | null;
   /** For a lashing walkway, the top of its grating [m, Three.js y]. */
@@ -71,6 +82,8 @@ const TAPER = 0.85;
 const SOOT = new THREE.Color(0x1d1b19);
 /** Enclosed lifeboats are painted international orange. */
 const LIFEBOAT_ORANGE = 0xf26a1b;
+/** Shank of a stowed anchor as a fraction of the ship's length. */
+const ANCHOR_SHANK = 0.022;
 /** Gap between the accommodation's side and a lifeboat hanging beside it [m]. */
 const BOAT_CLEARANCE = 0.25;
 
@@ -95,6 +108,34 @@ function deckZ(side: V3[], x: number): number {
     if (x >= a[0] && x <= b[0]) return a[2] + ((b[2] - a[2]) * (x - a[0])) / (b[0] - a[0] || 1);
   }
   return side[x < side[0]![0] ? 0 : side.length - 1]![2];
+}
+
+/**
+ * Half-breadth of a hull mesh [m] at body (x, z): the outermost crossing of its triangles with
+ * that station and waterline (0 where none crosses).
+ */
+export function hullHalfBreadth(mesh: TriangleMesh, x: number, z: number): number {
+  const p = mesh.positions;
+  const idx = mesh.indices;
+  let best = 0;
+  const cut: number[] = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    cut.length = 0;
+    for (let e = 0; e < 3; e++) {
+      const a = idx[t + e]! * 3;
+      const b = idx[t + ((e + 1) % 3)]! * 3;
+      const ax = p[a]!;
+      const bx = p[b]!;
+      if ((ax - x) * (bx - x) > 0 || ax === bx) continue;
+      const u = (x - ax) / (bx - ax);
+      cut.push(p[a + 1]! + u * (p[b + 1]! - p[a + 1]!), p[a + 2]! + u * (p[b + 2]! - p[a + 2]!));
+    }
+    if (cut.length < 4) continue;
+    const [ay, az, by, bz] = cut as [number, number, number, number];
+    if ((az - z) * (bz - z) > 0 || az === bz) continue;
+    best = Math.max(best, Math.abs(ay + ((z - az) / (bz - az)) * (by - ay)));
+  }
+  return best;
 }
 
 /** Half breadth [m] at `x` along one side of a deck-edge ring. */
@@ -157,12 +198,23 @@ export class CargoDress {
   draws = 0;
   triangles = 0;
   private anchorDown = false;
+  /** The stowed anchors, port then starboard: their own meshes, so the starboard one can hide. */
+  readonly anchors: THREE.Mesh[] = [];
+  /**
+   * Where the starboard anchor's chain runs (vessel group's Three.js axes): over the windlass
+   * gypsy, into the hawse pipe at the deck, and out of it at the shell, where the chain view
+   * hangs the anchor that was let go.
+   */
+  anchorGear: { gypsy: THREE.Vector3; hawseDeck: THREE.Vector3; hawseSide: THREE.Vector3 } | null =
+    null;
   private readonly parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
   private readonly walkway = this.own({ color: 0x5b6f61, roughness: 0.85, metalness: 0.05 });
   private readonly rail = this.own({ color: 0xe2e6ea, roughness: 0.5, metalness: 0.3 });
   private readonly funnelMat = this.own({ vertexColors: true, roughness: 0.55, metalness: 0.2 });
   private readonly pipe = this.own({ color: 0x2d2c2b, roughness: 0.6, metalness: 0.5 });
   private readonly boat = this.own({ color: LIFEBOAT_ORANGE, roughness: 0.45, metalness: 0 });
+  /** Bare anchor steel, lighter than the dark pocket it sits in so it reads against it. */
+  private readonly anchorSteel = this.own({ color: 0x5a5c5e, roughness: 0.5, metalness: 0.55 });
 
   constructor(
     private readonly def: VesselDefinition,
@@ -185,8 +237,9 @@ export class CargoDress {
     this.buildBridge(roles);
     this.buildFunnel(roles.funnel);
     for (const i of roles.lifeboats) this.buildLifeboat(roles, i);
-    this.buildDeckGear(roles);
+    const forecastle = this.buildDeckGear(roles);
     this.buildLashing();
+    if (forecastle) this.buildAnchorGear(forecastle);
     for (const [mat, geos] of this.parts) {
       const geo = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
       if (geos.length > 1) for (const g of geos) g.dispose();
@@ -199,12 +252,22 @@ export class CargoDress {
       this.triangles += (geo.index ? geo.index.count : geo.getAttribute('position').count) / 3;
     }
     this.parts.clear();
+    for (const mesh of this.anchors) {
+      mesh.userData.pickKind = 'vessel';
+      mesh.userData.pickId = id;
+      this.group.add(mesh);
+      this.draws++;
+      const geo = mesh.geometry;
+      this.triangles += (geo.index ? geo.index.count : geo.getAttribute('position').count) / 3;
+    }
     this.group.name = 'cargo-dress';
   }
 
-  /** The anchor is down: its stowed twin in the hawse pipe hides (drawn from piece 7 on). */
+  /** The starboard anchor is let go: the one stowed in its hawse pipe hides. */
   setAnchorDown(down: boolean): void {
     this.anchorDown = down;
+    const starboard = this.anchors[1];
+    if (starboard) starboard.visible = !down;
   }
 
   get anchorIsDown(): boolean {
@@ -579,7 +642,7 @@ export class CargoDress {
    * accommodation): a pair of bollards at two places along each side 1.2 m inboard of the deck
    * edge, a fairlead at the deck edge near each end, and a mooring winch on the centreline.
    */
-  private buildDeckGear(roles: CargoRoles): void {
+  private buildDeckGear(roles: CargoRoles): Forecastle | null {
     const ss = this.def.superstructure;
     const inboard = deckRing(this.def, 1.2)
       .filter((p) => p[1] < 0)
@@ -587,7 +650,7 @@ export class CargoDress {
     const edge = deckRing(this.def, 0.4)
       .filter((p) => p[1] < 0)
       .sort((a, b) => a[0] - b[0]);
-    if (inboard.length < 2) return;
+    if (inboard.length < 2) return null;
     const cargoEnd = Math.max(
       ...ss.filter((b) => b.material === 'cargo').map((b) => b.center.x + b.size.x / 2),
     );
@@ -607,6 +670,8 @@ export class CargoDress {
       this.winch((a + b) / 2, deckZ(inboard, (a + b) / 2));
       for (const side of [-1, 1]) this.fairlead(lead, side * edgeY(edge, lead), deckZ(edge, lead));
     }
+    const [a, b] = regions[0]!;
+    return b - a < 3 ? null : { from: a, to: b, edge };
   }
 
   /** Two bollards on a base plate, along the ship (body x, y and deck z). */
@@ -686,4 +751,156 @@ export class CargoDress {
       this.fitting(this.rail, rail ? [grating, rail] : [grating], 'lashing', null, top);
     }
   }
+
+  /**
+   * Anchor gear on the forecastle: a windlass on the centreline between the mooring winch and the
+   * bow, a hawse pipe on each bow (a casting at the deck, a lip on the shell and a dark pocket
+   * round the stowed anchor), a stockless anchor in each pocket, and the starboard chain on deck
+   * from the windlass gypsy to its hawse pipe.
+   */
+  private buildAnchorGear(fc: Forecastle): void {
+    const length = fc.to - fc.from;
+    const winchFront = fc.from + 0.5 * length + 0.9;
+    const xw = (winchFront + fc.to) / 2;
+    const zw = deckZ(fc.edge, xw);
+    const gypsyY = 1.1;
+    const across = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+    this.fittingIn(
+      [
+        [
+          this.walkway,
+          [
+            new THREE.BoxGeometry(1.6, 0.12, 3.2).translate(xw, zw + 0.06, 0),
+            new THREE.BoxGeometry(1.0, 0.9, 1.0).translate(xw, zw + 0.57, 0),
+            new THREE.BoxGeometry(0.6, 0.7, 0.2).translate(xw, zw + 0.47, -0.75),
+            new THREE.BoxGeometry(0.6, 0.7, 0.2).translate(xw, zw + 0.47, 0.75),
+          ],
+        ],
+        [
+          this.pipe,
+          [
+            across(new THREE.CylinderGeometry(0.12, 0.12, 2.9, 8)).translate(xw, zw + 0.82, 0),
+            across(new THREE.CylinderGeometry(0.45, 0.45, 0.3, 12)).translate(
+              xw,
+              zw + 0.82,
+              -gypsyY,
+            ),
+            across(new THREE.CylinderGeometry(0.45, 0.45, 0.3, 12)).translate(
+              xw,
+              zw + 0.82,
+              gypsyY,
+            ),
+            across(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12)).translate(xw, zw + 0.82, -1.4),
+            across(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12)).translate(xw, zw + 0.82, 1.4),
+          ],
+        ],
+      ],
+      'windlass',
+    );
+
+    const shank = ANCHOR_SHANK * this.def.length;
+    const xd = fc.to - 0.4;
+    const zd = deckZ(fc.edge, xd);
+    const yd = Math.max(gypsyY + 0.4, edgeY(fc.edge, xd) - 0.9);
+    const xs = xd + 0.3;
+    const zs = zd - 1.6;
+    const hull = this.def.renderHull;
+    const hb = (x: number, z: number) => hullHalfBreadth(hull, x, z);
+    const hx = (hb(xs + 0.5, zs) - hb(xs - 0.5, zs)) / 1.0;
+    const hz = (hb(xs, zs + 0.5) - hb(xs, zs - 0.5)) / 1.0;
+    for (const side of [-1, 1]) {
+      // Three.js z of this side (starboard +z); the shell's tangents and outward normal there.
+      const t = new THREE.Vector3(1, 0, side * hx).normalize();
+      const n = new THREE.Vector3()
+        .crossVectors(new THREE.Vector3(1, 0, side * hx), new THREE.Vector3(0, 1, side * hz))
+        .multiplyScalar(side)
+        .normalize();
+      if (side < 0) t.negate();
+      const u = new THREE.Vector3().crossVectors(n, t);
+      const at = new THREE.Vector3(xs, zs, side * hb(xs, zs));
+      const frame = new THREE.Matrix4().makeBasis(t, u, n).setPosition(at);
+      const local = (g: THREE.BufferGeometry) => g.applyMatrix4(frame);
+      const deck = new THREE.Vector3(xd, zd + 0.25, side * yd);
+      this.fitting(
+        this.pipe,
+        [
+          new THREE.CylinderGeometry(0.38, 0.44, 0.25, 12).translate(deck.x, zd + 0.125, deck.z),
+          local(new THREE.TorusGeometry(0.32, 0.07, 6, 14)),
+          local(
+            new THREE.BoxGeometry(1.35, shank + 0.45, 0.06).translate(0, 0.15 - shank / 2, 0.03),
+          ),
+        ],
+        'hawse',
+        null,
+      );
+      const anchor = local(anchorGeometry(shank));
+      anchor.computeBoundingBox();
+      this.pieces.push({ role: 'anchor', box: null, bounds: anchor.boundingBox!.clone() });
+      this.anchors.push(new THREE.Mesh(anchor, this.anchorSteel));
+      if (side > 0)
+        this.anchorGear = { gypsy: new THREE.Vector3(), hawseDeck: deck, hawseSide: at };
+    }
+    this.anchors.sort((a, b) => a.geometry.boundingBox!.min.z - b.geometry.boundingBox!.min.z);
+
+    // The starboard chain: links in turn flat and on edge, from the top of the gypsy to the pipe.
+    const gypsy = new THREE.Vector3(xw, zw + 0.82 + 0.45, gypsyY);
+    this.anchorGear!.gypsy = gypsy;
+    const end = this.anchorGear!.hawseDeck;
+    const d = end.clone().sub(gypsy);
+    const span = d.length();
+    d.normalize();
+    const flat = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize();
+    const edge = new THREE.Vector3().crossVectors(flat, d);
+    const pitch = 0.27;
+    const count = Math.max(2, Math.round((span - 0.34) / pitch) + 1);
+    const links: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < count; i++) {
+      const c = gypsy.clone().addScaledVector(d, 0.17 + ((span - 0.34) * i) / (count - 1));
+      const w = i % 2 ? edge : flat;
+      const m = new THREE.Matrix4().makeBasis(d, w, new THREE.Vector3().crossVectors(d, w));
+      links.push(new THREE.BoxGeometry(0.34, 0.16, 0.06).applyMatrix4(m.setPosition(c)));
+    }
+    this.fitting(this.pipe, links, 'chain', null);
+  }
+
+  /** One fitting drawn in several materials: one piece, its parts merged per material. */
+  private fittingIn(
+    groups: [THREE.Material, THREE.BufferGeometry[]][],
+    role: DressPiece['role'],
+  ): void {
+    const bounds = new THREE.Box3();
+    for (const [mat, parts] of groups) {
+      this.fitting(mat, parts, role, null);
+      bounds.union(this.pieces.pop()!.bounds);
+    }
+    this.pieces.push({ role, box: null, bounds });
+  }
+}
+
+/**
+ * A stockless anchor as stowed, in its own frame: x along the shell, y up it, z out of it, with
+ * the top of the shank at the hawse lip (the origin) and the flukes folded up against the shell.
+ */
+function anchorGeometry(shank: number): THREE.BufferGeometry {
+  const crown = 0.2 - shank;
+  const fluke = 0.62 * shank;
+  const tilt = 0.3;
+  const parts = [
+    new THREE.BoxGeometry(0.3, shank, 0.24).translate(0, 0.2 - shank / 2, 0.16),
+    new THREE.BoxGeometry(1.0, 0.5, 0.36).translate(0, crown - 0.05, 0.2),
+  ];
+  for (const s of [-1, 1]) {
+    parts.push(
+      new THREE.BoxGeometry(0.42, fluke, 0.2)
+        .rotateZ(-s * tilt)
+        .translate(
+          s * (0.32 + (fluke / 2) * Math.sin(tilt)),
+          crown + 0.1 + (fluke / 2) * Math.cos(tilt),
+          0.15,
+        ),
+    );
+  }
+  const geo = mergeGeometries(parts, false)!;
+  for (const g of parts) g.dispose();
+  return geo;
 }

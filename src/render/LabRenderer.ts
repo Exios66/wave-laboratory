@@ -1619,12 +1619,15 @@ export class LabRenderer implements LabRendererApi {
     view.rig?.update(state.sailSet, state.braceDeg, state.apparentWindAngleDeg, state.apparentWind);
     view.detail.update(this.frame?.t ?? 0);
     view.foreAft?.update(state.sailSet, state.braceDeg, state.jibDeg, state.apparentWind);
-    // The chain runs from the anchor to the hawse pipe of the hull as drawn.
+    // The chain runs from the anchor to the hawse pipe of the hull as drawn: on a dressed cargo
+    // ship, out of the starboard hawse pipe, whose stowed anchor is the one let go.
     const bow = view.definition.points.bow;
+    const dressed = view.dressed?.group.visible ? view.dressed.dress : null;
+    dressed?.setAnchorDown(state.mooring.deployed && state.mooring.kind === 'anchor');
+    const hawse = dressed?.anchorGear?.hawseSide;
     view.chain.update(
       state.mooring,
-      this.tmpV
-        .set(bow.x, bow.z, -bow.y)
+      (hawse ? this.tmpV.copy(hawse) : this.tmpV.set(bow.x, bow.z, -bow.y))
         .applyQuaternion(view.group.quaternion)
         .add(view.group.position),
     );

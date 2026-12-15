@@ -173,4 +173,98 @@ describe('cargo ship dressing', () => {
       expect(Math.abs(w!.deckTop! - height)).toBeLessThan(0.02);
     }
   });
+
+  it('stows an anchor in a pocket on each bow', () => {
+    const dress = new CargoDress(def, 'v1', cargoRoles(def)!, sharedMaterials());
+    expect(dress.pieces.filter((p) => p.role === 'anchor')).toHaveLength(2);
+    const [port, starboard] = dress.anchors;
+    const aft = Math.min(...def.renderHull.positions.filter((_, i) => i % 3 === 0));
+    const edge = deckRing(def, 0).filter((p) => p[1] < 0);
+    for (const [mesh, sign] of [
+      [port, -1],
+      [starboard, 1],
+    ] as const) {
+      const b = new THREE.Box3().setFromObject(mesh);
+      const c = b.getCenter(new THREE.Vector3());
+      // Three.js z is minus body y: the port anchor (body y > 0) has z < 0.
+      expect(Math.sign(c.z)).toBe(sign);
+      expect(Math.abs(Math.abs(c.z) - halfBreadth(c.x, c.y)), `at ${c.x}, ${c.y}`).toBeLessThan(
+        0.3,
+      );
+      const deck = edge.reduce((m, p) => (Math.abs(p[0] - c.x) < Math.abs(m[0] - c.x) ? p : m));
+      expect(b.max.y).toBeLessThan(deck[2]);
+      expect(c.x).toBeGreaterThan(aft + 0.85 * def.length);
+    }
+  });
+
+  it('hides the starboard anchor while it is down', () => {
+    const dress = new CargoDress(def, 'v1', cargoRoles(def)!, sharedMaterials());
+    const [port, starboard] = dress.anchors;
+    dress.setAnchorDown(true);
+    expect(starboard.visible).toBe(false);
+    expect(port.visible).toBe(true);
+    dress.setAnchorDown(false);
+    expect(starboard.visible).toBe(true);
+    expect(port.visible).toBe(true);
+  });
+
+  it('runs the chain from the windlass to the hawse pipe', () => {
+    const dress = new CargoDress(def, 'v1', cargoRoles(def)!, sharedMaterials());
+    const { gypsy, hawseDeck, hawseSide } = dress.anchorGear!;
+    const one = (role: string) => {
+      const found = dress.pieces.filter((p) => p.role === role);
+      expect(found, role).toHaveLength(1);
+      return found[0]!.bounds;
+    };
+    const chain = one('chain');
+    expect(one('windlass').clone().expandByScalar(0.2).containsPoint(gypsy)).toBe(true);
+    const pipes = dress.pieces.filter((p) => p.role === 'hawse');
+    expect(pipes).toHaveLength(2);
+    const hawse = pipes
+      .find((p) => p.bounds.min.z > 0)!
+      .bounds.clone()
+      .expandByScalar(0.2);
+    expect(hawse.containsPoint(hawseDeck) && hawse.containsPoint(hawseSide)).toBe(true);
+    // The chain spans its two ends and nothing more.
+    const grown = chain.clone().expandByScalar(0.2);
+    expect(grown.containsPoint(gypsy) && grown.containsPoint(hawseDeck)).toBe(true);
+    const ends = new THREE.Box3().setFromPoints([gypsy, hawseDeck]).expandByScalar(0.3);
+    expect(ends.containsBox(chain)).toBe(true);
+    // Starboard, as the chain view lets go the starboard anchor.
+    expect(hawseSide.z).toBeGreaterThan(0);
+    // Clear of the mooring gear around it.
+    for (const p of dress.pieces.filter((q) => ['bollard', 'fairlead', 'winch'].includes(q.role))) {
+      expect(p.bounds.intersectsBox(chain), `chain hits ${p.role}`).toBe(false);
+      expect(p.bounds.intersectsBox(one('windlass')), `windlass hits ${p.role}`).toBe(false);
+    }
+  });
 });
+
+/**
+ * Starboard half-breadth of the render hull [m] at Three.js (x, y): the outermost crossing of the
+ * hull's triangles with that station and waterline.
+ */
+function halfBreadth(x: number, y: number): number {
+  const p = def.renderHull.positions;
+  const idx = def.renderHull.indices;
+  let best = 0;
+  const v = (i: number) => [p[i * 3]!, p[i * 3 + 1]!, p[i * 3 + 2]!] as const;
+  for (let t = 0; t < idx.length; t += 3) {
+    const tri = [v(idx[t]!), v(idx[t + 1]!), v(idx[t + 2]!)];
+    // Points where the triangle's edges cross the station x.
+    const cut: (readonly [number, number])[] = [];
+    for (let e = 0; e < 3; e++) {
+      const a = tri[e]!;
+      const b = tri[(e + 1) % 3]!;
+      if ((a[0] - x) * (b[0] - x) > 0 || a[0] === b[0]) continue;
+      const u = (x - a[0]) / (b[0] - a[0]);
+      cut.push([a[1] + u * (b[1] - a[1]), a[2] + u * (b[2] - a[2])]);
+    }
+    if (cut.length < 2) continue;
+    const [a, b] = [cut[0]!, cut[1]!];
+    if ((a[1] - y) * (b[1] - y) > 0 || a[1] === b[1]) continue;
+    const by = a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+    best = Math.max(best, Math.abs(by));
+  }
+  return best;
+}
