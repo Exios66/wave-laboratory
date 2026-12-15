@@ -188,8 +188,19 @@ export function bloomHue(h: number): [number, number, number] {
   return [c[0], c[1], c[2]];
 }
 
-/** Deep indigo the far water leans to on a glow night (linear RGB). */
-const NEBULA: readonly [number, number, number] = [0.02, 0.007, 0.06];
+/**
+ * Deep indigo the far water leans to on a glow night (linear RGB). Through the night exposure
+ * (×1.785) and the ACES curve it shows as about sRGB (15, 4, 48).
+ */
+const NEBULA: readonly [number, number, number] = [0.01, 0.0035, 0.03];
+/** The faint cloud drifting through it, from violet (hue 0) to teal (hue 1), at full density. */
+const NEBULA_CLOUD: readonly [
+  readonly [number, number, number],
+  readonly [number, number, number],
+] = [
+  [0.02, 0.0048, 0.036],
+  [0.0032, 0.018, 0.02],
+];
 
 /** What the far water adds at glow-night strength `glow` (0–1): indigo, black at 0. */
 export function nebulaVeil(glow: number): [number, number, number] {
@@ -197,7 +208,22 @@ export function nebulaVeil(glow: number): [number, number, number] {
   return [NEBULA[0] * g, NEBULA[1] * g, NEBULA[2] * g];
 }
 
+/**
+ * The cloud the far water adds at a hue 0–1 (violet to teal), a density 0–1 and glow-night
+ * strength 0–1. GLSL twin `uwNebulaCloud`.
+ */
+export function nebulaCloud(hue: number, density: number, glow: number): [number, number, number] {
+  const h = Number.isFinite(hue) ? clamp(hue, 0, 1) : 0;
+  const k =
+    (Number.isFinite(density) ? clamp(density, 0, 1) : 0) *
+    (Number.isFinite(glow) ? clamp(glow, 0, 1) : 0);
+  const [v, t] = NEBULA_CLOUD;
+  return [0, 1, 2].map((i) => (v[i]! + (t[i]! - v[i]!) * h) * k) as [number, number, number];
+}
+
 const vec3 = (c: readonly number[]) => `vec3(${c.map((v) => v.toFixed(3)).join(', ')})`;
+/** Four decimals, for the dim nebula constants. */
+const vec3f = (c: readonly number[]) => `vec3(${c.map((v) => v.toFixed(4)).join(', ')})`;
 
 /** GLSL twin of `bloomHue` for the particle program. */
 export const BLOOM_HUE_GLSL = /* glsl */ `
@@ -227,9 +253,13 @@ float uwnNoise(vec3 p) {
 }
 `;
 
-/** GLSL twin of `nebulaVeil`. */
+/** GLSL twins of `nebulaVeil` and `nebulaCloud`. */
 export const NEBULA_VEIL_GLSL = /* glsl */ `
 vec3 uwNebulaVeil(float glow) {
-  return ${vec3(NEBULA)} * clamp(glow, 0.0, 1.0);
+  return ${vec3f(NEBULA)} * clamp(glow, 0.0, 1.0);
+}
+vec3 uwNebulaCloud(float hue, float density, float glow) {
+  return mix(${vec3f(NEBULA_CLOUD[0])}, ${vec3f(NEBULA_CLOUD[1])}, clamp(hue, 0.0, 1.0))
+    * clamp(density, 0.0, 1.0) * clamp(glow, 0.0, 1.0);
 }
 `;

@@ -5,6 +5,7 @@ import {
   bloomHue,
   bloomParticles,
   kelpLook,
+  nebulaCloud,
   nebulaVeil,
   reefGlow,
   sandPatch,
@@ -190,5 +191,47 @@ describe('the bloom: starfield and nebula', () => {
     expect(b).toBeGreaterThan(r);
     expect(r).toBeGreaterThan(g);
     expect(nebulaVeil(0)).toEqual([0, 0, 0]);
+  });
+});
+
+/** Three's ACESFilmicToneMapping (r186) at an exposure: linear scene colour to linear display. */
+function displayed(c: readonly number[], exposure: number): [number, number, number] {
+  const [r, g, b] = c.map((v) => (v * exposure) / 0.6) as [number, number, number];
+  const fit = (v: number) =>
+    (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+  const i = [
+    fit(0.59719 * r + 0.35458 * g + 0.04823 * b),
+    fit(0.076 * r + 0.90834 * g + 0.01566 * b),
+    fit(0.0284 * r + 0.13383 * g + 0.83777 * b),
+  ] as const;
+  const o = [
+    1.60475 * i[0] - 0.53108 * i[1] - 0.07367 * i[2],
+    -0.10208 * i[0] + 1.10813 * i[1] - 0.00605 * i[2],
+    -0.00327 * i[0] - 0.07276 * i[1] + 1.07602 * i[2],
+  ];
+  return o.map((v) => Math.min(1, Math.max(0, v))) as [number, number, number];
+}
+
+describe('the glow-night water on screen', () => {
+  /** Clear-night exposure: 1.05 × the night boost (1.7). */
+  const NIGHT = 1.05 * 1.7;
+  const add = (a: readonly number[], b: readonly number[]) => a.map((v, i) => v + b[i]!);
+
+  it('shows deep indigo, not black and not royal blue, through the tone curve', () => {
+    const [r, g, b] = displayed(nebulaVeil(1), NIGHT);
+    expect(b).toBeGreaterThan(0.02);
+    expect(b).toBeLessThan(0.05);
+    expect(b).toBeGreaterThan(r);
+    expect(r).toBeGreaterThan(g);
+  });
+
+  it('keeps the densest cloud, violet or teal, a dim blue-led wisp', () => {
+    for (const hue of [0, 1]) {
+      const [r, g, b] = displayed(add(nebulaVeil(1), nebulaCloud(hue, 1, 1)), NIGHT);
+      expect(b).toBeLessThan(0.12);
+      expect(b).toBeGreaterThan(Math.max(r, g));
+    }
+    expect(nebulaCloud(0.5, 1, 0)).toEqual([0, 0, 0]);
+    expect(nebulaCloud(0.5, 0, 1)).toEqual([0, 0, 0]);
   });
 });
