@@ -51,7 +51,7 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
+import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, REEF_KINDS, seabedLifeNear } from './seabedLife';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
@@ -400,6 +400,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private lifeY = Number.NaN;
   private lifeKey = '';
   private lifeSpecs = 0;
+  private reefSpecs = 0;
   private readonly plantMesh: THREE.InstancedMesh;
   private readonly hardMesh: THREE.InstancedMesh;
   private readonly wreckMesh: THREE.InstancedMesh;
@@ -561,6 +562,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
   }
 
+  /** Of `lifeCount`, the reef's fans, sponges, corals and rock (High and Ultra only). */
+  get reefLifeCount(): number {
+    return this.lifeCount > 0 ? this.reefSpecs : 0;
+  }
+
   /** Number of active draw calls in the current frame (0 when surfaced). */
   get activeDrawCalls(): number {
     if (!this.object.visible) return 0;
@@ -665,6 +671,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
           seabedDepthAt(x, y, envDepth, reefs),
         );
         this.lifeSpecs = specs.length;
+        this.reefSpecs = specs.filter((sp) => REEF_KINDS.includes(sp.kind)).length;
       }
       this.lifeMesh.visible = this.lifeSpecs > 0;
     }

@@ -112,6 +112,12 @@ export interface RendererStats {
   events: EventStats;
   /** Seabed creatures drawn (starfish, urchins, cucumbers, anemones, crabs); 0 when surfaced. */
   seabedLife: number;
+  /** Of `seabedLife`, the reef's fans, sponges, corals and rock (High and Ultra). */
+  reefLife: number;
+  /** Draw calls the underwater scenery makes (at most `UNDERWATER_BUDGET` for its tier). */
+  underwaterDraws: number;
+  /** Shader programs compiled and alive (three's `renderer.info.programs`). */
+  programs: number;
 }
 
 /** The sky's chance events as of the last frame. */

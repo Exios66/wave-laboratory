@@ -448,6 +448,9 @@ export class LabRenderer implements LabRendererApi {
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
     events: { rainbow: 0, meteor: false, spout: false, glowNight: 0 },
     seabedLife: 0,
+    reefLife: 0,
+    underwaterDraws: 0,
+    programs: 0,
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -676,6 +679,7 @@ export class LabRenderer implements LabRendererApi {
     last: NaN,
     sampledAt: -Infinity,
     squallAt: null as number | null,
+    primed: false,
   };
   private lastRenderAt = 0;
   private readonly vesselPositions: THREE.Vector3[] = [];
@@ -1900,6 +1904,9 @@ export class LabRenderer implements LabRendererApi {
     this.stats.events.spout = this.spout.active;
     this.stats.events.glowNight = this.glowNight;
     this.stats.seabedLife = this.underwaterScenery.lifeCount;
+    this.stats.reefLife = this.underwaterScenery.reefLifeCount;
+    this.stats.underwaterDraws = this.underwater ? this.underwaterScenery.activeDrawCalls : 0;
+    this.stats.programs = this.renderer.info.programs?.length ?? 0;
     this.gpuTimer.end();
     this.stats.gpuMs = this.gpuTimer.ms;
     this.stats.gpuPasses = this.gpuTimer.passes;
@@ -2227,13 +2234,17 @@ export class LabRenderer implements LabRendererApi {
     }
     const target = glowNightTarget({
       clockHours: clock,
-      daylight: this.daylight,
+      // The sky's daylight (0 once the sun is 9° down), not the light level with its moonlight
+      // floor: that floor would hold every glow night at a third of its strength.
+      daylight: this.lightState?.daylight ?? this.daylight,
       cloud,
       windSpeed: wind,
       stormHoursAgo: g.squallAt === null ? null : clock - g.squallAt,
       seed: GLOW_NIGHT_SEED,
     });
-    this.glowNight = easeGlow(this.glowNight, target, this.wallDt);
+    // A page that opens on a glow night starts lit; after that the glow fades in and out.
+    this.glowNight = g.primed ? easeGlow(this.glowNight, target, this.wallDt) : target;
+    g.primed = true;
     // High and Ultra: the wakes and crests glow too (from above).
     this.ocean.uniforms.uBloomSea!.value = seaGlow(this.quality, this.glowNight);
   }

@@ -207,7 +207,13 @@ describe('home reef under the default start', () => {
   it('fills the water with the starfield on a glow night over blue water, in the same draws', () => {
     const layer = new UnderwaterSceneryLayer();
     const blue = (glowNight: number) => {
-      const f = makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight });
+      const f = makeFrame({
+        waterDepth: 4000,
+        islands: false,
+        tier: 'full',
+        daylight: 0,
+        glowNight,
+      });
       f.camera.position.set(5000, -8, -5000);
       layer.update(f);
       return { specks: layer.speckCount, calls: layer.activeDrawCalls, life: layer.lifeCount };
@@ -220,7 +226,9 @@ describe('home reef under the default start', () => {
     expect(glow.life).toBe(0);
     // On the shelf the bloom fills the pool from the base 600.
     const shelf = (glowNight: number) => {
-      layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight }));
+      layer.update(
+        makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight }),
+      );
       return { specks: layer.speckCount, calls: layer.activeDrawCalls };
     };
     const shelfPlain = shelf(0);
@@ -228,6 +236,17 @@ describe('home reef under the default start', () => {
     expect(shelfPlain.specks).toBe(600);
     expect(shelfGlow.specks).toBe(1500);
     expect(shelfGlow.calls).toBe(shelfPlain.calls);
+    layer.dispose();
+  });
+
+  it('counts the reef pieces it draws on the full tier, and none below', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full' }));
+    expect(layer.reefLifeCount).toBeGreaterThan(0);
+    expect(layer.reefLifeCount).toBeLessThan(layer.lifeCount);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'mid' }));
+    expect(layer.reefLifeCount).toBe(0);
+    expect(layer.lifeCount).toBe(0);
     layer.dispose();
   });
 

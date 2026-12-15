@@ -172,8 +172,10 @@
   WebGL (`traffic.test.ts`, `scenery.test.ts`, `islands.test.ts`). `traffic.ts` exports its live
   hulls as `WakeSource`s (so a passing trawler leaves a Kelvin wake) and as `WildVessel`s (so
   dolphins bow-ride it and gulls trail its stern); underwater, `underwater/scenery.ts` adds a
-  pooled seabed, instanced kelp/coral, wrecks, seabed life (`underwater/seabedLife.ts`) and
-  marine snow in 1–7 draw calls by tier. Chance events in the sky are pure functions of a seed and
+  pooled seabed, instanced kelp/coral, wrecks, seabed life and the reef's fans, sponges and corals
+  (`underwater/seabedLife.ts`) and marine snow in 1–7 draw calls by tier (the budget stays 7 on
+  High and Ultra). Glow nights (`underwater/glowNight.ts`) light the reef and fill the water with a
+  plankton starfield in the same draws. Chance events in the sky are pure functions of a seed and
   the clock too: rainbows on the rain curtains (`sky/rainbow.ts`), shooting stars
   (`sky/meteors.ts`) and waterspouts under squalls (`sky/waterspout.ts`), one draw each while
   present.
