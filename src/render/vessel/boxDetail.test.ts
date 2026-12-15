@@ -6,7 +6,11 @@ import { applyWindows } from './detail';
 
 const NAMES = new Set(['SHIP_DETAIL', 'SHIP_CINEMATIC']);
 
-function compiled(mat: THREE.Material): { vertexShader: string; fragmentShader: string } {
+function compiled(mat: THREE.Material): {
+  vertexShader: string;
+  fragmentShader: string;
+  uniforms?: Record<string, THREE.IUniform>;
+} {
   const shader = {
     vertexShader: THREE.ShaderLib.standard.vertexShader,
     fragmentShader: THREE.ShaderLib.standard.fragmentShader,
@@ -82,6 +86,23 @@ describe('box detail', () => {
     expect(mat.customProgramCacheKey()).not.toContain('-ship');
     setShipDetail(mat, true, true);
     expect(mat.customProgramCacheKey()).toContain('-ship-cine');
+  });
+
+  it("carries each type's wear and none on clean types", () => {
+    const clean = new THREE.MeshStandardMaterial();
+    applyBoxDetail(clean, { grime: 0, rust: 0 });
+    const worn = new THREE.MeshStandardMaterial();
+    applyBoxDetail(worn, { grime: 0.8, rust: 0.6 });
+    const wear = (m: THREE.Material) =>
+      (m.userData.boxDetailUniforms as { uBoxWear: { value: THREE.Vector2 } }).uBoxWear.value;
+    expect(wear(clean).toArray()).toEqual([0, 0]);
+    expect(wear(worn).x).toBeCloseTo(0.8);
+    expect(wear(worn).y).toBeCloseTo(0.6);
+    const sh = compiled(worn);
+    expect(sh.uniforms ?? {}).toBeDefined();
+    const detail = resolveIfdefs(sh.fragmentShader, new Set(['SHIP_DETAIL']), NAMES);
+    expect(detail).toContain('uBoxWear');
+    expect(detail).toContain('wNoise');
   });
 
   it('ignores materials it did not patch', () => {

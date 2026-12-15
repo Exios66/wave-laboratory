@@ -81,13 +81,8 @@ varying float vSheer;
 varying vec3 vUwWorld;
 #endif`;
 
-const FRAG_DECL = /* glsl */ `
-uniform vec3 uWeather; // (waterline z [m] in the hull frame, grime, rust)
-uniform vec4 uDeck; // deck paint (linear rgb), 1 to paint the deck
-varying vec3 vHullPos;
-varying vec3 vHullNrm;
-varying float vSheer;
-float wHash(vec2 p) {
+/** Hash and value noise shared by the hull's weathering and the deckhouse wear (boxDetail.ts). */
+export const WEATHER_NOISE_GLSL = /* glsl */ `float wHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
@@ -99,6 +94,14 @@ float wNoise(vec2 p) {
   return mix(mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x),
     mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }`;
+
+const FRAG_DECL = /* glsl */ `
+uniform vec3 uWeather; // (waterline z [m] in the hull frame, grime, rust)
+uniform vec4 uDeck; // deck paint (linear rgb), 1 to paint the deck
+varying vec3 vHullPos;
+varying vec3 vHullNrm;
+varying float vSheer;
+${WEATHER_NOISE_GLSL}`;
 
 /**
  * Grime and rust amounts at this hull pixel; also used for roughness. `side` keeps both off the

@@ -130,3 +130,27 @@ describe('hull fouling', () => {
     expect(mat.defines ?? {}).not.toHaveProperty('HULL_FOULING');
   });
 });
+
+describe('hull weathering program', () => {
+  it('is unchanged by the shared noise export', async () => {
+    const THREE = await import('three');
+    const { createHash } = await import('node:crypto');
+    const { applyHullWeathering } = await import('./weathering');
+    const mat = new THREE.MeshPhysicalMaterial();
+    applyHullWeathering(mat, 2, { grime: 1, rust: 1, deck: true }, 0x777777);
+    const sh = {
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+      uniforms: {},
+    };
+    mat.onBeforeCompile(sh as never, {} as never);
+    const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+    // Pinned before WEATHER_NOISE_GLSL was split out (Task 2 of the ship close-up plan).
+    expect(sha(sh.fragmentShader)).toBe(
+      '6dfa3df9da15a8ea91bf32133c4fadb72086280f34274d1813347ed07f0a48f0',
+    );
+    expect(sha(sh.vertexShader)).toBe(
+      '845d917d3df4cd9f0f7b0ce6692eeabc72278d7aec1131e50ac4961608da21cd',
+    );
+  });
+});

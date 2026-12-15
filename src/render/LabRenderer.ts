@@ -2380,7 +2380,13 @@ export class LabRenderer implements LabRendererApi {
           box.material === 'cargo'
         ) {
           const wear = hullWeathering(definition.type);
-          applyBoxDetail(mat, { grime: wear.grime, rust: wear.rust });
+          // Containers come and go with each voyage: worn edges and a little rust, no grime.
+          applyBoxDetail(
+            mat,
+            box.material === 'cargo'
+              ? { grime: 0, rust: 0.25 * wear.rust }
+              : { grime: wear.grime, rust: wear.rust },
+          );
         }
         if (box.material === 'cargo') {
           const tex = detailTextures();
