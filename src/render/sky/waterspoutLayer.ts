@@ -1,0 +1,180 @@
+/**
+ * A waterspout under a squall: one open cylinder, shaped in the vertex shader into a slender,
+ * gently bending funnel from the cloud base down to the sea, where it flares into a sheath of
+ * spray. It reaches down from the cloud as it forms, twists slowly, drifts with the wind from
+ * where it formed and thins away as it dissolves. Translucent grey-white, densest where the eye
+ * looks through the most of its wall, and fogged like the rest of the distance. Visual only; High
+ * and up.
+ */
+import * as THREE from 'three';
+import type { SceneryTier } from '../scenery/types';
+import { spoutAt, spoutPhase } from './waterspout';
+
+export interface WaterspoutInput {
+  /** Sim time [s]. */
+  t: number;
+  /** spoutGate() for the weather at the camera, eased (0–1). */
+  gate: number;
+  /** Compass bearing the wind blows FROM [rad]. */
+  windFromRad: number;
+  /** Wind speed [m/s]. */
+  windSpeed: number;
+  camera: THREE.Camera;
+  tier: SceneryTier;
+  /** Scene light level, 0 (night) to 1 (bright day). */
+  light: number;
+}
+
+/** Height of the cloud base under a squall's overcast [m] (sky/clouds.ts cloudDeck at 0.85+). */
+const CLOUD_BASE = 600;
+/** The funnel drifts with its parent cloud, a little slower than the surface wind. */
+const DRIFT = 0.6;
+
+const VERT = /* glsl */ `
+#include <common>
+#include <fog_pars_vertex>
+uniform float uTime;
+uniform float uTwist;
+varying float vH;
+varying float vAngle;
+varying vec3 vNormal;
+varying vec3 vWorld;
+void main() {
+  float h = position.y;
+  float a = atan(position.z, position.x);
+  vH = h;
+  vAngle = a + uTwist * uTime + h * 5.0;
+  // A thin rope (8 m) that flares into the cloud above and into a spray sheath (60 m) at the sea.
+  float r = mix(60.0, 8.0, smoothstep(0.0, 0.08, h));
+  r *= 1.0 + 4.0 * smoothstep(0.82, 1.0, h);
+  // The funnel bends a little, more higher up, and the bend wanders.
+  vec2 bend = vec2(sin(h * 2.6 + uTime * 0.05), cos(h * 2.1 + uTime * 0.04)) * 35.0 * h;
+  // The object's scale on y is the height; the radius and bend are in metres already.
+  vec3 origin = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  float height = (modelMatrix * vec4(0.0, 1.0, 0.0, 0.0)).y;
+  vec3 world = origin + vec3(cos(a) * r + bend.x, h * height, sin(a) * r + bend.y);
+  vWorld = world;
+  vNormal = vec3(cos(a), 0.0, sin(a));
+  vec4 mvPosition = viewMatrix * vec4(world, 1.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}
+`;
+
+const FRAG = /* glsl */ `
+#include <common>
+#include <fog_pars_fragment>
+uniform vec3 uColor;
+uniform float uAlpha;
+uniform float uReach;
+varying float vH;
+varying float vAngle;
+varying vec3 vNormal;
+varying vec3 vWorld;
+void main() {
+  vec3 v = normalize(cameraPosition - vWorld);
+  float facing = abs(dot(normalize(vNormal), v));
+  // Seen through more wall at the edges, but soft right at the silhouette.
+  float wall = smoothstep(0.0, 0.3, facing) * (0.45 + 0.55 * (1.0 - facing));
+  // Spiral bands of denser condensation, wound by the twist.
+  float bands = 0.75 + 0.25 * sin(vAngle * 3.0 + vH * 30.0);
+  // Fades into the cloud at the top; the spray sheath is paler and thinner.
+  float top = 1.0 - smoothstep(0.85, 1.0, vH);
+  float sheath = 1.0 - smoothstep(0.0, 0.08, vH);
+  float a = wall * bands * top * mix(1.0, 0.5, sheath) * uAlpha;
+  // While forming it hangs from the cloud: the lower end is still open air.
+  a *= smoothstep(1.0 - uReach, 1.0 - uReach + 0.06, vH) + step(0.999, uReach);
+  if (a < 0.003) discard;
+  vec3 col = uColor * mix(1.0, 1.35, sheath);
+  gl_FragColor = vec4(col, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}
+`;
+
+export class WaterspoutLayer {
+  readonly object: THREE.Mesh;
+  /** Fixed, so the same squall always raises the same spouts. */
+  readonly seed = 0x5b07;
+  private readonly geometry: THREE.CylinderGeometry;
+  private readonly material: THREE.ShaderMaterial;
+  /** The spout the anchor belongs to (its start time), and where it formed. */
+  private anchorStart = Number.NaN;
+  private readonly anchor = new THREE.Vector3();
+
+  constructor() {
+    // Unit height, standing on y = 0; the shader sets the radius.
+    this.geometry = new THREE.CylinderGeometry(1, 1, 1, 20, 40, true);
+    this.geometry.translate(0, 0.5, 0);
+    this.material = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          uColor: { value: new THREE.Color(0.6, 0.62, 0.66) },
+          uAlpha: { value: 0 },
+          uTime: { value: 0 },
+          uTwist: { value: 0.5 },
+          uReach: { value: 1 },
+        },
+      ]),
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    this.object = new THREE.Mesh(this.geometry, this.material);
+    this.object.name = 'waterspout';
+    // The shader moves the vertices, so the geometry's own bounds are no guide.
+    this.object.frustumCulled = false;
+    this.object.visible = false;
+  }
+
+  /** Whether a spout is being drawn this frame. */
+  get active(): boolean {
+    return this.object.visible;
+  }
+
+  update(input: WaterspoutInput): void {
+    this.object.visible = false;
+    if (input.tier !== 'full' || input.gate <= 0) return;
+    const s = spoutAt(this.seed, input.t);
+    if (!s) return;
+    const phase = spoutPhase(s, input.t);
+    if (phase <= 0) return;
+    if (s.start !== this.anchorStart) {
+      // It forms where the camera then was plus its bearing and distance, and stays there.
+      const cam = input.camera.position;
+      this.anchorStart = s.start;
+      this.anchor.set(
+        cam.x + Math.sin(s.bearingRad) * s.distanceM,
+        0,
+        cam.z - Math.cos(s.bearingRad) * s.distanceM,
+      );
+    }
+    // Downwind is opposite the bearing the wind blows from.
+    const drift = DRIFT * input.windSpeed * (input.t - s.start);
+    this.object.position.set(
+      this.anchor.x - Math.sin(input.windFromRad) * drift,
+      0,
+      this.anchor.z + Math.cos(input.windFromRad) * drift,
+    );
+    this.object.scale.set(1, CLOUD_BASE, 1);
+    const u = this.material.uniforms;
+    const age = (input.t - s.start) / s.life;
+    u.uReach!.value = Math.min(1, age / 0.3);
+    u.uTime!.value = input.t - s.start;
+    u.uTwist!.value = s.twist;
+    u.uAlpha!.value = 0.55 * phase * Math.min(1, input.gate);
+    const k = 0.3 + 0.7 * Math.min(1, Math.max(0, input.light));
+    (u.uColor!.value as THREE.Color).setRGB(0.6 * k, 0.62 * k, 0.66 * k);
+    this.object.visible = true;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+}

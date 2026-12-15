@@ -71,6 +71,8 @@ import { SailorLayer } from './scenery/sailors';
 import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
+import { spoutGate } from './sky/waterspout';
+import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
   lensSprayRate,
@@ -474,6 +476,9 @@ export class LabRenderer implements LabRendererApi {
   private readonly surf = new SurfRingLayer([this.islands, this.traffic]);
   private readonly curtains = new RainCurtainLayer();
   private readonly meteors = new MeteorLayer();
+  private readonly spout = new WaterspoutLayer();
+  /** The waterspout gate, eased: quick to open, slow to close once a spout has formed. */
+  private spoutGateEased = 0;
   /** Drops on the camera lens in rain and spray (see `stepDroplets`). */
   private readonly lensState: { drops: Droplet[]; carry: number } = { drops: [], carry: 0 };
   private readonly layers: SceneryLayer[] = [
@@ -812,6 +817,7 @@ export class LabRenderer implements LabRendererApi {
     for (const layer of this.layers) this.scene.add(layer.object);
     this.scene.add(this.curtains.object);
     this.scene.add(this.meteors.object);
+    this.scene.add(this.spout.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -1263,6 +1269,25 @@ export class LabRenderer implements LabRendererApi {
     });
     // Seen from under the water the sky is a bright window, not a starfield.
     if (this.underwater) this.meteors.object.visible = false;
+    // A waterspout under a squall (High and up). The gate opens over about 5 s; once a spout has
+    // formed it outlives the passing squall front by a minute or two rather than vanishing with it.
+    const spoutTarget = spoutGate(this.windSample.squall, rain, cloud);
+    const spoutRate = spoutTarget > this.spoutGateEased ? 1 / 5 : 1 / 90;
+    this.spoutGateEased += THREE.MathUtils.clamp(
+      spoutTarget - this.spoutGateEased,
+      -spoutRate * dt,
+      spoutRate * dt,
+    );
+    this.spout.update({
+      t,
+      gate: this.spoutGateEased,
+      windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
+      windSpeed: wind,
+      camera: this.camera,
+      tier,
+      light,
+    });
+    if (this.underwater) this.spout.object.visible = false;
     // Spindrift blown off the crests reaches a camera near the sea in a gale.
     const spray = lensSprayRate(wind, cam.y - this.surfaceNow);
     const rate = this.underwater || tier === 'lite' ? 0 : lensDropletRate(rain, spray, this.mode);
@@ -2333,6 +2358,8 @@ export class LabRenderer implements LabRendererApi {
     this.curtains.dispose();
     this.scene.remove(this.meteors.object);
     this.meteors.dispose();
+    this.scene.remove(this.spout.object);
+    this.spout.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
