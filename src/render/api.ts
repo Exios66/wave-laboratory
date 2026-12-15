@@ -106,6 +106,20 @@ export interface RendererStats {
   frames: number;
   /** What the sea is drawn with right now (hero water), for the quality-switch tests. */
   water: WaterStats;
+  /** Close-up ship detail as of the last frame, for the quality-switch tests. */
+  ship: ShipStats;
+}
+
+/** Close-up ship detail (render/vessel/shipDetail.ts). */
+export interface ShipStats {
+  /** Bevels, wear and contact darkening on ship boxes (High and Ultra). */
+  detail: boolean;
+  /** Above-water ambient occlusion on the ships. */
+  ao: 'off' | 'half' | 'full';
+  /** Vessels drawn with their dressed meshes (the cargo ship on High and up). */
+  dressed: number;
+  /** Width of ground the sun's shadow map covers [m]. */
+  shadowSpan: number;
 }
 
 /** The sea's hero water state as of the last frame. */

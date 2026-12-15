@@ -98,6 +98,31 @@
   compiled with `MIST` carries large, soft, sun-lit puffs (Henyey–Greenstein forward scattering,
   `mistGlow`) after bow slams and heavy spray, budgeted by `MIST_BUDGET` in
   `scene/particles.ts`; Cinematic on Ultra doubles the spray and mist pools (`sprayBudget`).
+- **Ship close-up detail (High and up).** `render/vessel/shipDetail.ts` holds the pure tier
+  decisions (`shipDetailOn`, `shipAoMode`, `shadowSpan`, `bevelRadius`). Every superstructure box
+  carries its own frame in two vertex attributes (`setBoxFrame` in `vessel/boxDetail.ts`: the
+  fragment's position in the box and the box's half-size, with the bevel radius in `w`), so one
+  `onBeforeCompile` patch (`applyBoxDetail`) can draw rounded edges (the normal turns toward the
+  neighbouring face, faded out by `fwidth` before it shimmers), worn paint, rust weeping from top
+  edges, grime and contact darkening at the foot of deckhouse walls. All of it sits behind
+  `SHIP_DETAIL` (and `SHIP_CINEMATIC` for a finer wear octave), which `setShipDetail` sets only
+  on High and up, so Low and Medium compile the programs they always did (`boxDetail.test.ts`
+  resolves the `#ifdef`s away). On Ultra `post/ShipAoPass.ts` darkens creases on the ships only:
+  a depth prepass of the vessel layer (`HULL_SHADOW_LAYER`) masks the scene-depth SAO of
+  `UnderwaterAoPass` (half resolution, full with Cinematic) and multiplies it into the frame; it
+  does not run submerged, where the underwater AO owns that. The sun's shadow map is fitted to the
+  nearest ship within 200 m of the orbit centre (`shadowSpan`, snapped to 10 m), so ships close up
+  get sharper shadows. The cargo ship gets a second, dressed set of box meshes on High and up
+  (`vessel/cargoDress.ts`, built lazily the first time it is wanted and freed with the vessel):
+  `cargoRoles` finds the accommodation, bridge, glass, funnel and lifeboat boxes, and
+  `CargoDress` draws stepped decks with walkways and aft galleries, a wheelhouse with bridge
+  wings, a tapered funnel with a band, soot and exhausts, lifeboats on davits outboard of the
+  accommodation, mooring bollards, fairleads and winches, lashing walkways between the bays, and
+  anchors in pockets with a windlass and chain. Its parts are merged per material (9 draw calls,
+  under 10,000 triangles; budget 12 and 80,000); the starboard anchor is a mesh of its own so it
+  hides while the anchor is down, and the chain view then hangs from its hawse pipe. The boxes
+  stay the physics and windage truth (`src/vessel` is unchanged); `vessel/boxMeshes.ts` builds
+  the plain set for every ship and the leftover boxes of the dressed one.
 - **Underwater view.** The renderer has no CPU ocean height, so the main thread sends the camera
   position with each `advance`/`step` message (`cameraProbe`, only while the camera is low enough
   to matter) and the worker answers with `SimFrame.cameraSurface` (`OceanField.surface`: η and

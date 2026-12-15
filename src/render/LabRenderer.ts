@@ -89,20 +89,11 @@ import {
 import { DEFAULT_WILDLIFE_SEED, WildlifeLayer } from './scenery/wildlife';
 import { MarineLifeLayer } from './underwater/marineLife';
 import {
-  applyWindows,
-  CONTAINER_TILE,
-  containerColor,
-  containerGrid,
-  DECK_HEIGHT,
   detailKit,
   detailTextures,
-  paintBox,
   PLATE_TILE,
   setVesselNight,
   VesselDetail,
-  WALL_UV,
-  WINDOW_TILES,
-  worldUvs,
 } from './vessel/detail';
 import {
   applyHullWeathering,
@@ -111,8 +102,14 @@ import {
   sheerHeights,
 } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { setShipDetail } from './vessel/boxDetail';
+import {
+  holdShadowSpan,
+  MAX_SHADOW_SPAN,
+  shadowSpan,
+  shipAoMode,
+  shipDetailOn,
+} from './vessel/shipDetail';
 import {
   godRaySteps,
   HULL_SHADOW_LAYER,
@@ -156,6 +153,13 @@ import {
 } from './underwater/optics';
 import { maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/seafloor';
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
+import { boxMeshes, HULL_COLORS, type BoxMeshDeps } from './vessel/boxMeshes';
+import { CargoDress, cargoRoles, type CargoRoles } from './vessel/cargoDress';
+
+export { mergeBoxes } from './vessel/boxMeshes';
+
+/** No boxes left out: the plain set. */
+const NO_SKIP: ReadonlySet<number> = new Set();
 
 export interface LabRendererOptions {
   onContextLost?: () => void;
@@ -167,20 +171,6 @@ const Q_WORLD_TO_THREE = new THREE.Quaternion().setFromAxisAngle(
   -Math.PI / 2,
 );
 const Q_THREE_TO_WORLD = Q_WORLD_TO_THREE.clone().invert();
-
-const HULL_COLORS: Record<VisualMaterial, number> = {
-  hull: 0xffffff,
-  deck: 0x4b5568,
-  superstructure: 0xe8eef6,
-  glass: 0x9bd7f5,
-  cargo: 0xb45309,
-  accent: 0xd97706,
-  wood: 0x5a3b22,
-  gold: 0xd4a72c,
-  flightdeck: 0x3b4047,
-  sail: 0xe6dcc3,
-  flag: 0x0b0b0b,
-};
 
 /**
  * Per-quality budgets for the effects: rain streaks, spray particles, cloud octaves, cascades
@@ -253,9 +243,6 @@ const BUDGET: Record<
 /** mistPuffs counts per second of a sustained burst (a slam lasts a fraction of one). */
 const MIST_RATE = 3;
 
-/** Width of the square the sun's shadow map covers, centred on the camera's focus [m]. */
-const SHADOW_SPAN = 260;
-
 /** Value of the ocean shader's `uOverlay` for each overlay mode. */
 const OVERLAY_CODES: Record<OverlayMode, number> = {
   none: 0,
@@ -267,6 +254,7 @@ const OVERLAY_CODES: Record<OverlayMode, number> = {
   pressure: 6,
   energy: 7,
 };
+
 /** Distance of the shadow camera from the focus, toward the sun [m]. */
 const SHADOW_DISTANCE = 800;
 
@@ -302,6 +290,12 @@ interface VesselView {
   bounds: THREE.Box3;
   /** How high the sea has wetted the hull, and the shader uniform that draws it. */
   wetting: { state: HullWetState; handle: HullWetHandle };
+  /** Box batches the dressed set draws its own way, in their plain form (below High). */
+  plain: THREE.Group;
+  /** The dressed boxes (High and up), built the first time they are shown. */
+  dressed: { group: THREE.Group; dress: CargoDress } | null;
+  /** Builds `dressed`; null for a vessel with no dressing. */
+  makeDressed: (() => { group: THREE.Group; dress: CargoDress }) | null;
 }
 
 /** Hull and superstructure bounds of a vessel, in its group's Three.js body axes. */
@@ -442,6 +436,7 @@ export class LabRenderer implements LabRendererApi {
     textures: 0,
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
+    ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -944,6 +939,7 @@ export class LabRenderer implements LabRendererApi {
       this.applyOceanDefines();
       this.rebuildSpray();
       this.rebuildMist();
+      this.applyShipDetail();
     }
     this.post.setSettings(settings);
     // Sun glint, sun disc and lightning only exceed 1.0 when something will bloom them.
@@ -1025,6 +1021,33 @@ export class LabRenderer implements LabRendererApi {
     for (const view of this.vessels.values()) {
       for (const mat of view.materials) setHullFouling(mat, hullFoulingOn(quality));
     }
+    this.applyShipDetail();
+  }
+
+  /** Ship close-up detail follows the quality and Cinematic (vessel/shipDetail.ts). */
+  private applyShipDetail(): void {
+    const on = shipDetailOn(this.quality);
+    let dressed = 0;
+    let built = false;
+    for (const view of this.vessels.values()) {
+      if (on && !view.dressed && view.makeDressed) {
+        view.dressed = view.makeDressed();
+        built = true;
+      }
+      if (view.dressed) {
+        view.dressed.group.visible = on;
+        view.plain.visible = !on;
+        if (on) dressed++;
+      }
+      for (const mat of view.materials) setShipDetail(mat, on, this.cinematic);
+    }
+    // New materials take the selection highlight like the rest of their ship.
+    if (built) this.applySelection();
+    this.stats.ship.detail = on;
+    this.stats.ship.dressed = dressed;
+    const ao = this.vessels.size ? shipAoMode(this.quality, this.cinematic) : 'off';
+    this.post.setShipAo(ao);
+    this.stats.ship.ao = ao;
   }
 
   /** Resize the spray pool to the quality and Cinematic budget (a no-op when it already fits). */
@@ -1421,7 +1444,9 @@ export class LabRenderer implements LabRendererApi {
       const scale = Math.sqrt(Math.max(def.beam, 2) / 10);
       const n = Math.min(40, Math.floor(level * 45 * budget * scale * dt + Math.random()));
       if (n <= 0) continue;
-      const at = rotate(state.attitude, view.smokeFrom);
+      // A dressed funnel smokes from its exhaust pipes, which replace the boxes on its top.
+      const from = view.dressed?.group.visible ? view.dressed.dress.exhaust : view.smokeFrom;
+      const at = rotate(state.attitude, from);
       const v = state.velocity;
       this.smoke.emit(
         {
@@ -1498,6 +1523,8 @@ export class LabRenderer implements LabRendererApi {
       maxLength = Math.max(maxLength, definition.length);
     }
     if (!this.userMoved) this.radius = THREE.MathUtils.clamp(maxLength * 2.4, 28, 700);
+    // The ship AO pass only runs while there are ships to darken.
+    this.applyShipDetail();
     const views = [...this.vessels.values()];
     for (const layer of this.layers) layer.setVessels?.(views);
     this.applySelection();
@@ -1617,12 +1644,15 @@ export class LabRenderer implements LabRendererApi {
     view.rig?.update(state.sailSet, state.braceDeg, state.apparentWindAngleDeg, state.apparentWind);
     view.detail.update(this.frame?.t ?? 0);
     view.foreAft?.update(state.sailSet, state.braceDeg, state.jibDeg, state.apparentWind);
-    // The chain runs from the anchor to the hawse pipe of the hull as drawn.
+    // The chain runs from the anchor to the hawse pipe of the hull as drawn: on a dressed cargo
+    // ship, out of the starboard hawse pipe, whose stowed anchor is the one let go.
     const bow = view.definition.points.bow;
+    const dressed = view.dressed?.group.visible ? view.dressed.dress : null;
+    dressed?.setAnchorDown(state.mooring.deployed && state.mooring.kind === 'anchor');
+    const hawse = dressed?.anchorGear?.hawseSide;
     view.chain.update(
       state.mooring,
-      this.tmpV
-        .set(bow.x, bow.z, -bow.y)
+      (hawse ? this.tmpV.copy(hawse) : this.tmpV.set(bow.x, bow.z, -bow.y))
         .applyQuaternion(view.group.quaternion)
         .add(view.group.position),
     );
@@ -1873,6 +1903,38 @@ export class LabRenderer implements LabRendererApi {
     if (!u.value || u.value === depth) u.value = depth;
   }
 
+  /** The shadow span in use (`holdShadowSpan`), null until the first fit. */
+  private heldShadowSpan: number | null = null;
+
+  /**
+   * The shadow map's span this frame (vessel/shipDetail.ts `shadowSpan`): fitted to the vessel
+   * nearest the orbit centre (within 200 m), in 10 m steps held against small changes
+   * (`holdShadowSpan`) so the texel grid holds still while the camera drifts and the ship heaves.
+   */
+  private fitShadowSpan(): number {
+    let nearest: VesselView | null = null;
+    let best = 200 * 200;
+    for (const view of this.vessels.values()) {
+      const p = view.group.position;
+      const d = (p.x - this.orbitCentre.x) ** 2 + (p.z - this.orbitCentre.z) ** 2;
+      if (d < best) {
+        best = d;
+        nearest = view;
+      }
+    }
+    const span = nearest
+      ? shadowSpan(
+          this.camera.position.distanceTo(nearest.group.position),
+          nearest.definition.length,
+          this.cinematic,
+        )
+      : shadowSpan(0, null, this.cinematic);
+    const held = holdShadowSpan(span, this.heldShadowSpan);
+    this.heldShadowSpan = held;
+    this.stats.ship.shadowSpan = held;
+    return held;
+  }
+
   private updateShadows(): void {
     const size = this.lightTier || this.underwater ? 0 : BUDGET[this.quality].shadow;
     const u = this.ocean.uniforms;
@@ -1914,7 +1976,8 @@ export class LabRenderer implements LabRendererApi {
       });
     }
     const cam = sun.shadow.camera;
-    const half = SHADOW_SPAN / 2;
+    const span = this.fitShadowSpan();
+    const half = span / 2;
     cam.left = -half;
     cam.right = half;
     cam.top = half;
@@ -1925,7 +1988,7 @@ export class LabRenderer implements LabRendererApi {
     const basis = this.shadowBasis.lookAt(dir, this.shadowZero, THREE.Object3D.DEFAULT_UP);
     const focus = this.shadowFocus.copy(this.orbitCentre).setY(0);
     const local = focus.applyMatrix4(this.shadowInv.copy(basis).invert());
-    const texel = SHADOW_SPAN / size;
+    const texel = span / size;
     local.x = Math.round(local.x / texel) * texel;
     local.y = Math.round(local.y / texel) * texel;
     focus.copy(local).applyMatrix4(basis);
@@ -2360,146 +2423,30 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
-    // Boxes sharing a material are merged into one mesh: one draw call (and one shadow draw)
-    // per material instead of one per container, deckhouse and fitting.
-    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    let deckSides: THREE.MeshStandardMaterial | null = null;
-    let order = 0;
-    let decks = 0;
-    for (const box of definition.superstructure) {
-      // Masts of a rigged ship are drawn round by the rig; their boxes only count as windage.
-      if (definition.sails && box.material === 'wood' && box.size.x < 1 && box.size.y < 1) continue;
-      // Likewise a yacht's mast and its boom (a thin wood spar) belong to the fore-and-aft rig.
-      if (
-        definition.foreAft &&
-        box.material === 'wood' &&
-        ((box.size.x < 1 && box.size.y < 1) || (box.size.y < 0.2 && box.size.z < 0.2))
-      ) {
-        continue;
-      }
-      let mat = shared.get(box.material);
-      if (!mat) {
-        mat = this.material(box.material, palette);
-        if (box.material === 'glass') {
-          mat.userData.glass = true;
-          mat.transparent = true;
-          mat.opacity = 0.45;
-          mat.roughness = 0.05;
-        }
-        if (box.material === 'flag') {
-          const tex = jollyRogerTexture();
-          textures.push(tex);
-          mat.map = tex;
-          mat.color.set(0xffffff);
-          mat.side = THREE.DoubleSide;
-        }
-        if (box.material === 'superstructure' && !definition.sails && !definition.foreAft) {
-          applyWindows(mat);
-        }
-        if (box.material === 'cargo') {
-          const tex = detailTextures();
-          mat.map = tex.container;
-          mat.normalMap = tex.containerNormal;
-          mat.normalScale.set(0.6, 0.6);
-          mat.vertexColors = true;
-          mat.color.set(0xffffff);
-          mat.roughness = 0.7;
-        }
-        if (box.material === 'flightdeck') {
-          const tex = flightDeckTexture();
-          textures.push(tex);
-          mat.map = tex;
-          mat.color.set(0xffffff);
-        }
-        materials.push(mat);
-        shared.set(box.material, mat);
-      }
-      // Boxes overlap freely (decks over decks, containers in stacks). Grow each one by a few
-      // millimetres more than the one before so coincident faces have a fixed winner instead
-      // of flickering between the two every frame.
-      const grow = 0.004 * ++order;
-      if (box.material === 'cargo') {
-        // A cargo block is drawn as the containers it stands for, each its own colour.
-        const yaw = box.yawDeg ? THREE.MathUtils.degToRad(box.yawDeg) : 0;
-        const geos: THREE.BufferGeometry[] = [];
-        for (const c of containerGrid(id, box)) {
-          const geo = new THREE.BoxGeometry(c.size.x + grow, c.size.z + grow, c.size.y + grow);
-          worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
-          paintBox(geo, containerColor(id, c.center), { shade: c.shade, fade: c.fade, ao: 0.3 });
-          geo.translate(
-            c.center.x - box.center.x,
-            c.center.z - box.center.z,
-            box.center.y - c.center.y,
-          );
-          if (yaw) geo.rotateY(yaw);
-          geo.translate(box.center.x, box.center.z, -box.center.y);
-          geos.push(geo);
-        }
-        const batch = batches.get(mat);
-        if (batch) batch.push(...geos);
-        else batches.set(mat, geos);
-        continue;
-      }
-      let sz = box.size.z + grow;
-      let cz = box.center.z;
-      let boxMat: THREE.Material | THREE.Material[] = mat;
-      if (box.material === 'flightdeck') {
-        // Close the gap between an overhanging flight deck and the hull's sheer line.
-        const bottom = Math.min(cz - box.size.z / 2, hullTop - 0.2);
-        // Stacked deck surfaces (the angled landing deck over the main deck) step up 3 cm each:
-        // invisible, but far above what any depth buffer resolves.
-        const top = cz + box.size.z / 2 + 0.03 * decks++;
-        sz = top - bottom;
-        cz = (top + bottom) / 2;
-        // Deck markings belong on the top face only; the edges are plain painted steel.
-        if (!deckSides) {
-          deckSides = this.material('superstructure', palette);
-          deckSides.color.set(palette.flightdeck ?? HULL_COLORS.flightdeck).multiplyScalar(0.8);
-          materials.push(deckSides);
-        }
-        boxMat = [deckSides, deckSides, mat, deckSides, deckSides, deckSides];
-      }
-      const w = box.size.x + grow;
-      const d = box.size.y + grow;
-      const minSide = Math.min(w, sz, d);
-      // Bevelled deckhouses and funnels catch the sun and the sky along their edges.
-      const bevel =
-        (box.material === 'superstructure' || box.material === 'accent') && minSide > 0.6;
-      const geo = bevel
-        ? new RoundedBoxGeometry(w, sz, d, 2, Math.min(0.25, 0.04 * minSide))
-        : new THREE.BoxGeometry(w, sz, d);
-      if (mat.map && box.material === 'superstructure') {
-        // Window bays on real deckhouses; funnels, masts and lockers stay plain wall.
-        const windows = box.size.z >= 2.2 && box.size.x >= 3 && box.size.y >= 3;
-        if (windows) {
-          worldUvs(geo, DECK_HEIGHT * WINDOW_TILES, DECK_HEIGHT * WINDOW_TILES, WALL_UV);
-        } else {
-          const uv = geo.getAttribute('uv');
-          for (let k = 0; k < uv.count; k++) uv.setXY(k, WALL_UV[0], WALL_UV[1]);
-        }
-      }
-      if (Array.isArray(boxMat)) {
-        // Per-face materials (the flight deck) keep a mesh of their own.
-        const mesh = new THREE.Mesh(geo, boxMat);
-        mesh.position.set(box.center.x, cz, -box.center.y);
-        if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
-        mesh.userData.pickKind = 'vessel';
-        mesh.userData.pickId = id;
-        group.add(mesh);
-        continue;
-      }
-      if (box.yawDeg) geo.rotateY(THREE.MathUtils.degToRad(box.yawDeg));
-      geo.translate(box.center.x, cz, -box.center.y);
-      const batch = batches.get(boxMat);
-      if (batch) batch.push(geo);
-      else batches.set(boxMat, [geo]);
-    }
-    for (const [batchMat, geos] of batches) {
-      const merged = mergeBoxes(geos);
-      const mesh = new THREE.Mesh(merged, batchMat);
-      mesh.userData.pickKind = 'vessel';
-      mesh.userData.pickId = id;
-      group.add(mesh);
+    // The cargo ship's dressed set (High and up) replaces some boxes; the batches of their
+    // materials go in `plain`, shown below High, and everything else is shared by both sets.
+    const roles = cargoRoles(definition);
+    const dressedKinds = new Set<VisualMaterial>(
+      roles
+        ? [roles.accommodation, roles.bridge, ...roles.glass, roles.funnel].map(
+            (i) => definition.superstructure[i]!.material,
+          )
+        : [],
+    );
+    const plain = new THREE.Group();
+    plain.name = 'plain-boxes';
+    group.add(plain);
+    for (const mesh of boxMeshes(
+      definition,
+      id,
+      NO_SKIP,
+      shared,
+      materials,
+      textures,
+      hullTop,
+      this.boxDeps,
+    )) {
+      (dressedKinds.has(mesh.userData.boxMaterial as VisualMaterial) ? plain : group).add(mesh);
     }
 
     let foreAft: ForeAftRigView | null = null;
@@ -2571,7 +2518,14 @@ export class LabRenderer implements LabRendererApi {
       smokeFrom,
       bounds: vesselBounds(definition),
       wetting: { state: new HullWetState(), handle: wetHandle },
+      plain,
+      dressed: null,
+      makeDressed: null,
     };
+    if (roles) {
+      view.makeDressed = () => this.buildDressed(view, roles, shared, hullTop, dressedKinds);
+    }
+    for (const mat of materials) setShipDetail(mat, shipDetailOn(this.quality), this.cinematic);
     this.applyDuck(view);
     // The underwater hull shadow draws the vessel alone, from its own render layer.
     group.traverse((o) => {
@@ -2622,6 +2576,64 @@ export class LabRenderer implements LabRendererApi {
     mesh.userData.pickKind = 'vessel';
     mesh.userData.pickId = id;
     return mesh;
+  }
+
+  /** What `boxMeshes` needs from the renderer. */
+  private readonly boxDeps: BoxMeshDeps = {
+    material: (kind, palette) => this.material(kind, palette),
+    texture: (kind) => (kind === 'flag' ? jollyRogerTexture() : flightDeckTexture()),
+    colors: HULL_COLORS,
+  };
+
+  /**
+   * The cargo ship's dressed set: the dressing itself and the batches of the materials it
+   * touches, without the boxes it replaces. Its materials join the vessel's (damage tint,
+   * highlight, disposal) and its meshes the vessel-only render layer.
+   */
+  private buildDressed(
+    view: VesselView,
+    roles: CargoRoles,
+    shared: Map<string, THREE.MeshStandardMaterial>,
+    hullTop: number,
+    kinds: ReadonlySet<VisualMaterial>,
+  ): { group: THREE.Group; dress: CargoDress } {
+    const def = view.definition;
+    const mat = (kind: VisualMaterial) => shared.get(kind) ?? this.material(kind, def.palette);
+    const dress = new CargoDress(def, view.id, roles, {
+      superstructure: mat('superstructure'),
+      accent: mat('accent'),
+      glass: mat('glass'),
+    });
+    const skip = new Set(dress.replaced);
+    def.superstructure.forEach((b, i) => {
+      if (!kinds.has(b.material)) skip.add(i);
+    });
+    const group = new THREE.Group();
+    group.name = 'dressed-boxes';
+    for (const mesh of boxMeshes(
+      def,
+      view.id,
+      skip,
+      shared,
+      view.materials,
+      view.textures,
+      hullTop,
+      this.boxDeps,
+    )) {
+      group.add(mesh);
+    }
+    group.add(dress.group);
+    for (const m of dress.materials) {
+      view.materials.push(m);
+      view.baseColors.push(m.color.clone());
+    }
+    group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.layers.enable(HULL_SHADOW_LAYER);
+    });
+    view.group.add(group);
+    // Paint the new materials for the ship's current damage on the next frame.
+    view.shownHealth = Number.NaN;
+    return { group, dress };
   }
 
   private material(
@@ -3041,19 +3053,4 @@ export class LabRenderer implements LabRendererApi {
     );
     this.camera.lookAt(target);
   }
-}
-
-/**
- * One geometry from several boxes in the same frame. Rounded and plain boxes differ in whether
- * they are indexed, so a mixed set is merged unindexed. The inputs are disposed.
- */
-export function mergeBoxes(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  if (geos.length === 1) return geos[0]!;
-  const indexed = geos.every((g) => g.index !== null);
-  const parts = indexed ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g));
-  for (const g of parts) g.clearGroups();
-  const merged = mergeGeometries(parts, false);
-  for (const g of new Set([...geos, ...parts])) g.dispose();
-  if (!merged) throw new Error('vessel boxes could not be merged');
-  return merged;
 }

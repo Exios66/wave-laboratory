@@ -10,7 +10,8 @@
  * Passes are an ordered list. The underwater absorption fog sits right after the scene pass
  * (it reads the target's depth texture) and forces the chain on while the camera is submerged,
  * even with every user effect off; on the 'light' tier that is the only time the cost is paid.
- * Ahead of it, on Ultra, `UnderwaterAoPass` draws contact shadows into its own targets; after
+ * Above water on Ultra, `ShipAoPass` darkens the ships' creases in place right after the scene.
+ * Ahead of the absorption fog, on Ultra, `UnderwaterAoPass` draws contact shadows into its own targets; after
  * it, on Cinematic, `UnderwaterDofPass` blurs by depth and copies the result back. Neither swaps.
  *
  * Antialiasing: the canvas MSAA does not carry into off-screen targets, so on the 'full' tier
@@ -35,6 +36,8 @@ import { UnderwaterAoPass } from '../underwater/UnderwaterAoPass';
 import { UnderwaterDofPass } from '../underwater/UnderwaterDofPass';
 import { UnderwaterPass, type UnderwaterParams } from '../underwater/UnderwaterPass';
 import { jitterOffset } from './taa';
+import { ShipAoPass } from './ShipAoPass';
+import type { ShipAoMode } from '../vessel/shipDetail';
 import { LensPass } from './LensPass';
 import type { Droplet } from '../sky/rainCurtains';
 import { TaaPass } from './TaaPass';
@@ -121,6 +124,8 @@ export class PostStack {
   private grade: ShaderPass | null = null;
   private underwaterPass: UnderwaterPass | null = null;
   private aoPass: UnderwaterAoPass | null = null;
+  private shipAoPass: ShipAoPass | null = null;
+  private shipAo: ShipAoMode = 'off';
   private dofPass: UnderwaterDofPass | null = null;
   private taaPass: TaaPass | null = null;
   private lensPass: LensPass | null = null;
@@ -157,6 +162,7 @@ export class PostStack {
         s.grain ||
         s.vignette ||
         this.underwater !== null ||
+        this.shipAoRunning ||
         this.taaRunning ||
         this.lensRunning ||
         this.shaftsRunning)
@@ -259,9 +265,28 @@ export class PostStack {
     this.underwater = params;
     this.underwaterPass?.set(params);
     if (this.aoPass) this.aoPass.enabled = this.aoRunning;
+    if (this.shipAoPass) this.shipAoPass.enabled = this.shipAoRunning;
     if (this.dofPass) this.dofPass.enabled = this.dofRunning;
     // Surfacing with every effect off: the HDR targets are not needed any more.
     if (params === null && this.composer && !this.active) this.disposeComposer();
+  }
+
+  /**
+   * Ambient occlusion over the ships above water: 'half' on Ultra, 'full' with Cinematic, 'off'
+   * otherwise (or with no ships). Forces the chain on while it runs.
+   */
+  setShipAo(mode: ShipAoMode): void {
+    this.shipAo = mode;
+    if (this.shipAoPass) {
+      if (mode !== 'off') this.shipAoPass.mode = mode;
+      this.shipAoPass.enabled = this.shipAoRunning;
+    }
+    if (this.composer && !this.active) this.disposeComposer();
+  }
+
+  /** Whether the ship ambient occlusion draws this frame (never submerged: see `aoRunning`). */
+  get shipAoRunning(): boolean {
+    return this.supported && this.shipAo !== 'off' && this.underwater === null;
   }
 
   /** Whether the underwater ambient occlusion draws this frame (Ultra and Cinematic, submerged). */
@@ -364,6 +389,9 @@ export class PostStack {
     const ao = new UnderwaterAoPass(this.camera);
     ao.enabled = this.aoRunning;
     underwater.setAoTexture(ao.texture);
+    const shipAo = new ShipAoPass(this.scene, this.camera);
+    if (this.shipAo !== 'off') shipAo.mode = this.shipAo;
+    shipAo.enabled = this.shipAoRunning;
     const dof = new UnderwaterDofPass(this.camera);
     dof.enabled = this.dofRunning;
     const taa = new TaaPass(this.camera);
@@ -372,6 +400,8 @@ export class PostStack {
     const passes: Pass[] = [
       new RenderPass(this.scene, this.camera),
       this.sceneDone,
+      // Above water: multiplies contact shadows into the ships, in place (no swap).
+      shipAo,
       // Draws into its own half-size targets only; the underwater pass multiplies it in.
       ao,
       underwater,
@@ -393,6 +423,7 @@ export class PostStack {
     this.grade = grade;
     this.underwaterPass = underwater;
     this.aoPass = ao;
+    this.shipAoPass = shipAo;
     this.dofPass = dof;
     this.taaPass = taa;
     this.lensPass = lens;
@@ -423,6 +454,7 @@ export class PostStack {
     this.grade = null;
     this.underwaterPass = null;
     this.aoPass = null;
+    this.shipAoPass = null;
     this.dofPass = null;
     this.taaPass = null;
     this.lensPass = null;

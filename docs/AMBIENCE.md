@@ -45,6 +45,16 @@ Above water the same settings shade the sea and its spray (`render/ocean/heroWat
 
 Mist adds one draw call on High and Ultra (a second spray pool); Cinematic adds none.
 
+Ships close up follow the same settings (`render/vessel/shipDetail.ts`; Low and Medium are unchanged):
+
+| Setting       | Rounded, worn box edges, rust streaks, wall-foot darkening | Ship ambient occlusion | Sun shadow fitted to the nearest ship | Dressed cargo ship |
+| ------------- | ---------------------------------------------------------- | ---------------------- | ------------------------------------- | ------------------ |
+| High          | yes                                                        | –                      | yes                                   | yes                |
+| Ultra         | yes                                                        | half-res SAO           | yes                                   | yes                |
+| **Cinematic** | yes, with a finer wear octave and a sharper bevel fade     | full-res SAO           | yes, tighter                          | yes                |
+
+The dressed cargo ship (stepped accommodation with walkways and galleries, bridge wings, a banded funnel, lifeboats on davits, deck gear, lashing walkways and anchors) adds 9 draw calls on High and up; no other ship type adds any. The ship AO pass costs one vessel depth prepass and one SAO pass on Ultra, and does not run under water.
+
 Island reefs: when `islands` is on and the sea is deep, `reefsNear` turns each island into a `ReefSource`; `floorDepthAt(x, y, envDepth, reefs)` gives a 1.5 to 4 m lagoon floor, then a 1:8 shelf (60 m deep roughly 430 m past the lagoon edge, influence ends at 600 m). The floor, plants, coral, rocks and wrecks draw only where that floor exists (`floorModeAt`); the camera clamp over a reef is `maxCameraDepthAt`. Far from every island, or with islands off, ordinary deep water is blue water with no floor (draws: particles, plus the shafts on full). The one exception is the home reef below, which stays visible with islands off. Islands start at least 450 m from the origin, so the default start gets its own **home reef** (`HOME_REEF`): a submerged seamount centred on the origin with an 8 to 14 m crest (radius 250 m) and flanks shelving at 1:6 into blue water by about 800 m, dressed with the same kelp, coral, rocks and the Flight 19 Avenger. It is scenery only: no island above water, so islands, traffic and navigation clear zones ignore it, and physics keeps `env.depth` (the wave field and hull hydrostatics never see it). It follows the `underwater` toggle and is independent of the `islands` toggle.
 
 Each cap lives in the module that enforces it (`render/scenery/traffic.ts`, `render/underwater/scenery.ts`).

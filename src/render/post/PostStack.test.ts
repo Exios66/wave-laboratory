@@ -217,3 +217,27 @@ describe('PostStack sun shafts', () => {
     expect(light.shaftsRunning).toBe(false);
   });
 });
+
+describe('PostStack ship ambient occlusion', () => {
+  it('forces the chain on above water and stands down while submerged', () => {
+    const { post } = setup();
+    expect(post.active).toBe(false);
+    post.setShipAo('half');
+    expect(post.shipAoRunning).toBe(true);
+    expect(post.active).toBe(true);
+    post.setUnderwater(UNDER);
+    expect(post.shipAoRunning).toBe(false);
+    post.setUnderwater(null);
+    expect(post.shipAoRunning).toBe(true);
+    post.setShipAo('off');
+    expect(post.shipAoRunning).toBe(false);
+    expect(post.active).toBe(false);
+  });
+
+  it('never runs without half-float targets', () => {
+    const { post } = setup(false);
+    post.setShipAo('full');
+    expect(post.shipAoRunning).toBe(false);
+    expect(post.active).toBe(false);
+  });
+});
