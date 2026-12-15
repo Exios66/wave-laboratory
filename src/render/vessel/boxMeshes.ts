@@ -28,6 +28,21 @@ import {
 import { bevelRadius } from './shipDetail';
 import { hullWeathering } from './weathering';
 
+/** Default paint per visual material (sRGB hex); a vessel's palette overrides it. */
+export const HULL_COLORS: Record<VisualMaterial, number> = {
+  hull: 0xffffff,
+  deck: 0x4b5568,
+  superstructure: 0xe8eef6,
+  glass: 0x9bd7f5,
+  cargo: 0xb45309,
+  accent: 0xd97706,
+  wood: 0x5a3b22,
+  gold: 0xd4a72c,
+  flightdeck: 0x3b4047,
+  sail: 0xe6dcc3,
+  flag: 0x0b0b0b,
+};
+
 /** What `boxMeshes` needs from the renderer: its materials, canvas textures and paint colours. */
 export interface BoxMeshDeps {
   material(

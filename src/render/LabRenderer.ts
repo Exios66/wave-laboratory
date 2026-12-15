@@ -146,7 +146,8 @@ import {
 } from './underwater/optics';
 import { maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/seafloor';
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
-import { boxMeshes, type BoxMeshDeps } from './vessel/boxMeshes';
+import { boxMeshes, HULL_COLORS, type BoxMeshDeps } from './vessel/boxMeshes';
+import { CargoDress, cargoRoles, type CargoRoles } from './vessel/cargoDress';
 
 export { mergeBoxes } from './vessel/boxMeshes';
 
@@ -163,20 +164,6 @@ const Q_WORLD_TO_THREE = new THREE.Quaternion().setFromAxisAngle(
   -Math.PI / 2,
 );
 const Q_THREE_TO_WORLD = Q_WORLD_TO_THREE.clone().invert();
-
-const HULL_COLORS: Record<VisualMaterial, number> = {
-  hull: 0xffffff,
-  deck: 0x4b5568,
-  superstructure: 0xe8eef6,
-  glass: 0x9bd7f5,
-  cargo: 0xb45309,
-  accent: 0xd97706,
-  wood: 0x5a3b22,
-  gold: 0xd4a72c,
-  flightdeck: 0x3b4047,
-  sail: 0xe6dcc3,
-  flag: 0x0b0b0b,
-};
 
 /**
  * Per-quality budgets for the effects: rain streaks, spray particles, cloud octaves, cascades
@@ -284,6 +271,12 @@ interface VesselView {
   bounds: THREE.Box3;
   /** How high the sea has wetted the hull, and the shader uniform that draws it. */
   wetting: { state: HullWetState; handle: HullWetHandle };
+  /** Box batches the dressed set draws its own way, in their plain form (below High). */
+  plain: THREE.Group;
+  /** The dressed boxes (High and up), built the first time they are shown. */
+  dressed: { group: THREE.Group; dress: CargoDress } | null;
+  /** Builds `dressed`; null for a vessel with no dressing. */
+  makeDressed: (() => { group: THREE.Group; dress: CargoDress }) | null;
 }
 
 /** Hull and superstructure bounds of a vessel, in its group's Three.js body axes. */
@@ -1011,10 +1004,24 @@ export class LabRenderer implements LabRendererApi {
   /** Ship close-up detail follows the quality and Cinematic (vessel/shipDetail.ts). */
   private applyShipDetail(): void {
     const on = shipDetailOn(this.quality);
+    let dressed = 0;
+    let built = false;
     for (const view of this.vessels.values()) {
+      if (on && !view.dressed && view.makeDressed) {
+        view.dressed = view.makeDressed();
+        built = true;
+      }
+      if (view.dressed) {
+        view.dressed.group.visible = on;
+        view.plain.visible = !on;
+        if (on) dressed++;
+      }
       for (const mat of view.materials) setShipDetail(mat, on, this.cinematic);
     }
+    // New materials take the selection highlight like the rest of their ship.
+    if (built) this.applySelection();
     this.stats.ship.detail = on;
+    this.stats.ship.dressed = dressed;
     const ao = this.vessels.size ? shipAoMode(this.quality, this.cinematic) : 'off';
     this.post.setShipAo(ao);
     this.stats.ship.ao = ao;
@@ -2365,6 +2372,19 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
+    // The cargo ship's dressed set (High and up) replaces some boxes; the batches of their
+    // materials go in `plain`, shown below High, and everything else is shared by both sets.
+    const roles = cargoRoles(definition);
+    const dressedKinds = new Set<VisualMaterial>(
+      roles
+        ? [roles.accommodation, roles.bridge, ...roles.glass, roles.funnel].map(
+            (i) => definition.superstructure[i]!.material,
+          )
+        : [],
+    );
+    const plain = new THREE.Group();
+    plain.name = 'plain-boxes';
+    group.add(plain);
     for (const mesh of boxMeshes(
       definition,
       id,
@@ -2375,7 +2395,7 @@ export class LabRenderer implements LabRendererApi {
       hullTop,
       this.boxDeps,
     )) {
-      group.add(mesh);
+      (dressedKinds.has(mesh.userData.boxMaterial as VisualMaterial) ? plain : group).add(mesh);
     }
 
     let foreAft: ForeAftRigView | null = null;
@@ -2447,7 +2467,13 @@ export class LabRenderer implements LabRendererApi {
       smokeFrom,
       bounds: vesselBounds(definition),
       wetting: { state: new HullWetState(), handle: wetHandle },
+      plain,
+      dressed: null,
+      makeDressed: null,
     };
+    if (roles) {
+      view.makeDressed = () => this.buildDressed(view, roles, shared, hullTop, dressedKinds);
+    }
     for (const mat of materials) setShipDetail(mat, shipDetailOn(this.quality), this.cinematic);
     this.applyDuck(view);
     // The underwater hull shadow draws the vessel alone, from its own render layer.
@@ -2507,6 +2533,57 @@ export class LabRenderer implements LabRendererApi {
     texture: (kind) => (kind === 'flag' ? jollyRogerTexture() : flightDeckTexture()),
     colors: HULL_COLORS,
   };
+
+  /**
+   * The cargo ship's dressed set: the dressing itself and the batches of the materials it
+   * touches, without the boxes it replaces. Its materials join the vessel's (damage tint,
+   * highlight, disposal) and its meshes the vessel-only render layer.
+   */
+  private buildDressed(
+    view: VesselView,
+    roles: CargoRoles,
+    shared: Map<string, THREE.MeshStandardMaterial>,
+    hullTop: number,
+    kinds: ReadonlySet<VisualMaterial>,
+  ): { group: THREE.Group; dress: CargoDress } {
+    const def = view.definition;
+    const mat = (kind: VisualMaterial) => shared.get(kind) ?? this.material(kind, def.palette);
+    const dress = new CargoDress(def, view.id, roles, {
+      superstructure: mat('superstructure'),
+      accent: mat('accent'),
+      glass: mat('glass'),
+    });
+    const skip = new Set(dress.replaced);
+    def.superstructure.forEach((b, i) => {
+      if (!kinds.has(b.material)) skip.add(i);
+    });
+    const group = new THREE.Group();
+    group.name = 'dressed-boxes';
+    for (const mesh of boxMeshes(
+      def,
+      view.id,
+      skip,
+      shared,
+      view.materials,
+      view.textures,
+      hullTop,
+      this.boxDeps,
+    )) {
+      group.add(mesh);
+    }
+    group.add(dress.group);
+    for (const m of dress.materials) {
+      view.materials.push(m);
+      view.baseColors.push(m.color.clone());
+    }
+    group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) o.layers.enable(HULL_SHADOW_LAYER);
+    });
+    view.group.add(group);
+    // Paint the new materials for the ship's current damage on the next frame.
+    view.shownHealth = Number.NaN;
+    return { group, dress };
+  }
 
   private material(
     kind: VisualMaterial,

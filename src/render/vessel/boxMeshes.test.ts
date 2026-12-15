@@ -87,7 +87,7 @@ describe('boxMeshes', () => {
   it('factored box meshes are unchanged', () => {
     const all: Record<string, Record<string, [number, number]>> = {};
     for (const type of VesselTypeSchema.options) all[type] = plainCounts(type);
-    if (process.env.PRINT_BOX_COUNTS) console.log(JSON.stringify(all));
+    if (process.env.PRINT_BOX_COUNTS) console.info(JSON.stringify(all));
     expect(all).toEqual(PINNED);
   });
 });
