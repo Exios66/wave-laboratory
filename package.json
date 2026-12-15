@@ -38,7 +38,7 @@
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
-    "@playwright/test": "1.56.1",
+    "@playwright/test": "1.66.0",
     "@types/node": "^22.20.4",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
