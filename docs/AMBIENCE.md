@@ -63,13 +63,13 @@ Seabed life (`render/underwater/seabedLife.ts`, full tier only): starfish, sea u
 
 Each is a pure function of a fixed seed and the clock, so the same moment always shows the same event, and each costs nothing while absent (`RendererStats.events` reports them):
 
-| Event          | Module                                           | When                                                                                                                                | Tiers         | Draw calls                     |
-| -------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------ |
-| Rainbow        | `render/sky/rainbow.ts`                          | Rain over 2 mm/h and the sun 0°–42° up; fades under cloud from 0.6 to 0.85 cover. Two extra curtains stand at the bow's feet        | Medium and up | none (on the rain curtains)    |
-| Shooting stars | `render/sky/meteors.ts`, `meteorLayer.ts`        | Sun 10° down, cloud under 0.4, visibility from 10 km; about one every 40 s, more before dawn; 1 in 12 a fireball with a green train | Medium and up | 1 while a meteor is in the sky |
-| Waterspout     | `render/sky/waterspout.ts`, `waterspoutLayer.ts` | A squall over 0.3 with rain over 4 mm/h and cloud over 0.6; half of the 10-minute slots hold one, 2–5 minutes long, 1.5–4 km away   | High and up   | 1 while standing               |
+| Event          | Module                                           | When                                                                                                                                                     | Tiers         | Draw calls                     |
+| -------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------ |
+| Rainbow        | `render/sky/rainbow.ts`                          | Rain over 2 mm/h and the sun 0°–42° up; fades under cloud from 0.6 to 0.85 cover. Two extra curtains stand at the bow's feet                             | Medium and up | none (on the rain curtains)    |
+| Shooting stars | `render/sky/meteors.ts`, `meteorLayer.ts`        | Sun 10° down, cloud under 0.4, visibility from 10 km; about one every 40 s, more before dawn; 1 in 12 a fireball with a green train                      | Medium and up | 1 while a meteor is in the sky |
+| Waterspout     | `render/sky/waterspout.ts`, `waterspoutLayer.ts` | A squall over 0.3 with rain over 4 mm/h and cloud over 0.6 where the spout stands; half of the 10-minute slots hold one, 2–5 minutes long, 1.5–4 km away | High and up   | 1 while standing               |
 
-Meteors and waterspouts are hidden while the camera is under water.
+Meteors and waterspouts are hidden while the camera is under water. A waterspout's weather is read where it stands, not at the camera: inside a squall's downpour visibility falls under 2 km and would hide it, so spouts are seen from the clearer air ahead of or behind a squall line.
 
 Each cap lives in the module that enforces it (`render/scenery/traffic.ts`, `render/underwater/scenery.ts`).
 

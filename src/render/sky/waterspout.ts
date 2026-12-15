@@ -45,14 +45,15 @@ const GATE_CLOSE_S = 90;
 /**
  * One step of the eased gate from `eased` toward `target` over `dt` [s]. A step that is not a
  * finite, positive time (the renderer's first frame has no previous frame to measure from) leaves
- * the gate where it is, and a gate that is not a number restarts from closed: a NaN would never
- * close again and would reach the spout's opacity.
+ * the gate where it is, a gate that is not a number restarts from closed and a target that is not
+ * a number counts as calm: a NaN would never close again and would reach the spout's opacity.
  */
 export function easeSpoutGate(eased: number, target: number, dt: number): number {
   const from = Number.isFinite(eased) ? eased : 0;
+  const goal = Number.isFinite(target) ? target : 0;
   const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
-  const rate = target > from ? 1 / GATE_OPEN_S : 1 / GATE_CLOSE_S;
-  return from + Math.min(rate * step, Math.max(-rate * step, target - from));
+  const rate = goal > from ? 1 / GATE_OPEN_S : 1 / GATE_CLOSE_S;
+  return from + Math.min(rate * step, Math.max(-rate * step, goal - from));
 }
 
 /** The spout standing at sim time `t` [s], or null. */

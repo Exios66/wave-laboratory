@@ -23,6 +23,8 @@ describe('waterspout gate', () => {
       expect(easeSpoutGate(0.4, 1, dt)).toBe(0.4);
     }
     expect(easeSpoutGate(Number.NaN, 0, 1)).toBe(0);
+    // A target that is not a number closes the gate as a calm would.
+    expect(easeSpoutGate(0.5, Number.NaN, 1)).toBeCloseTo(0.5 - 1 / 90, 6);
   });
 });
 

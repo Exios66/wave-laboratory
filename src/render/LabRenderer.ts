@@ -71,7 +71,7 @@ import { SailorLayer } from './scenery/sailors';
 import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
-import { easeSpoutGate, spoutGate } from './sky/waterspout';
+import { spoutGate } from './sky/waterspout';
 import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
@@ -479,8 +479,6 @@ export class LabRenderer implements LabRendererApi {
   private readonly curtains = new RainCurtainLayer();
   private readonly meteors = new MeteorLayer();
   private readonly spout = new WaterspoutLayer();
-  /** The waterspout gate, eased: quick to open, slow to close once a spout has formed. */
-  private spoutGateEased = 0;
   /** Drops on the camera lens in rain and spray (see `stepDroplets`). */
   private readonly lensState: { drops: Droplet[]; carry: number } = { drops: [], carry: 0 };
   private readonly layers: SceneryLayer[] = [
@@ -1271,16 +1269,13 @@ export class LabRenderer implements LabRendererApi {
     });
     // Seen from under the water the sky is a bright window, not a starfield.
     if (this.underwater) this.meteors.object.visible = false;
-    // A waterspout under a squall (High and up). The gate opens over about 5 s; once a spout has
-    // formed it outlives the passing squall front by a minute or two rather than vanishing with it.
-    this.spoutGateEased = easeSpoutGate(
-      this.spoutGateEased,
-      spoutGate(this.windSample.squall, rain, cloud),
-      dt,
-    );
+    // A waterspout under a squall (High and up), gated by the weather where it stands: the
+    // camera sees it from clear air, not from inside the downpour that would hide it.
     this.spout.update({
       t,
-      gate: this.spoutGateEased,
+      dt,
+      gateAt: (x, z) =>
+        wf ? spoutGate(wf.squall(x, -z, t), wf.rainAt(x, -z, t), wf.cloudAt(x, -z, t)) : 0,
       windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
       windSpeed: wind,
       camera: this.camera,

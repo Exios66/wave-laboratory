@@ -15,39 +15,70 @@ function meshes(layer: WaterspoutLayer): THREE.Mesh[] {
 }
 
 describe('WaterspoutLayer', () => {
-  const layer = new WaterspoutLayer();
   // The middle of the first spout's life.
   let mid = -1;
   for (let t = 0; t < 36000 && mid < 0; t += 5) {
-    const s = spoutAt(layer.seed, t);
+    const s = spoutAt(new WaterspoutLayer().seed, t);
     if (s) mid = s.start + s.life / 2 - 30;
   }
   const windFromRad = Math.PI / 2; // From the east: drifts west (−x).
-  const base = { t: mid, gate: 1, windFromRad, windSpeed: 15, camera, light: 0.6 };
+  const open = () => 1;
+  const base = { t: mid, dt: 10, gateAt: open, windFromRad, windSpeed: 15, camera, light: 0.6 };
+  /** Metres from the camera, across the sea. */
+  const fromCamera = (x: number, z: number) =>
+    Math.hypot(x - camera.position.x, z - camera.position.z);
 
   it('is one mesh, drawn only on High and up with a spout under a squall', () => {
-    expect(meshes(layer)).toHaveLength(1);
-    const [mesh] = meshes(layer);
     for (const input of [
       { ...base, tier: 'mid' as const },
       { ...base, tier: 'lite' as const },
-      { ...base, tier: 'full' as const, gate: 0 },
+      { ...base, tier: 'full' as const, gateAt: () => 0 },
     ]) {
+      const layer = new WaterspoutLayer();
       layer.update(input);
       expect(layer.active).toBe(false);
-      expect(mesh!.visible).toBe(false);
+      expect(meshes(layer)[0]!.visible).toBe(false);
     }
+    const layer = new WaterspoutLayer();
+    expect(meshes(layer)).toHaveLength(1);
     layer.update({ ...base, tier: 'full' });
     expect(layer.active).toBe(true);
-    expect(mesh!.visible).toBe(true);
+    expect(meshes(layer)[0]!.visible).toBe(true);
   });
 
   it('draws nothing for a gate that is not a number', () => {
-    layer.update({ ...base, tier: 'full', gate: Number.NaN });
+    const layer = new WaterspoutLayer();
+    layer.update({ ...base, tier: 'full', gateAt: () => Number.NaN });
+    expect(layer.active).toBe(false);
+    layer.update({ ...base, tier: 'full', dt: Number.NaN });
+    expect(layer.active).toBe(false);
+  });
+
+  it('forms under the squall where it stands, not where the camera is', () => {
+    // Spouts form 1.5–4 km out. A squall over the camera alone raises none (and would hide one
+    // in its downpour); a squall out there raises one the camera can see from clear air.
+    const near = new WaterspoutLayer();
+    near.update({ ...base, tier: 'full', gateAt: (x, z) => (fromCamera(x, z) < 1000 ? 1 : 0) });
+    expect(near.active).toBe(false);
+    const far = new WaterspoutLayer();
+    far.update({ ...base, tier: 'full', gateAt: (x, z) => (fromCamera(x, z) > 1000 ? 1 : 0) });
+    expect(far.active).toBe(true);
+  });
+
+  it('opens over about 5 s and outlives the squall front by a minute or so', () => {
+    const layer = new WaterspoutLayer();
+    layer.update({ ...base, tier: 'full', dt: 1 });
+    expect(layer.gate).toBeCloseTo(0.2, 6);
+    layer.update({ ...base, tier: 'full', dt: 10 });
+    expect(layer.gate).toBe(1);
+    layer.update({ ...base, tier: 'full', gateAt: () => 0, dt: 30 });
+    expect(layer.active).toBe(true);
+    layer.update({ ...base, tier: 'full', gateAt: () => 0, dt: 60 });
     expect(layer.active).toBe(false);
   });
 
   it('stands on the sea and reaches the cloud base', () => {
+    const layer = new WaterspoutLayer();
     const [mesh] = meshes(layer);
     layer.update({ ...base, tier: 'full' });
     mesh!.updateMatrixWorld(true);
@@ -59,12 +90,14 @@ describe('WaterspoutLayer', () => {
   });
 
   it('drifts downwind', () => {
+    const layer = new WaterspoutLayer();
     const [mesh] = meshes(layer);
     layer.update({ ...base, tier: 'full' });
     const p0 = mesh!.position.clone();
     // The camera moving does not drag the spout with it.
     camera.position.x += 500;
     layer.update({ ...base, tier: 'full', t: mid + 60 });
+    camera.position.x -= 500;
     const d = mesh!.position.clone().sub(p0);
     expect(d.x).toBeLessThan(-100);
     expect(Math.abs(d.z)).toBeLessThan(1);

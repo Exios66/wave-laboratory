@@ -2,19 +2,23 @@
  * A waterspout under a squall: one open cylinder, shaped in the vertex shader into a slender,
  * gently bending funnel from the cloud base down to the sea, where it flares into a sheath of
  * spray. It reaches down from the cloud as it forms, twists slowly, drifts with the wind from
- * where it formed and thins away as it dissolves. Translucent grey-white, densest where the eye
+ * where it formed and thins away as it dissolves. It needs a squall where it stands, not where
+ * the camera is: seen from inside the squall's downpour a spout 1.5–4 km off would be lost in the
+ * rain, so they are seen, as at sea, from the clearer air ahead of or behind a squall line. Translucent grey-white, densest where the eye
  * looks through the most of its wall, and fogged like the rest of the distance. Visual only; High
  * and up.
  */
 import * as THREE from 'three';
 import type { SceneryTier } from '../scenery/types';
-import { spoutAt, spoutPhase } from './waterspout';
+import { easeSpoutGate, spoutAt, spoutPhase } from './waterspout';
 
 export interface WaterspoutInput {
   /** Sim time [s]. */
   t: number;
-  /** spoutGate() for the weather at the camera, eased (0–1). */
-  gate: number;
+  /** Frame time [s]; a step that is not a finite positive time holds the gate where it is. */
+  dt: number;
+  /** spoutGate() for the weather at a point of the sea (Three x and z [m]), 0–1. */
+  gateAt: (x: number, z: number) => number;
   /** Compass bearing the wind blows FROM [rad]. */
   windFromRad: number;
   /** Wind speed [m/s]. */
@@ -102,6 +106,8 @@ export class WaterspoutLayer {
   /** The spout the anchor belongs to (its start time), and where it formed. */
   private anchorStart = Number.NaN;
   private readonly anchor = new THREE.Vector3();
+  /** The gate at the spout, eased: open over 5 s, closed over 90 s (see easeSpoutGate). */
+  private eased = 0;
 
   constructor() {
     // Unit height, standing on y = 0; the shader sets the radius.
@@ -132,6 +138,11 @@ export class WaterspoutLayer {
     this.object.visible = false;
   }
 
+  /** The eased gate at the current spout (0–1). */
+  get gate(): number {
+    return this.eased;
+  }
+
   /** Whether a spout is being drawn this frame. */
   get active(): boolean {
     return this.object.visible;
@@ -139,36 +150,40 @@ export class WaterspoutLayer {
 
   update(input: WaterspoutInput): void {
     this.object.visible = false;
-    // `!(gate > 0)` also turns away a gate that is not a number.
-    if (input.tier !== 'full' || !(input.gate > 0)) return;
     const s = spoutAt(this.seed, input.t);
-    if (!s) return;
-    const phase = spoutPhase(s, input.t);
-    if (phase <= 0) return;
-    if (s.start !== this.anchorStart) {
-      // It forms where the camera then was plus its bearing and distance, and stays there.
-      const cam = input.camera.position;
-      this.anchorStart = s.start;
-      this.anchor.set(
-        cam.x + Math.sin(s.bearingRad) * s.distanceM,
+    const phase = s ? spoutPhase(s, input.t) : 0;
+    let target = 0;
+    if (s && phase > 0) {
+      if (s.start !== this.anchorStart) {
+        // It forms where the camera then was plus its bearing and distance, and stays there.
+        const cam = input.camera.position;
+        this.anchorStart = s.start;
+        this.anchor.set(
+          cam.x + Math.sin(s.bearingRad) * s.distanceM,
+          0,
+          cam.z - Math.cos(s.bearingRad) * s.distanceM,
+        );
+        this.eased = 0;
+      }
+      // Downwind is opposite the bearing the wind blows from.
+      const drift = DRIFT * input.windSpeed * (input.t - s.start);
+      this.object.position.set(
+        this.anchor.x - Math.sin(input.windFromRad) * drift,
         0,
-        cam.z - Math.cos(s.bearingRad) * s.distanceM,
+        this.anchor.z + Math.cos(input.windFromRad) * drift,
       );
+      target = input.gateAt(this.object.position.x, this.object.position.z);
     }
-    // Downwind is opposite the bearing the wind blows from.
-    const drift = DRIFT * input.windSpeed * (input.t - s.start);
-    this.object.position.set(
-      this.anchor.x - Math.sin(input.windFromRad) * drift,
-      0,
-      this.anchor.z + Math.cos(input.windFromRad) * drift,
-    );
+    this.eased = easeSpoutGate(this.eased, target, input.dt);
+    // `!(gate > 0)` also turns away a gate that is not a number.
+    if (!s || phase <= 0 || input.tier !== 'full' || !(this.eased > 0)) return;
     this.object.scale.set(1, CLOUD_BASE, 1);
     const u = this.material.uniforms;
     const age = (input.t - s.start) / s.life;
     u.uReach!.value = Math.min(1, age / 0.3);
     u.uTime!.value = input.t - s.start;
     u.uTwist!.value = s.twist;
-    u.uAlpha!.value = 0.55 * phase * Math.min(1, input.gate);
+    u.uAlpha!.value = 0.55 * phase * Math.min(1, this.eased);
     const k = 0.3 + 0.7 * Math.min(1, Math.max(0, input.light));
     (u.uColor!.value as THREE.Color).setRGB(0.6 * k, 0.62 * k, 0.66 * k);
     this.object.visible = true;
