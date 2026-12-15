@@ -11,7 +11,7 @@
 [![Three.js / WebGL 2](https://img.shields.io/badge/Three.js-WebGL_2-2DD4BF?style=for-the-badge)](src/render)
 [![Deterministic](https://img.shields.io/badge/sea-deterministic_seed-38BDF8?style=for-the-badge)](docs/PLAN.md)
 
-[![Tests](https://img.shields.io/badge/tests-632_passing-2EA043)](src/)
+[![972 tests, unit and validation (Vitest, run locally)](https://img.shields.io/badge/tests-972-informational)](#quickstart)
 [![Live demo](https://img.shields.io/badge/demo-live_on_Pages-6C63FF)](https://exios66.github.io/wave-laboratory/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](src/ui)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_22-339933?logo=node.js&logoColor=white)](package.json)
@@ -32,7 +32,7 @@ instruments. Every experiment is **deterministic**: the same experiment file
 always produces the same sea, the same weather and the same ship response.
 
 <div align="center">
-<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 632 unit and statistical physics tests." width="100%"/>
+<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 972 unit and statistical physics tests." width="100%"/>
 </div>
 
 It runs entirely in your browser: a React 19 UI, a fixed-step physics kernel in
@@ -192,7 +192,7 @@ axe on desktop and phone-sized viewports.
 ## Quickstart
 
 > [!NOTE]
-> **Verified locally:** the suite runs `632 passed (70 files)` on Node 22 with
+> **Verified locally:** the suite runs `972 passed (106 files)` on Node 22 with
 > `pnpm`; `pnpm dev` serves at [http://localhost:5173](http://localhost:5173)
 > and `pnpm build` produces the Pages build.
 
