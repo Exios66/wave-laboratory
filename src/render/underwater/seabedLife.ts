@@ -424,6 +424,75 @@ export function drawnFloorDepth(
   return Math.min(bc, ad);
 }
 
+/** One piece's triangles in its own frame, with a flat normal per vertex, ready to place. */
+interface BuiltShape {
+  readonly pos: Float32Array;
+  readonly col: Float32Array;
+  readonly sway: Float32Array;
+  readonly nrm: Float32Array;
+}
+
+function buildShape(kind: LifeKind, phase: number): BuiltShape {
+  const shape = new Shape();
+  BUILDERS[kind](shape, mulberry32(((phase * 0xffffffff) >>> 0) ^ LIFE_CODE[kind]));
+  const pos = Float32Array.from(shape.pos);
+  const nrm = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 9) {
+    // The face normal, as computeVertexNormals gives a non-indexed mesh: (c - b) x (a - b).
+    const ex = pos[i + 6]! - pos[i + 3]!;
+    const ey = pos[i + 7]! - pos[i + 4]!;
+    const ez = pos[i + 8]! - pos[i + 5]!;
+    const fx = pos[i]! - pos[i + 3]!;
+    const fy = pos[i + 1]! - pos[i + 4]!;
+    const fz = pos[i + 2]! - pos[i + 5]!;
+    let nx = ey * fz - ez * fy;
+    let ny = ez * fx - ex * fz;
+    let nz = ex * fy - ey * fx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len;
+    ny /= len;
+    nz /= len;
+    for (let k = 0; k < 9; k += 3) {
+      nrm[i + k] = nx;
+      nrm[i + k + 1] = ny;
+      nrm[i + k + 2] = nz;
+    }
+  }
+  return { pos, col: Float32Array.from(shape.col), sway: Float32Array.from(shape.sway), nrm };
+}
+
+/**
+ * Built pieces by kind and phase (each piece is a pure function of the two), kept across
+ * rebuilds: a rebuild 10 m on shares most of its pieces with the last one. Least recently used
+ * pieces go first once `max` are held.
+ */
+export class LifeShapeCache {
+  /** Pieces built so far (cache misses). */
+  builds = 0;
+  private readonly map = new Map<string, BuiltShape>();
+  constructor(private readonly max = 4096) {}
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  get(kind: LifeKind, phase: number): BuiltShape {
+    const key = `${kind}:${phase}`;
+    let shape = this.map.get(key);
+    if (shape) {
+      this.map.delete(key);
+    } else {
+      shape = buildShape(kind, phase);
+      this.builds++;
+      while (this.map.size >= this.max) this.map.delete(this.map.keys().next().value!);
+    }
+    this.map.set(key, shape);
+    return shape;
+  }
+}
+
+const SHARED_SHAPES = new LifeShapeCache();
+
 /**
  * Merge every creature into one geometry in world space (Three axes), each standing on the drawn
  * seabed over the floor `depthAt(x, y)` [m, positive down] (see {@link drawnFloorDepth}). Attributes: position, normal (flat), color and `aAnim` =
@@ -432,14 +501,18 @@ export function drawnFloorDepth(
 export function buildLifeGeometry(
   specs: readonly LifeSpec[],
   depthAt: (x: number, y: number) => number,
+  cache: LifeShapeCache = SHARED_SHAPES,
 ): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const anim: number[] = [];
-  for (const spec of specs) {
-    const shape = new Shape();
-    const rnd = mulberry32(((spec.phase * 0xffffffff) >>> 0) ^ LIFE_CODE[spec.kind]);
-    BUILDERS[spec.kind](shape, rnd);
+  const shapes = specs.map((spec) => cache.get(spec.kind, spec.phase));
+  let count = 0;
+  for (const shape of shapes) count += shape.pos.length / 3;
+  const pos = new Float32Array(count * 3);
+  const nrm = new Float32Array(count * 3);
+  const col = new Float32Array(count * 3);
+  const anim = new Float32Array(count * 4);
+  let v = 0;
+  specs.forEach((spec, n) => {
+    const shape = shapes[n]!;
     const ax = spec.x;
     const az = -spec.y;
     const ay = -drawnFloorDepth(spec.x, spec.y, depthAt) - 0.01;
@@ -447,19 +520,31 @@ export function buildLifeGeometry(
     const sn = Math.sin(spec.yaw);
     const k = spec.scale;
     const code = LIFE_CODE[spec.kind];
-    for (let i = 0; i < shape.pos.length; i += 3) {
-      const x = shape.pos[i]! * k;
-      const y = shape.pos[i + 1]! * k;
-      const z = shape.pos[i + 2]! * k;
-      pos.push(ax + x * c - z * sn, ay + y, az + x * sn + z * c);
-      anim.push(code + 0.9 * shape.sway[i / 3]!, spec.phase, ax, az);
+    col.set(shape.col, v * 3);
+    const m = shape.pos.length / 3;
+    for (let j = 0; j < m; j++, v++) {
+      const x = shape.pos[j * 3]! * k;
+      const y = shape.pos[j * 3 + 1]! * k;
+      const z = shape.pos[j * 3 + 2]! * k;
+      pos[v * 3] = ax + x * c - z * sn;
+      pos[v * 3 + 1] = ay + y;
+      pos[v * 3 + 2] = az + x * sn + z * c;
+      // A turn about the vertical and a uniform scale keep the face normal's direction.
+      const nx = shape.nrm[j * 3]!;
+      const nz = shape.nrm[j * 3 + 2]!;
+      nrm[v * 3] = nx * c - nz * sn;
+      nrm[v * 3 + 1] = shape.nrm[j * 3 + 1]!;
+      nrm[v * 3 + 2] = nx * sn + nz * c;
+      anim[v * 4] = code + 0.9 * shape.sway[j]!;
+      anim[v * 4 + 1] = spec.phase;
+      anim[v * 4 + 2] = ax;
+      anim[v * 4 + 3] = az;
     }
-    col.push(...shape.col);
-  }
+  });
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  geo.setAttribute('aAnim', new THREE.Float32BufferAttribute(anim, 4));
-  geo.computeVertexNormals();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('aAnim', new THREE.BufferAttribute(anim, 4));
   return geo;
 }

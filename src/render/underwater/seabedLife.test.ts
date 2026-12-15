@@ -6,6 +6,8 @@ import {
   LIFE_CAP,
   LIFE_CELL,
   LIFE_RANGE,
+  LifeShapeCache,
+  type LifeSpec,
   type LifeKind,
   seabedLifeInCell,
   seabedLifeNear,
@@ -183,5 +185,53 @@ describe('seabed life geometry', () => {
       expect(pos.getY(i)).toBeGreaterThan(floor - 0.2);
       expect(pos.getY(i)).toBeLessThan(floor + 2);
     }
+  });
+});
+
+describe('life mesh rebuilds', () => {
+  const depthAt = (x: number, y: number) => floorDepthAt(x, y, DEEP, reefs) ?? 0;
+
+  it('reuses each piece across rebuilds: one 11 m on builds only the pieces it has not seen', () => {
+    const cache = new LifeShapeCache();
+    const a = seabedLifeNear(0, 0, LIFE_RANGE, DEEP, reefs);
+    buildLifeGeometry(a, depthAt, cache).dispose();
+    expect(cache.builds).toBe(a.length);
+    const b = seabedLifeNear(11, 0, LIFE_RANGE, DEEP, reefs);
+    const key = (s: LifeSpec) => `${s.kind}:${s.phase}`;
+    const seen = new Set(a.map(key));
+    const fresh = b.filter((s) => !seen.has(key(s))).length;
+    buildLifeGeometry(b, depthAt, cache).dispose();
+    expect(cache.builds).toBe(a.length + fresh);
+    expect(fresh).toBeLessThan(b.length * 0.3);
+  });
+
+  it('gives the same mesh from the cache as built fresh, with the flat normals of each face', () => {
+    const specs = seabedLifeNear(0, 0, LIFE_RANGE, DEEP, reefs);
+    const cache = new LifeShapeCache();
+    buildLifeGeometry(specs, depthAt, cache).dispose();
+    const warm = buildLifeGeometry(specs, depthAt, cache);
+    const cold = buildLifeGeometry(specs, depthAt, new LifeShapeCache());
+    for (const name of ['position', 'color', 'aAnim', 'normal']) {
+      expect(Array.from(warm.getAttribute(name).array), name).toEqual(
+        Array.from(cold.getAttribute(name).array),
+      );
+    }
+    const ref = cold.clone();
+    ref.deleteAttribute('normal');
+    ref.computeVertexNormals();
+    const want = ref.getAttribute('normal').array;
+    const got = cold.getAttribute('normal').array;
+    let worst = 0;
+    for (let i = 0; i < want.length; i++) worst = Math.max(worst, Math.abs(want[i]! - got[i]!));
+    // Three works from float32 world positions (centimetre faces hundreds of metres out), so it
+    // is the less precise of the two; the pieces' normals come from their own frame.
+    expect(worst).toBeLessThan(2e-3);
+  });
+
+  it('keeps a bounded cache', () => {
+    const cache = new LifeShapeCache(50);
+    const specs = seabedLifeNear(0, 0, LIFE_RANGE, DEEP, reefs);
+    buildLifeGeometry(specs, depthAt, cache).dispose();
+    expect(cache.size).toBeLessThanOrEqual(50);
   });
 });
