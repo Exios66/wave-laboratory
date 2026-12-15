@@ -88,20 +88,11 @@ import {
 import { DEFAULT_WILDLIFE_SEED, WildlifeLayer } from './scenery/wildlife';
 import { MarineLifeLayer } from './underwater/marineLife';
 import {
-  applyWindows,
-  CONTAINER_TILE,
-  containerColor,
-  containerGrid,
-  DECK_HEIGHT,
   detailKit,
   detailTextures,
-  paintBox,
   PLATE_TILE,
   setVesselNight,
   VesselDetail,
-  WALL_UV,
-  WINDOW_TILES,
-  worldUvs,
 } from './vessel/detail';
 import {
   applyHullWeathering,
@@ -110,16 +101,8 @@ import {
   sheerHeights,
 } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { applyBoxDetail, setBoxFrame, setShipDetail } from './vessel/boxDetail';
-import {
-  bevelRadius,
-  MAX_SHADOW_SPAN,
-  shadowSpan,
-  shipAoMode,
-  shipDetailOn,
-} from './vessel/shipDetail';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { setShipDetail } from './vessel/boxDetail';
+import { MAX_SHADOW_SPAN, shadowSpan, shipAoMode, shipDetailOn } from './vessel/shipDetail';
 import {
   godRaySteps,
   HULL_SHADOW_LAYER,
@@ -163,6 +146,12 @@ import {
 } from './underwater/optics';
 import { maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/seafloor';
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
+import { boxMeshes, type BoxMeshDeps } from './vessel/boxMeshes';
+
+export { mergeBoxes } from './vessel/boxMeshes';
+
+/** No boxes left out: the plain set. */
+const NO_SKIP: ReadonlySet<number> = new Set();
 
 export interface LabRendererOptions {
   onContextLost?: () => void;
@@ -2376,171 +2365,16 @@ export class LabRenderer implements LabRendererApi {
     group.add(duck.group);
 
     const shared = new Map<string, THREE.MeshStandardMaterial>();
-    // Boxes sharing a material are merged into one mesh: one draw call (and one shadow draw)
-    // per material instead of one per container, deckhouse and fitting.
-    const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    let deckSides: THREE.MeshStandardMaterial | null = null;
-    let order = 0;
-    let decks = 0;
-    for (const box of definition.superstructure) {
-      // Masts of a rigged ship are drawn round by the rig; their boxes only count as windage.
-      if (definition.sails && box.material === 'wood' && box.size.x < 1 && box.size.y < 1) continue;
-      // Likewise a yacht's mast and its boom (a thin wood spar) belong to the fore-and-aft rig.
-      if (
-        definition.foreAft &&
-        box.material === 'wood' &&
-        ((box.size.x < 1 && box.size.y < 1) || (box.size.y < 0.2 && box.size.z < 0.2))
-      ) {
-        continue;
-      }
-      let mat = shared.get(box.material);
-      if (!mat) {
-        mat = this.material(box.material, palette);
-        if (box.material === 'glass') {
-          mat.userData.glass = true;
-          mat.transparent = true;
-          mat.opacity = 0.45;
-          mat.roughness = 0.05;
-        }
-        if (box.material === 'flag') {
-          const tex = jollyRogerTexture();
-          textures.push(tex);
-          mat.map = tex;
-          mat.color.set(0xffffff);
-          mat.side = THREE.DoubleSide;
-        }
-        if (box.material === 'superstructure' && !definition.sails && !definition.foreAft) {
-          applyWindows(mat);
-        }
-        if (
-          box.material === 'superstructure' ||
-          box.material === 'accent' ||
-          box.material === 'cargo'
-        ) {
-          const wear = hullWeathering(definition.type);
-          // Containers come and go with each voyage: worn edges and a little rust, no grime.
-          applyBoxDetail(
-            mat,
-            box.material === 'cargo'
-              ? { grime: 0, rust: 0.25 * wear.rust }
-              : { grime: wear.grime, rust: wear.rust, foot: 1 },
-          );
-        }
-        if (box.material === 'cargo') {
-          const tex = detailTextures();
-          mat.map = tex.container;
-          mat.normalMap = tex.containerNormal;
-          mat.normalScale.set(0.6, 0.6);
-          mat.vertexColors = true;
-          mat.color.set(0xffffff);
-          mat.roughness = 0.7;
-        }
-        if (box.material === 'flightdeck') {
-          const tex = flightDeckTexture();
-          textures.push(tex);
-          mat.map = tex;
-          mat.color.set(0xffffff);
-        }
-        materials.push(mat);
-        shared.set(box.material, mat);
-      }
-      // Boxes overlap freely (decks over decks, containers in stacks). Grow each one by a few
-      // millimetres more than the one before so coincident faces have a fixed winner instead
-      // of flickering between the two every frame.
-      const grow = 0.004 * ++order;
-      if (box.material === 'cargo') {
-        // A cargo block is drawn as the containers it stands for, each its own colour.
-        const yaw = box.yawDeg ? THREE.MathUtils.degToRad(box.yawDeg) : 0;
-        const geos: THREE.BufferGeometry[] = [];
-        for (const c of containerGrid(id, box)) {
-          const geo = new THREE.BoxGeometry(c.size.x + grow, c.size.z + grow, c.size.y + grow);
-          setBoxFrame(
-            geo,
-            new THREE.Vector3(c.size.x + grow, c.size.z + grow, c.size.y + grow).multiplyScalar(
-              0.5,
-            ),
-            bevelRadius('cargo', false, yaw !== 0),
-          );
-          worldUvs(geo, CONTAINER_TILE[0], CONTAINER_TILE[1]);
-          paintBox(geo, containerColor(id, c.center), { shade: c.shade, fade: c.fade, ao: 0.3 });
-          geo.translate(
-            c.center.x - box.center.x,
-            c.center.z - box.center.z,
-            box.center.y - c.center.y,
-          );
-          if (yaw) geo.rotateY(yaw);
-          geo.translate(box.center.x, box.center.z, -box.center.y);
-          geos.push(geo);
-        }
-        const batch = batches.get(mat);
-        if (batch) batch.push(...geos);
-        else batches.set(mat, geos);
-        continue;
-      }
-      let sz = box.size.z + grow;
-      let cz = box.center.z;
-      let boxMat: THREE.Material | THREE.Material[] = mat;
-      if (box.material === 'flightdeck') {
-        // Close the gap between an overhanging flight deck and the hull's sheer line.
-        const bottom = Math.min(cz - box.size.z / 2, hullTop - 0.2);
-        // Stacked deck surfaces (the angled landing deck over the main deck) step up 3 cm each:
-        // invisible, but far above what any depth buffer resolves.
-        const top = cz + box.size.z / 2 + 0.03 * decks++;
-        sz = top - bottom;
-        cz = (top + bottom) / 2;
-        // Deck markings belong on the top face only; the edges are plain painted steel.
-        if (!deckSides) {
-          deckSides = this.material('superstructure', palette);
-          deckSides.color.set(palette.flightdeck ?? HULL_COLORS.flightdeck).multiplyScalar(0.8);
-          materials.push(deckSides);
-        }
-        boxMat = [deckSides, deckSides, mat, deckSides, deckSides, deckSides];
-      }
-      const w = box.size.x + grow;
-      const d = box.size.y + grow;
-      const minSide = Math.min(w, sz, d);
-      // Bevelled deckhouses and funnels catch the sun and the sky along their edges.
-      const bevel =
-        (box.material === 'superstructure' || box.material === 'accent') && minSide > 0.6;
-      const geo = bevel
-        ? new RoundedBoxGeometry(w, sz, d, 2, Math.min(0.25, 0.04 * minSide))
-        : new THREE.BoxGeometry(w, sz, d);
-      setBoxFrame(
-        geo,
-        new THREE.Vector3(w / 2, sz / 2, d / 2),
-        bevelRadius(box.material, bevel, !!box.yawDeg),
-      );
-      if (mat.map && box.material === 'superstructure') {
-        // Window bays on real deckhouses; funnels, masts and lockers stay plain wall.
-        const windows = box.size.z >= 2.2 && box.size.x >= 3 && box.size.y >= 3;
-        if (windows) {
-          worldUvs(geo, DECK_HEIGHT * WINDOW_TILES, DECK_HEIGHT * WINDOW_TILES, WALL_UV);
-        } else {
-          const uv = geo.getAttribute('uv');
-          for (let k = 0; k < uv.count; k++) uv.setXY(k, WALL_UV[0], WALL_UV[1]);
-        }
-      }
-      if (Array.isArray(boxMat)) {
-        // Per-face materials (the flight deck) keep a mesh of their own.
-        const mesh = new THREE.Mesh(geo, boxMat);
-        mesh.position.set(box.center.x, cz, -box.center.y);
-        if (box.yawDeg) mesh.rotation.y = THREE.MathUtils.degToRad(box.yawDeg);
-        mesh.userData.pickKind = 'vessel';
-        mesh.userData.pickId = id;
-        group.add(mesh);
-        continue;
-      }
-      if (box.yawDeg) geo.rotateY(THREE.MathUtils.degToRad(box.yawDeg));
-      geo.translate(box.center.x, cz, -box.center.y);
-      const batch = batches.get(boxMat);
-      if (batch) batch.push(geo);
-      else batches.set(boxMat, [geo]);
-    }
-    for (const [batchMat, geos] of batches) {
-      const merged = mergeBoxes(geos);
-      const mesh = new THREE.Mesh(merged, batchMat);
-      mesh.userData.pickKind = 'vessel';
-      mesh.userData.pickId = id;
+    for (const mesh of boxMeshes(
+      definition,
+      id,
+      NO_SKIP,
+      shared,
+      materials,
+      textures,
+      hullTop,
+      this.boxDeps,
+    )) {
       group.add(mesh);
     }
 
@@ -2666,6 +2500,13 @@ export class LabRenderer implements LabRendererApi {
     mesh.userData.pickId = id;
     return mesh;
   }
+
+  /** What `boxMeshes` needs from the renderer. */
+  private readonly boxDeps: BoxMeshDeps = {
+    material: (kind, palette) => this.material(kind, palette),
+    texture: (kind) => (kind === 'flag' ? jollyRogerTexture() : flightDeckTexture()),
+    colors: HULL_COLORS,
+  };
 
   private material(
     kind: VisualMaterial,
@@ -3084,19 +2925,4 @@ export class LabRenderer implements LabRendererApi {
     );
     this.camera.lookAt(target);
   }
-}
-
-/**
- * One geometry from several boxes in the same frame. Rounded and plain boxes differ in whether
- * they are indexed, so a mixed set is merged unindexed. The inputs are disposed.
- */
-export function mergeBoxes(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  if (geos.length === 1) return geos[0]!;
-  const indexed = geos.every((g) => g.index !== null);
-  const parts = indexed ? geos : geos.map((g) => (g.index ? g.toNonIndexed() : g));
-  for (const g of parts) g.clearGroups();
-  const merged = mergeGeometries(parts, false);
-  for (const g of new Set([...geos, ...parts])) g.dispose();
-  if (!merged) throw new Error('vessel boxes could not be merged');
-  return merged;
 }
