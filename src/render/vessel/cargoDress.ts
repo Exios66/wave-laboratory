@@ -16,7 +16,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { VesselDefinition, VisualBox } from '../../vessel/api';
 import { setBoxFrame } from './boxDetail';
 import { HULL_COLORS } from './boxMeshes';
-import { DECK_HEIGHT, railGeometry, WALL_UV, WINDOW_TILES, worldUvs } from './detail';
+import {
+  DECK_HEIGHT,
+  deckRing,
+  railGeometry,
+  WALL_UV,
+  WINDOW_TILES,
+  worldUvs,
+  type V3,
+} from './detail';
 import { bevelRadius } from './shipDetail';
 
 /** Indices into `def.superstructure` of the boxes the dressing understands. */
@@ -30,8 +38,20 @@ export interface CargoRoles {
 
 /** One piece of dressing, for tests: which role and box it stands for, and its extent. */
 export interface DressPiece {
-  role: 'accommodation' | 'bridge' | 'glass' | 'funnel';
-  box: number;
+  role:
+    | 'accommodation'
+    | 'bridge'
+    | 'glass'
+    | 'funnel'
+    | 'lifeboat'
+    | 'bollard'
+    | 'fairlead'
+    | 'winch'
+    | 'lashing';
+  /** The box it stands for, or null for fittings no box stands for (deck gear). */
+  box: number | null;
+  /** For a lashing walkway, the top of its grating [m, Three.js y]. */
+  deckTop?: number;
   /** Bounds in the vessel group's Three.js axes (x forward, y up, z = −body y). */
   bounds: THREE.Box3;
 }
@@ -49,6 +69,45 @@ const BULWARK = 1.1;
 /** Funnel top as a fraction of its base. */
 const TAPER = 0.85;
 const SOOT = new THREE.Color(0x1d1b19);
+/** Enclosed lifeboats are painted international orange. */
+const LIFEBOAT_ORANGE = 0xf26a1b;
+/** Gap between the accommodation's side and a lifeboat hanging beside it [m]. */
+const BOAT_CLEARANCE = 0.25;
+
+/**
+ * Where a lifeboat hangs: its box moved outboard until it clears the accommodation's side. The
+ * cargo ship's lifeboat boxes lie inside the accommodation (they only count as windage), where
+ * nothing drawn would be seen.
+ */
+export function lifeboatSeat(def: VesselDefinition, roles: CargoRoles, index: number): VisualBox {
+  const b = def.superstructure[index]!;
+  const hw = def.superstructure[roles.accommodation]!.size.y / 2;
+  const side = Math.sign(b.center.y) || 1;
+  const y = side * Math.max(Math.abs(b.center.y), hw + BOAT_CLEARANCE + b.size.y / 2);
+  return { ...b, center: { ...b.center, y } };
+}
+
+/** Deck height [m, body z] at `x` along one side of a deck-edge ring (linear between points). */
+function deckZ(side: V3[], x: number): number {
+  for (let i = 0; i + 1 < side.length; i++) {
+    const a = side[i]!;
+    const b = side[i + 1]!;
+    if (x >= a[0] && x <= b[0]) return a[2] + ((b[2] - a[2]) * (x - a[0])) / (b[0] - a[0] || 1);
+  }
+  return side[x < side[0]![0] ? 0 : side.length - 1]![2];
+}
+
+/** Half breadth [m] at `x` along one side of a deck-edge ring. */
+function edgeY(side: V3[], x: number): number {
+  for (let i = 0; i + 1 < side.length; i++) {
+    const a = side[i]!;
+    const b = side[i + 1]!;
+    if (x >= a[0] && x <= b[0]) {
+      return Math.abs(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0] || 1));
+    }
+  }
+  return 0;
+}
 
 const volume = (b: VisualBox) => b.size.x * b.size.y * b.size.z;
 const top = (b: VisualBox) => b.center.z + b.size.z / 2;
@@ -103,6 +162,7 @@ export class CargoDress {
   private readonly rail = this.own({ color: 0xe2e6ea, roughness: 0.5, metalness: 0.3 });
   private readonly funnelMat = this.own({ vertexColors: true, roughness: 0.55, metalness: 0.2 });
   private readonly pipe = this.own({ color: 0x2d2c2b, roughness: 0.6, metalness: 0.5 });
+  private readonly boat = this.own({ color: LIFEBOAT_ORANGE, roughness: 0.45, metalness: 0 });
 
   constructor(
     private readonly def: VesselDefinition,
@@ -114,10 +174,19 @@ export class CargoDress {
       glass: THREE.MeshStandardMaterial;
     },
   ) {
-    this.replaced = new Set([roles.accommodation, roles.bridge, ...roles.glass, roles.funnel]);
+    this.replaced = new Set([
+      roles.accommodation,
+      roles.bridge,
+      ...roles.glass,
+      roles.funnel,
+      ...roles.lifeboats,
+    ]);
     this.buildAccommodation(roles);
     this.buildBridge(roles);
     this.buildFunnel(roles.funnel);
+    for (const i of roles.lifeboats) this.buildLifeboat(roles, i);
+    this.buildDeckGear(roles);
+    this.buildLashing();
     for (const [mat, geos] of this.parts) {
       const geo = geos.length === 1 ? geos[0]! : mergeGeometries(geos, false);
       if (geos.length > 1) for (const g of geos) g.dispose();
@@ -159,7 +228,7 @@ export class CargoDress {
     mat: THREE.Material,
     geo: THREE.BufferGeometry,
     role: DressPiece['role'],
-    box: number,
+    box: number | null,
   ): void {
     geo.computeBoundingBox();
     this.pieces.push({ role, box, bounds: geo.boundingBox!.clone() });
@@ -445,6 +514,176 @@ export class CargoDress {
         cz,
       );
       this.add(this.pipe, pipe, 'funnel', index);
+    }
+  }
+
+  /** Merge a fitting's parts and add it as one piece. */
+  private fitting(
+    mat: THREE.Material,
+    parts: THREE.BufferGeometry[],
+    role: DressPiece['role'],
+    box: number | null,
+    deckTop?: number,
+  ): void {
+    const geo = mergeGeometries(parts, false);
+    for (const g of parts) g.dispose();
+    if (!geo) throw new Error(`cargo dressing: ${role} could not be merged`);
+    this.add(mat, geo, role, box);
+    if (deckTop !== undefined) this.pieces[this.pieces.length - 1]!.deckTop = deckTop;
+  }
+
+  /**
+   * An enclosed lifeboat beside the accommodation (see `lifeboatSeat`): a round-ended hull and
+   * canopy in orange, hung from two davit arms standing against the accommodation's side.
+   */
+  private buildLifeboat(roles: CargoRoles, index: number): void {
+    const seat = lifeboatSeat(this.def, roles, index);
+    const hw = this.def.superstructure[roles.accommodation]!.size.y / 2;
+    const side = Math.sign(seat.center.y) || 1;
+    const len = seat.size.x * 0.95;
+    const beam = seat.size.y;
+    const height = seat.size.z - 0.4;
+    const cx = seat.center.x;
+    const cz = -seat.center.y;
+    const y0 = seat.center.z - seat.size.z / 2 + 0.2;
+    const hull = new THREE.CapsuleGeometry(beam / 2, len - beam, 4, 12)
+      .rotateZ(Math.PI / 2)
+      .scale(1, (0.55 * height) / beam, 1)
+      .translate(cx, y0 + 0.275 * height, cz);
+    const r = 0.42 * beam;
+    const canopy = new THREE.CapsuleGeometry(r, 0.8 * len - 2 * r, 4, 12)
+      .rotateZ(Math.PI / 2)
+      .scale(1, (0.6 * height) / (2 * r), 1)
+      .translate(cx, y0 + 0.6 * height, cz);
+    this.fitting(this.boat, [hull, canopy], 'lifeboat', index);
+
+    const postZ = -side * (hw + 0.12);
+    const topY = y0 + height + 0.25;
+    const parts: THREE.BufferGeometry[] = [];
+    for (const dx of [-0.3 * len, 0.3 * len]) {
+      const x = cx + dx;
+      const postH = topY - (y0 - 0.2);
+      parts.push(new THREE.BoxGeometry(0.2, postH, 0.2).translate(x, y0 - 0.2 + postH / 2, postZ));
+      const reach = Math.abs(cz - postZ) + 0.1;
+      parts.push(
+        new THREE.BoxGeometry(0.18, 0.18, reach).translate(x, topY - 0.09, (cz + postZ) / 2),
+      );
+      const fall = topY - 0.18 - (y0 + 0.9 * height);
+      parts.push(new THREE.BoxGeometry(0.04, fall, 0.04).translate(x, topY - 0.18 - fall / 2, cz));
+    }
+    this.fitting(this.rail, parts, 'lifeboat', index);
+  }
+
+  /**
+   * Mooring gear on the forecastle (forward of the cargo) and the poop deck (aft of the
+   * accommodation): a pair of bollards at two places along each side 1.2 m inboard of the deck
+   * edge, a fairlead at the deck edge near each end, and a mooring winch on the centreline.
+   */
+  private buildDeckGear(roles: CargoRoles): void {
+    const ss = this.def.superstructure;
+    const inboard = deckRing(this.def, 1.2)
+      .filter((p) => p[1] < 0)
+      .sort((a, b) => a[0] - b[0]);
+    const edge = deckRing(this.def, 0.4)
+      .filter((p) => p[1] < 0)
+      .sort((a, b) => a[0] - b[0]);
+    if (inboard.length < 2) return;
+    const cargoEnd = Math.max(
+      ...ss.filter((b) => b.material === 'cargo').map((b) => b.center.x + b.size.x / 2),
+    );
+    const acc = ss[roles.accommodation]!;
+    const bow = inboard[inboard.length - 1]![0] - 2.5;
+    const stern = inboard[0]![0] + 1.5;
+    const regions: [number, number, number][] = [
+      [cargoEnd + 1.2, bow, bow + 1],
+      [stern, acc.center.x - acc.size.x / 2 - 1.2, stern - 0.5],
+    ];
+    for (const [a, b, lead] of regions) {
+      if (b - a < 3) continue;
+      for (const t of [0.25, 0.75]) {
+        const x = a + t * (b - a);
+        for (const side of [-1, 1]) this.bollards(x, side * edgeY(inboard, x), deckZ(inboard, x));
+      }
+      this.winch((a + b) / 2, deckZ(inboard, (a + b) / 2));
+      for (const side of [-1, 1]) this.fairlead(lead, side * edgeY(edge, lead), deckZ(edge, lead));
+    }
+  }
+
+  /** Two bollards on a base plate, along the ship (body x, y and deck z). */
+  private bollards(x: number, y: number, z: number): void {
+    const parts: THREE.BufferGeometry[] = [
+      new THREE.BoxGeometry(1.5, 0.1, 0.55).translate(x, z + 0.05, -y),
+    ];
+    for (const dx of [-0.4, 0.4]) {
+      parts.push(new THREE.CylinderGeometry(0.18, 0.2, 0.55, 10).translate(x + dx, z + 0.375, -y));
+      parts.push(new THREE.CylinderGeometry(0.26, 0.26, 0.06, 10).translate(x + dx, z + 0.68, -y));
+    }
+    this.fitting(this.pipe, parts, 'bollard', null);
+  }
+
+  /** A roller fairlead at the deck edge: two upright rollers under a bar. */
+  private fairlead(x: number, y: number, z: number): void {
+    const parts: THREE.BufferGeometry[] = [
+      new THREE.BoxGeometry(0.9, 0.12, 0.35).translate(x, z + 0.06, -y),
+      new THREE.BoxGeometry(0.9, 0.1, 0.14).translate(x, z + 0.62, -y),
+    ];
+    for (const dx of [-0.3, 0.3]) {
+      parts.push(new THREE.CylinderGeometry(0.11, 0.11, 0.45, 8).translate(x + dx, z + 0.345, -y));
+    }
+    this.fitting(this.pipe, parts, 'fairlead', null);
+  }
+
+  /** A mooring winch on the centreline: a drum across the ship between two pedestals. */
+  private winch(x: number, z: number): void {
+    const across = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+    const parts: THREE.BufferGeometry[] = [
+      new THREE.BoxGeometry(1.8, 0.1, 2.2).translate(x, z + 0.05, 0),
+      across(new THREE.CylinderGeometry(0.42, 0.42, 1.5, 14)).translate(x, z + 0.75, 0),
+      new THREE.BoxGeometry(0.7, 0.55, 0.6).translate(x - 0.55, z + 0.375, 0.7),
+    ];
+    for (const zz of [-0.95, 0.95]) {
+      parts.push(new THREE.BoxGeometry(0.5, 0.75, 0.25).translate(x, z + 0.475, zz));
+      parts.push(
+        across(new THREE.CylinderGeometry(0.6, 0.6, 0.06, 14)).translate(x, z + 0.75, zz * 0.82),
+      );
+    }
+    this.fitting(this.walkway, parts, 'winch', null);
+  }
+
+  /**
+   * Lashing walkways: a steel grating with railings in each gap between neighbouring bays of the
+   * first container tier, level with the lower of the two tiers' tops.
+   */
+  private buildLashing(): void {
+    const cargo = this.def.superstructure.filter((b) => b.material === 'cargo' && !b.yawDeg);
+    if (!cargo.length) return;
+    const floor = Math.min(...cargo.map((b) => b.center.z - b.size.z / 2));
+    const tier = cargo
+      .filter((b) => b.center.z - b.size.z / 2 < floor + 0.5)
+      .sort((a, b) => a.center.x - b.center.x);
+    for (let i = 0; i + 1 < tier.length; i++) {
+      const a = tier[i]!;
+      const b = tier[i + 1]!;
+      const g0 = a.center.x + a.size.x / 2;
+      const g1 = b.center.x - b.size.x / 2;
+      if (g1 - g0 < 0.2) continue;
+      const top = Math.min(a.center.z + a.size.z / 2, b.center.z + b.size.z / 2);
+      const width = Math.min(a.size.y, b.size.y) - 0.6;
+      const yc = (a.center.y + b.center.y) / 2;
+      const grating = new THREE.BoxGeometry(g1 - g0 - 0.1, 0.08, width).translate(
+        (g0 + g1) / 2,
+        top - 0.04,
+        -yc,
+      );
+      const e = width / 2 - 0.05;
+      const ring: V3[] = [
+        [g0 + 0.08, yc - e, top],
+        [g0 + 0.08, yc + e, top],
+        [g1 - 0.08, yc + e, top],
+        [g1 - 0.08, yc - e, top],
+      ];
+      const rail = railGeometry(ring, RAIL_HEIGHT, 1.6);
+      this.fitting(this.rail, rail ? [grating, rail] : [grating], 'lashing', null, top);
     }
   }
 }

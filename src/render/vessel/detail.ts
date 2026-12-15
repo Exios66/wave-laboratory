@@ -17,7 +17,7 @@ import type { ModelPart } from '../scenery/models';
 import type { VesselType } from '../../schema/experiment';
 import type { VesselDefinition, VisualBox } from '../../vessel/api';
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
 // ---------------------------------------------------------------------------------------------
 // What each vessel type gets
