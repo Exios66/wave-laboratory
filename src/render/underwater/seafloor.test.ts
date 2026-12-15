@@ -228,7 +228,7 @@ describe('room under the keel', () => {
   });
 
   it('sinks the crest under a deeper ship, keeping at least 1.5 drafts of water under the keel', () => {
-    for (const draft of [0, 3, 7, 11.3, 21]) {
+    for (const draft of [0, 3, 7, 11.3]) {
       const [top, rim] = homeReefCrest(draft);
       expect(top).toBeGreaterThanOrEqual(3 * draft);
       expect(rim - top).toBe(HOME_REEF_CREST[1] - HOME_REEF_CREST[0]);
@@ -236,5 +236,13 @@ describe('room under the keel', () => {
     }
     expect(homeReefCrest(0)).toEqual(HOME_REEF_CREST);
     expect(homeReefCrest(Number.NaN)).toEqual(HOME_REEF_CREST);
+  });
+
+  it('stops sinking where the reef would leave the shelf: a VLCC (21 m) keeps a draft clear', () => {
+    const [top, rim] = homeReefCrest(21);
+    expect(rim).toBeLessThanOrEqual(SHELF_MAX_DEPTH - 6);
+    expect(top).toBeGreaterThanOrEqual(2 * 21);
+    expect(shallowest(21)).toBeGreaterThanOrEqual(2 * 21);
+    expect(homeReefCrest(40)).toEqual(homeReefCrest(21));
   });
 });

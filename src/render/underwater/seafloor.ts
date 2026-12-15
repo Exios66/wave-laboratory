@@ -70,12 +70,21 @@ export const HOME_REEF_CREST: readonly [number, number] = [
 ];
 
 /**
- * The home reef's crest under an experiment whose deepest hull draws `draft` [m]: never shallower
- * than three drafts (two drafts of water under the keel), nor than {@link HOME_REEF_TOP}.
+ * Deepest the crest sinks [m]: its rim stays 6 m above the edge of the shelf
+ * ({@link SHELF_MAX_DEPTH}), where the reef's life stops growing. A VLCC (21 m draft) still has
+ * more than a draft of water under its keel.
+ */
+export const HOME_REEF_DEEPEST_TOP = SHELF_MAX_DEPTH - 6 - HOME_REEF_CREST_SPAN;
+
+/**
+ * The home reef's crest under an experiment whose deepest hull draws `draft` [m]: three drafts
+ * deep (two drafts of water under the keel), never shallower than {@link HOME_REEF_TOP}, and no
+ * deeper than {@link HOME_REEF_DEEPEST_TOP}, so the reef keeps its life.
  * Scenery only: the ships feel `env.depth`, so the reef keeps out of their way instead.
  */
 export function homeReefCrest(draft: number): readonly [number, number] {
-  const top = Math.max(HOME_REEF_TOP, Number.isFinite(draft) ? 3 * draft : 0);
+  const sunk = Number.isFinite(draft) ? Math.min(3 * draft, HOME_REEF_DEEPEST_TOP) : 0;
+  const top = Math.max(HOME_REEF_TOP, sunk);
   return top === HOME_REEF_TOP ? HOME_REEF_CREST : [top, top + HOME_REEF_CREST_SPAN];
 }
 /** The seamount's flanks shelve at 1:6. */

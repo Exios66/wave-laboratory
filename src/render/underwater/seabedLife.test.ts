@@ -19,7 +19,7 @@ import {
   seabedLifeInCell,
   seabedLifeNear,
 } from './seabedLife';
-import { floorDepthAt, HOME_REEF, SHELF_MAX_DEPTH } from './seafloor';
+import { floorDepthAt, HOME_REEF, homeReefCrest, SHELF_MAX_DEPTH } from './seafloor';
 import { buildSeabedGeometry, SEABED_STEP } from './uwGeometry';
 
 const reefs = [HOME_REEF];
@@ -448,5 +448,14 @@ describe('life fade', () => {
     expect(lifeFade(40, 70, LIFE_CODE.fan)).toBe(0);
     expect(lifeFade(Number.NaN, 70, LIFE_CODE.brain)).toBe(1);
     expect(LIFE_GLSL).toContain('float lifeFade(float dist, float far, float code)');
+  });
+});
+
+describe('the reef under the deepest hull', () => {
+  it('keeps its corals under a VLCC (21 m draft), the crest sunk but still on the shelf', () => {
+    const reef = { ...HOME_REEF, crest: homeReefCrest(21) };
+    const specs = seabedLifeNear(0, 0, LIFE_RANGE, 4000, [reef]);
+    const corals = specs.filter((sp) => REEF_KINDS.includes(sp.kind));
+    expect(corals.length).toBeGreaterThan(50);
   });
 });

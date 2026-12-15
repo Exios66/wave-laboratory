@@ -181,7 +181,9 @@ describe('home reef under the default start', () => {
     )!;
     const deep = reefsNear(0, 0, { islands: false, draft: 21 }).find((r) => r.kind === 'seamount')!;
     expect(shallow.crest).toEqual(homeReefCrest(7));
-    expect(deep.crest![0]).toBeGreaterThanOrEqual(63);
+    // Sunk to the deepest crest that still keeps its life, more than a draft under the VLCC.
+    expect(deep.crest).toEqual(homeReefCrest(21));
+    expect(deep.crest![0]).toBeGreaterThanOrEqual(2 * 21);
   });
 
   it('has flora, rocks, coral and the Avenger site on the seamount in the default 4000 m sea', () => {
@@ -276,7 +278,7 @@ describe('home reef under the default start', () => {
     const feeder = floorY();
     expect(feeder).toBeLessThan(-HOME_REEF_CREST[0] + 3);
     layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: 21 }));
-    expect(floorY()).toBeLessThan(feeder - 30);
+    expect(floorY()).toBeLessThan(feeder - 20);
     layer.dispose();
   });
 
