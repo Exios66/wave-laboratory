@@ -253,3 +253,43 @@ describe('Simulation on a coast', () => {
     expect(islands.probeReadings()[0]!.eta).not.toBe(open.probeReadings()[0]!.eta);
   });
 });
+
+describe('the coast window for the view', () => {
+  const stub = { createVessel: (c: { id: string }) => stubVessel(c.id) };
+  function sim(kind: 'none' | 'homeReef') {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.environment.coast = { kind, version: 1 };
+    return new Simulation(e, stub);
+  }
+
+  it('sends an open sea no window, once', () => {
+    const s = sim('none');
+    expect(s.coastUpdate({ x: 0, y: 0 }, Infinity)).toBeNull();
+    expect(s.coastUpdate({ x: 500, y: 0 }, Infinity)).toBeUndefined();
+  });
+
+  it('sends the home reef’s cells round the camera', () => {
+    const s = sim('homeReef');
+    const win = s.coastUpdate({ x: 0, y: 0 }, Infinity)!;
+    expect(win.originX).toBe(-1024);
+    expect(win.originY).toBe(-1024);
+    expect(win.cells).toBe(256);
+    const tile = s.field.coast!.tile(-1, 0);
+    // World cell (−32 + 3, 0 + 7) relative to the window's origin cell (−128, −128).
+    for (let c = 0; c < 4; c++) {
+      expect(win.factors[((128 + 7) * 256 + (128 - 32 + 3)) * 4 + c]).toBe(
+        tile.factors[(7 * 32 + 3) * 4 + c],
+      );
+    }
+  });
+
+  it('sends a new window when the camera crosses into another tile', () => {
+    const s = sim('homeReef');
+    s.coastUpdate({ x: 0, y: 0 }, Infinity);
+    expect(s.coastUpdate({ x: 100, y: 0 })).toBeUndefined();
+    let win: ReturnType<typeof s.coastUpdate>;
+    for (let i = 0; i < 200 && win === undefined; i++) win = s.coastUpdate({ x: 300, y: 0 });
+    expect(win?.originX).toBe(-768);
+    expect(s.coastUpdate({ x: 300, y: 0 })).toBeUndefined();
+  });
+});

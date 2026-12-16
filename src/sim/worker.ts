@@ -20,6 +20,17 @@ function post(msg: FromWorker, transfer: Transferable[] = []): void {
 /** Longest stretch of simulated time one advance message may cover [s]. */
 const MAX_ADVANCE = 0.5;
 
+/** Post the coast window round the camera when it changed (see Simulation.coastUpdate). */
+function postCoast(focus: { x: number; y: number } | undefined, budgetMs?: number): void {
+  if (!sim) return;
+  const window = sim.coastUpdate(focus ?? { x: 0, y: 0 }, budgetMs);
+  if (window === undefined) return;
+  post(
+    { type: 'coast', window },
+    window ? [window.factors.buffer as ArrayBuffer, window.aux.buffer as ArrayBuffer] : [],
+  );
+}
+
 function noSimulation(): void {
   post({ type: 'error', message: 'No experiment is loaded.' });
 }
@@ -48,6 +59,8 @@ function handle(msg: ToWorker): void {
         ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
       );
       post({ type: 'frame', frame: sim.frame() });
+      // The whole first window, at once: the view never draws a coast's sea without its field.
+      postCoast(undefined, Infinity);
       return;
     }
     case 'visual': {
@@ -73,12 +86,14 @@ function handle(msg: ToWorker): void {
       // Time beyond the cap is dropped: the run is slower than requested, so say so.
       if (dt > MAX_ADVANCE) frame.lagging = true;
       post({ type: 'frame', frame });
+      postCoast(msg.cameraProbe);
       return;
     }
     case 'step': {
       if (!sim) return noSimulation();
       sim.step(Math.max(0, Math.min(msg.count, 10_000)));
       post({ type: 'frame', frame: sim.frame(msg.cameraProbe) });
+      postCoast(msg.cameraProbe);
       return;
     }
     case 'command': {

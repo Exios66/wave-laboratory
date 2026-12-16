@@ -80,6 +80,14 @@ export interface CoastWindow {
   aux: Float32Array;
 }
 
+/** The south-west tile of the `tiles` × `tiles` window round world (cx, cy). */
+export function windowCorner(cx: number, cy: number, tiles: number): [number, number] {
+  return [
+    Math.floor(cx / COAST_TILE) - Math.floor(tiles / 2),
+    Math.floor(cy / COAST_TILE) - Math.floor(tiles / 2),
+  ];
+}
+
 function key(i: number, j: number): number {
   return (i + 0x8000) * 0x10000 + (j + 0x8000);
 }
@@ -187,10 +195,14 @@ export class CoastField {
     return t;
   }
 
+  /** Whether tile (i, j) is already baked. */
+  has(i: number, j: number): boolean {
+    return this.tiles.has(key(i, j));
+  }
+
   /** `tiles` × `tiles` tiles round world (cx, cy), as texel data for the renderer. */
   window(cx: number, cy: number, tiles: number): CoastWindow {
-    const i0 = Math.floor(cx / COAST_TILE) - Math.floor(tiles / 2);
-    const j0 = Math.floor(cy / COAST_TILE) - Math.floor(tiles / 2);
+    const [i0, j0] = windowCorner(cx, cy, tiles);
     const cells = tiles * PER;
     const factors = new Float32Array(cells * cells * COAST_BANDS);
     const aux = new Float32Array(cells * cells * 2);

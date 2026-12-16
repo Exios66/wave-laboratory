@@ -6,7 +6,12 @@
 import { FixedStepClock } from '../core/clock';
 import { compassFrom } from '../core/mathUtil';
 import { buildGpuOceanData, type GpuOceanData } from '../ocean/gpuData';
-import { coastFieldFor } from '../ocean/coast/coastField';
+import {
+  COAST_TILE,
+  coastFieldFor,
+  type CoastWindow,
+  windowCorner,
+} from '../ocean/coast/coastField';
 import { OceanField } from '../ocean/oceanField';
 import { deepestDraft } from '../render/underwater/seafloor';
 import type { Experiment, OceanQuality, VesselConfig } from '../schema/experiment';
@@ -54,6 +59,8 @@ export type VesselFactory = (
   options: { damage: boolean },
 ) => SimVessel;
 
+/** Tiles per side of the coast window the view draws: 8 × 256 m = 2 km round the camera. */
+export const COAST_WINDOW_TILES = 8;
 /** Collision events kept for the next frame at most (older ones are dropped first). */
 const MAX_PENDING_COLLISIONS = 64;
 /** Minimum time between reported events of one pair in continuous contact [s]. */
@@ -106,7 +113,49 @@ export class Simulation {
 
   /** Data for the GPU renderer at a given visual quality (default: the experiment's). */
   gpuData(quality: OceanQuality = this.experiment.quality): GpuOceanData {
-    return buildGpuOceanData(this.experiment.waves, this.experiment.environment, quality);
+    return buildGpuOceanData(
+      this.experiment.waves,
+      this.experiment.environment,
+      quality,
+      this.field.coastBands,
+    );
+  }
+
+  /** Tile the last coast window was centred on; `null` before the first. */
+  private coastSent: { i: number; j: number } | null = null;
+  private openSeaSent = false;
+
+  /**
+   * The coast window round the camera at `focus`, when the view needs a new one: on the first
+   * call, and once the camera has moved into another centre tile and every tile of the new
+   * window is baked. Bakes tiles for at most `budgetMs` per call (at least one), so crossing a
+   * tile never stalls the physics. `null` once for an open sea; `undefined` when nothing changed.
+   */
+  coastUpdate(focus: { x: number; y: number }, budgetMs = 6): CoastWindow | null | undefined {
+    const coast = this.field.coast;
+    if (!coast) {
+      if (this.openSeaSent) return undefined;
+      this.openSeaSent = true;
+      return null;
+    }
+    const x = Number.isFinite(focus.x) ? focus.x : 0;
+    const y = Number.isFinite(focus.y) ? focus.y : 0;
+    const i = Math.floor(x / COAST_TILE);
+    const j = Math.floor(y / COAST_TILE);
+    if (this.coastSent && this.coastSent.i === i && this.coastSent.j === j) return undefined;
+    const [i0, j0] = windowCorner(x, y, COAST_WINDOW_TILES);
+    const start = performance.now();
+    let baked = 0;
+    for (let tj = 0; tj < COAST_WINDOW_TILES; tj++) {
+      for (let ti = 0; ti < COAST_WINDOW_TILES; ti++) {
+        if (coast.has(i0 + ti, j0 + tj)) continue;
+        if (baked > 0 && performance.now() - start > budgetMs) return undefined;
+        coast.tile(i0 + ti, j0 + tj);
+        baked++;
+      }
+    }
+    this.coastSent = { i, j };
+    return coast.window(x, y, COAST_WINDOW_TILES);
   }
 
   diagnostics(): SeaDiagnostics {

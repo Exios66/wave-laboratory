@@ -1,4 +1,5 @@
 /** Types shared by the simulation worker, its client and the UI. */
+import type { CoastWindow } from '../ocean/coast/coastField';
 import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { SampleBlock } from './recorder';
@@ -106,5 +107,7 @@ export type FromWorker =
       diagnostics: SeaDiagnostics;
     }
   | { type: 'ocean'; ocean: GpuOceanData }
+  /** The coast field round the camera for the view; null: the open sea (drop any window). */
+  | { type: 'coast'; window: CoastWindow | null }
   | { type: 'frame'; frame: SimFrame }
   | { type: 'error'; message: string };

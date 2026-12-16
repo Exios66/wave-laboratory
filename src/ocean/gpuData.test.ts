@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { evolveSpectra } from '../render/ocean/evolve';
-import { env, jonswap } from '../test/fixtures';
+import { env, jonswap, regular } from '../test/fixtures';
 import { FFT } from './fft';
 import { buildGpuOceanData, gpuRegular, MAX_REGULAR, meanSquareSlope } from './gpuData';
 import { resolveSea, type ResolvedRegularWave } from './systems';
@@ -129,5 +129,25 @@ describe('analytic waves the view draws', () => {
     const dropped = all.filter((r) => !kept.includes(r));
     expect(dropped.every((r) => r.amplitude <= cut)).toBe(true);
     expect(swell.every((r) => kept.includes(r))).toBe(true);
+  });
+});
+
+describe('analytic waves on a coast', () => {
+  it('give each drawn wave its coast band, in the kept order', () => {
+    const e = env();
+    const swell = jonswap(1.5, 18, { id: 'swell', swell: true, directionDeg: 200 });
+    const bands = [
+      { period: 9, wavelength: 126, dirX: 1, dirY: 0, energy: 0.6 },
+      { period: 4, wavelength: 25, dirX: 1, dirY: 0, energy: 0.3 },
+      { period: 2, wavelength: 6, dirX: 1, dirY: 0, energy: 0.1 },
+    ];
+    const data = buildGpuOceanData([jonswap(3, 8), swell], e, 'high', bands);
+    const kept = gpuRegular(data.regular, MAX_REGULAR);
+    expect(data.regularBand).toHaveLength(kept.length);
+    expect([...data.regularBand]).toEqual(kept.map(() => 0));
+    const open = buildGpuOceanData([jonswap(3, 8), swell], e, 'high');
+    expect([...open.regularBand]).toEqual(kept.map(() => 0));
+    const short = buildGpuOceanData([regular(1, 2.1)], e, 'high', bands);
+    expect([...short.regularBand]).toEqual([2]);
   });
 });
