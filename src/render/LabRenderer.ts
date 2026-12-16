@@ -45,6 +45,7 @@ import type {
 } from './api';
 import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
+import { gateWind } from './ocean/foamSim';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
 import {
@@ -1212,7 +1213,11 @@ export class LabRenderer implements LabRendererApi {
     u.uFlash!.value = flash;
     u.uRain!.value = rain;
     u.uWind!.value = wind;
-    const whitecap = whitecapFraction(wind);
+    // Breaking follows the mean wind over the sea (the squall's own wind inside one); the gusts
+    // at the camera roughen the water (uWind) but do not whiten the whole sea.
+    const whitecap = whitecapFraction(
+      gateWind(wf ? wf.meanSpeed : wind, wind, wf ? this.windSample.squall : 0),
+    );
     if (whitecap !== u.uWhitecap!.value) {
       u.uWhitecap!.value = whitecap;
       this.whitecapPending = true;

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { FOAM_TAU, foamDecay, foamInject, foamShares, foamStep, whitecapGate } from './foamSim';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
+import SHADER_SOURCE from './shaders.ts?raw';
+import {
+  FOAM_TAU,
+  foamDecay,
+  foamInject,
+  foamShares,
+  foamStep,
+  gateWind,
+  whitecapGate,
+} from './foamSim';
 
 describe('foam decay', () => {
   it('is e^{−Δt/τ} for forward steps and 1 for a paused sea', () => {
@@ -58,9 +68,9 @@ describe('foam step', () => {
 
 describe('breaking gate', () => {
   it('reduces to the whole-sea Monahan gate for share 1', () => {
-    expect(whitecapGate(0, 0, 1)).toBeCloseTo(0.5, 12);
-    expect(whitecapGate(0.04, 0, 1)).toBeCloseTo(0.5 + 0.7 * 0.2, 12);
-    expect(whitecapGate(0.04, 1, 1)).toBeCloseTo(0.5 + 0.7 * 0.2 + 0.15, 12);
+    expect(whitecapGate(0, 0, 1)).toBeCloseTo(0.62, 12);
+    expect(whitecapGate(0.04, 0, 1)).toBeCloseTo(0.62 + 0.45 * 0.2, 12);
+    expect(whitecapGate(0.04, 1, 1)).toBeCloseTo(0.62 + 0.45 * 0.2 + 0.15, 12);
   });
 
   it('moves toward 1 for a cascade that carries little of the compression', () => {
@@ -94,5 +104,25 @@ describe('cascade shares', () => {
     expect(s[1]).toBeCloseTo(Math.sqrt(0.75), 12);
     expect(s[2]).toBe(0);
     expect(foamShares([0, 0])).toEqual([0, 0]);
+  });
+});
+
+describe('the breaking gate', () => {
+  it('never passes 1, even at full whitecap in a squall', () => {
+    for (let w = 0; w <= 1; w += 0.05)
+      for (let s = 0; s <= 1; s += 0.25) expect(whitecapGate(w, s, 1, 0)).toBeLessThanOrEqual(1);
+    expect(SHADER_SOURCE).toContain('min(gate, 1.0)');
+  });
+
+  it('follows the mean wind, and the local wind only inside a squall', () => {
+    expect(gateWind(10, 16, 0)).toBe(10);
+    expect(gateWind(10, 16, 1)).toBe(16);
+    expect(gateWind(10, 16, 0.5)).toBe(13);
+    expect(gateWind(10, 16, 2)).toBe(16);
+    expect(gateWind(10, 16, -1)).toBe(10);
+  });
+
+  it('is what the renderer feeds the whitecap uniform', () => {
+    expect(RENDERER_SOURCE).toMatch(/whitecapFraction\(\s*gateWind\(/);
   });
 });

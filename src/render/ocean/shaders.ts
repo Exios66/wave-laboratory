@@ -519,7 +519,8 @@ void main() {
  */
 const FOAM_GLSL = /* glsl */ `
 float foamGate(float whitecap, float squall, float share, float margin) {
-  float gate = 0.5 + 0.7 * sqrt(max(whitecap, 0.0)) + 0.15 * squall;
+  float gate = 0.62 + 0.45 * sqrt(max(whitecap, 0.0)) + 0.15 * squall;
+  gate = min(gate, 1.0);
   return 1.0 - (1.0 - gate + margin) * share;
 }
 float foamInject(float jacobian, float gate, float share, float onCrest) {

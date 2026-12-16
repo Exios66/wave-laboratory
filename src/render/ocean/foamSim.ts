@@ -22,7 +22,14 @@ export const FOAM_TAU: readonly number[] = [5, 3.5, 2];
  * whitecapGate). One cascade's Jacobian is smooth over a whole crest, so without it the long
  * waves would whiten every crest in a broad sheet; only their steepest groups break.
  */
-export const FOAM_MARGIN: readonly number[] = [0.3, 0.16, 0.1];
+export const FOAM_MARGIN: readonly number[] = [0.05, 0.02, 0];
+/**
+ * Breaking gate J < WHITECAP_GATE_BASE + WHITECAP_GATE_SLOPE √W, calibrated with the margins
+ * above so the foam a weather sea leaves covers Monahan & O'Muircheartaigh's W(U) within a
+ * factor of two from 5 to 25 m/s (src/render/ocean/monahan.test.ts, High detail grid).
+ */
+export const WHITECAP_GATE_BASE = 0.62;
+export const WHITECAP_GATE_SLOPE = 0.45;
 /** e-folding time of the "fresh" (actively breaking) foam channel [s]. */
 export const FOAM_FRESH_TAU = 0.8;
 
@@ -47,13 +54,25 @@ export function foamShares(slopeVariance: readonly number[]): number[] {
 }
 
 /**
- * Jacobian below which a cascade breaks. The whole-sea gate 0.5 + 0.7 √W (+ 0.15 in a squall,
- * W = Monahan whitecap fraction) is the one the instantaneous shader path uses; a cascade with
- * share s of the compression and margin m breaks at 1 − (1 − gate + m) s.
+ * Jacobian below which a cascade breaks. The whole-sea gate 0.62 + 0.45 √W (+ 0.15 in a squall,
+ * W = Monahan whitecap fraction), never above 1 (a surface that is not compressed does not
+ * break), is the one the instantaneous shader path uses; a cascade with share s of the
+ * compression and margin m breaks at 1 − (1 − gate + m) s.
  */
 export function whitecapGate(whitecap: number, squall: number, share: number, margin = 0): number {
-  const gate = 0.5 + 0.7 * Math.sqrt(Math.max(whitecap, 0)) + 0.15 * squall;
+  const gate = Math.min(
+    WHITECAP_GATE_BASE + WHITECAP_GATE_SLOPE * Math.sqrt(Math.max(whitecap, 0)) + 0.15 * squall,
+    1,
+  );
   return 1 - (1 - gate + margin) * share;
+}
+
+/**
+ * Wind [m/s] that sets the breaking gate: the mean wind over the whole sea, or the squall's own
+ * wind inside one (`squall` 0…1). Gusts at the camera do not whiten the whole sea.
+ */
+export function gateWind(mean: number, local: number, squall: number): number {
+  return mean + (local - mean) * Math.min(Math.max(squall, 0), 1);
 }
 
 function smoothstep(a: number, b: number, x: number): number {
