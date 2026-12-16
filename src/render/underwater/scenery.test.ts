@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { SceneryFrame } from '../scenery/types';
-import { HOME_REEF, HOME_REEF_CREST } from './seafloor';
+import { HOME_REEF, HOME_REEF_CREST, homeReefCrest } from './seafloor';
 import { buildPlantGeometry } from './uwGeometry';
 import { MarineParticles, particleSparkle } from './uwParticles';
 import { backlitGain } from './uwMaterials';
@@ -201,15 +201,111 @@ describe('island reef shelves in deep water', () => {
 });
 
 describe('home reef under the default start', () => {
+  it('lowers the home reef under the deepest hull in the experiment', () => {
+    const shallow = reefsNear(0, 0, { islands: false, draft: 7 }).find(
+      (r) => r.kind === 'seamount',
+    )!;
+    const deep = reefsNear(0, 0, { islands: false, draft: 21 }).find((r) => r.kind === 'seamount')!;
+    expect(shallow.crest).toEqual(homeReefCrest(7));
+    // Sunk to the deepest crest that still keeps its life, more than a draft under the VLCC.
+    expect(deep.crest).toEqual(homeReefCrest(21));
+    expect(deep.crest![0]).toBeGreaterThanOrEqual(2 * 21);
+  });
+
   it('has flora, rocks, coral and the Avenger site on the seamount in the default 4000 m sea', () => {
     const reefs = reefsNear(0, 0, { islands: false });
-    expect(reefs).toContain(HOME_REEF);
+    expect(reefs).toContainEqual({ ...HOME_REEF, crest: HOME_REEF_CREST });
     const near = underwaterFeaturesNear(0, 0, 200, 4000, reefs);
     const kinds = new Set(near.map((f) => f.kind));
     for (const k of ['kelp', 'grass', 'rock', 'coral', 'wreck-avenger'] as const) {
       expect(kinds.has(k)).toBe(true);
     }
     for (const f of near) expect(f.depth).toBeLessThanOrEqual(HOME_REEF_CREST[1] + 3);
+  });
+
+  it('lights the reef at night and never by day', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0.9 }));
+    expect(layer.lifeGlow).toBe(0);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0 }));
+    expect(layer.lifeGlow).toBeCloseTo(0.6, 6);
+    layer.dispose();
+  });
+
+  it('fills the water with the starfield on a glow night over blue water, in the same draws', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const blue = (glowNight: number) => {
+      const f = makeFrame({
+        waterDepth: 4000,
+        islands: false,
+        tier: 'full',
+        daylight: 0,
+        glowNight,
+      });
+      f.camera.position.set(5000, -8, -5000);
+      layer.update(f);
+      return { specks: layer.speckCount, calls: layer.activeDrawCalls, life: layer.lifeCount };
+    };
+    const plain = blue(0);
+    const glow = blue(1);
+    expect(plain.specks).toBe(1500);
+    expect(glow.specks).toBe(1500);
+    expect(glow.calls).toBe(plain.calls);
+    expect(glow.life).toBe(0);
+    // On the shelf the bloom fills the pool from the base 600.
+    const shelf = (glowNight: number) => {
+      layer.update(
+        makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight }),
+      );
+      return { specks: layer.speckCount, calls: layer.activeDrawCalls };
+    };
+    const shelfPlain = shelf(0);
+    const shelfGlow = shelf(1);
+    expect(shelfPlain.specks).toBe(600);
+    expect(shelfGlow.specks).toBe(1500);
+    expect(shelfGlow.calls).toBe(shelfPlain.calls);
+    layer.dispose();
+  });
+
+  it('counts the reef pieces it draws on the full tier, and none below', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full' }));
+    expect(layer.reefLifeCount).toBeGreaterThan(0);
+    expect(layer.reefLifeCount).toBeLessThan(layer.lifeCount);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'mid' }));
+    expect(layer.reefLifeCount).toBe(0);
+    expect(layer.lifeCount).toBe(0);
+    layer.dispose();
+  });
+
+  it('glows brighter on a glow night', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0, glowNight: 1 }),
+    );
+    expect(layer.lifeGlow).toBeCloseTo(2.2, 6);
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 1, glowNight: 1 }),
+    );
+    expect(layer.lifeGlow).toBe(0);
+    layer.dispose();
+  });
+
+  it('redraws the floor deeper when a deeper-draft ship joins the experiment', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const floorY = () => {
+      const mesh = layer.object.getObjectByName('underwater-seabed') as THREE.Mesh;
+      const p = mesh.geometry.getAttribute('position');
+      let sum = 0;
+      for (let i = 0; i < p.count; i++) sum += p.getY(i);
+      return sum / p.count;
+    };
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: 7 }));
+    const feeder = floorY();
+    expect(feeder).toBeLessThan(-HOME_REEF_CREST[0] + 3);
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: 21 }));
+    expect(floorY()).toBeLessThan(feeder - 20);
+    layer.dispose();
   });
 
   it('draws the floor layers at the default start with islands off, within budget', () => {
@@ -302,5 +398,29 @@ describe('lit particles', () => {
     expect(particleSparkle(1, 0.8, true)).toBe(0);
     expect(particleSparkle(1, 0.8, false)).toBeCloseTo(0.8, 9);
     expect(particleSparkle(2, 2, false)).toBe(1);
+  });
+});
+
+describe('reef reach', () => {
+  it('fades the life mesh out short of its reach, discarding faded pieces by dither', () => {
+    const layer = new UnderwaterSceneryLayer();
+    layer.update(makeFrame({ waterDepth: 4000, islands: false, tier: 'full', daylight: 0.9 }));
+    expect(layer.lifeFar).toBeGreaterThan(20);
+    expect(layer.lifeFar).toBeLessThanOrEqual(70);
+    const mesh = layer.object.getObjectByName('underwater-life') as THREE.Mesh;
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    const shader = {
+      uniforms: {},
+      defines: {},
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    mat.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    expect((shader.uniforms as Record<string, { value: number }>).uLifeFar!.value).toBe(
+      layer.lifeFar,
+    );
+    expect(shader.vertexShader).toContain('vLifeFade = lifeFade(');
+    expect(shader.fragmentShader).toMatch(/if \(.*vLifeFade.*\) discard;/);
+    layer.dispose();
   });
 });

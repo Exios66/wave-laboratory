@@ -52,6 +52,7 @@ import {
   heroDefinesInProgram,
   oceanDefines,
   sameDefines,
+  seaGlow,
 } from './ocean/heroWater';
 import { cameraNavigation, chartIslands } from './navigation';
 import { calmFromConditions, ease } from './scenery/ambience';
@@ -73,6 +74,7 @@ import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
 import { spoutGate } from './sky/waterspout';
+import { GlowNightState } from './underwater/glowNight';
 import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
@@ -91,6 +93,7 @@ import {
 } from './scenery/types';
 import { DEFAULT_WILDLIFE_SEED, WildlifeLayer } from './scenery/wildlife';
 import { MarineLifeLayer } from './underwater/marineLife';
+import { vividGrade } from './underwater/reefLook';
 import {
   detailKit,
   detailTextures,
@@ -387,6 +390,9 @@ function oceanTextureType(caps: CapabilityDecision): THREE.TextureDataType {
 const QUALITY_ORDER: readonly OceanQuality[] = ['low', 'medium', 'high', 'ultra'];
 
 /** Underwater camera: eye depth [m] and limits, how far it floats from the vessel, gaze. */
+/** Seed of the glow-night draw (one per night). */
+const GLOW_NIGHT_SEED = 0x6106;
+
 const UNDERWATER_VIEW = {
   depth: 4,
   minDepth: 1.5,
@@ -441,8 +447,11 @@ export class LabRenderer implements LabRendererApi {
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
-    events: { rainbow: 0, meteor: false, spout: false },
+    events: { rainbow: 0, meteor: false, spout: false, glowNight: 0 },
     seabedLife: 0,
+    reefLife: 0,
+    underwaterDraws: 0,
+    programs: 0,
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -662,6 +671,20 @@ export class LabRenderer implements LabRendererApi {
   /** A whitecap change the foam maps may not have seen yet; see updateWeather. */
   private whitecapPending = false;
   private wallT = 0;
+  /** Glow-night strength 0–1 (underwater/glowNight.ts), eased so it fades rather than pops. */
+  private glowNight = 0;
+  /**
+   * The clock the glow nights count on: the shown clock wraps at 24 h, so count the wraps; and
+   * the clock hour a squall last stood over the camera (checked every 10 clock minutes).
+   */
+  private readonly glowClock = {
+    day: 0,
+    last: NaN,
+    sampledAt: -Infinity,
+    squallAt: null as number | null,
+  };
+  /** The glow as shown: each night decided once, eased, and never brighter than the dark. */
+  private readonly glowState = new GlowNightState();
   private lastRenderAt = 0;
   private readonly vesselPositions: THREE.Vector3[] = [];
   /** Map-chosen point the orbit camera glides to (Three.js axes), or null to follow the fleet. */
@@ -688,6 +711,8 @@ export class LabRenderer implements LabRendererApi {
     if (!gl) throw new Error('WebGL 2 is not available in this browser.');
     // Fish share the scenery's caustic and hull-shadow uniforms.
     this.marineLife.setUnderwaterUniforms(this.underwaterScenery.uniforms);
+    // Fish schools stir a glow night's bloom (the marine life updates after the scenery: a frame late).
+    this.underwaterScenery.setFlarePoints(this.marineLife.flarePoints);
     const caps = decideCapabilities(readCapabilities(gl));
     this.capsMaxQuality = caps.maxQuality;
     const texType = oceanTextureType(caps);
@@ -1205,6 +1230,7 @@ export class LabRenderer implements LabRendererApi {
     const light = this.daylight * (1 - 0.55 * cloud);
     this.lightLevel = light;
     this.localWind = wind;
+    this.updateGlowNight(cloud, wind, wf ? this.windSample.squall : 0);
     this.weatherStorm = Math.max(
       smoothstep(0.55, 1, cloud),
       Math.min(1, rain / 6),
@@ -1884,7 +1910,11 @@ export class LabRenderer implements LabRendererApi {
     this.stats.events.rainbow = this.curtains.bowStrength;
     this.stats.events.meteor = this.meteors.active;
     this.stats.events.spout = this.spout.active;
+    this.stats.events.glowNight = this.glowNight;
     this.stats.seabedLife = this.underwaterScenery.lifeCount;
+    this.stats.reefLife = this.underwaterScenery.reefLifeCount;
+    this.stats.underwaterDraws = this.underwater ? this.underwaterScenery.activeDrawCalls : 0;
+    this.stats.programs = this.renderer.info.programs?.length ?? 0;
     this.gpuTimer.end();
     this.stats.gpuMs = this.gpuTimer.ms;
     this.stats.gpuPasses = this.gpuTimer.passes;
@@ -2196,6 +2226,39 @@ export class LabRenderer implements LabRendererApi {
     return { kind: 'water', point: { x: planeHit.x, y: -planeHit.z, z: planeHit.y } };
   }
 
+  /** Ease the glow night toward what the clock, the sky and the recent weather call for. */
+  private updateGlowNight(cloud: number, wind: number, squall: number): void {
+    const g = this.glowClock;
+    const h = this.timeOfDay ?? this.lightState?.timeOfDay ?? 12;
+    if (Number.isFinite(g.last)) {
+      if (h - g.last < -12) g.day++;
+      else if (h - g.last > 12) g.day--;
+    }
+    g.last = h;
+    const clock = g.day * 24 + h;
+    if (Math.abs(clock - g.sampledAt) >= 1 / 6) {
+      g.sampledAt = clock;
+      if (squall >= 0.3) g.squallAt = clock;
+    }
+    // Each night is decided once; a page that opens on a glow night starts lit; after that the
+    // glow fades in and out over about a minute, but never outlasts the dark at dawn.
+    this.glowNight = this.glowState.step(
+      {
+        clockHours: clock,
+        // The sky's daylight (0 once the sun is 9° down), not the light level with its moonlight
+        // floor: that floor would hold every glow night at a third of its strength.
+        daylight: this.lightState?.daylight ?? this.daylight,
+        cloud,
+        windSpeed: wind,
+        stormHoursAgo: g.squallAt === null ? null : clock - g.squallAt,
+        seed: GLOW_NIGHT_SEED,
+      },
+      this.wallDt,
+    );
+    // High and Ultra: the wakes and crests glow too (from above).
+    this.ocean.uniforms.uBloomSea!.value = seaGlow(this.quality, this.glowNight);
+  }
+
   /** Advance the wall clock the scenery runs on (before the camera, which may ride a plane). */
   private tickWall(now: number): void {
     const { dt, gap } = wallStep(this.lastRenderAt, now);
@@ -2245,12 +2308,21 @@ export class LabRenderer implements LabRendererApi {
       cameraDepth: this.stats.cameraDepth,
       waterType: this.env?.waterType ?? 'oceanic-ib',
       waterDepth: this.env?.depth,
+      deepestDraft: this.deepestDraft(),
+      glowNight: this.glowNight,
       islands: this.ambience.islands,
       tier: this.sceneryTier,
       cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
     };
     for (const layer of this.layers) layer.update(frame);
+  }
+
+  /** Draft [m] of the deepest hull afloat in the experiment (0 with none): the home reef keeps clear. */
+  private deepestDraft(): number {
+    let draft = 0;
+    for (const view of this.vessels.values()) draft = Math.max(draft, view.definition.draft);
+    return draft;
   }
 
   /** Ship wakes along each hull's track (visual only; see scene/wakes.ts). */
@@ -2914,7 +2986,7 @@ export class LabRenderer implements LabRendererApi {
     const ex = tx + reach * sy;
     const ez = tz + reach * cy;
     const reefs = this.ambience.underwater
-      ? reefsNear(ex, -ez, { islands: this.ambience.islands })
+      ? reefsNear(ex, -ez, { islands: this.ambience.islands, draft: this.deepestDraft() })
       : [];
     this.uwLimit = maxCameraDepthAt(ex, -ez, this.env?.depth ?? 4000, reefs);
     const y = -Math.min(this.uwDepth, this.uwLimit);
@@ -3009,6 +3081,16 @@ export class LabRenderer implements LabRendererApi {
         shadow,
         ao: extras.ao,
         dof: extras.dof,
+        // The heightened reef grade on High and Ultra (Low and Medium keep the base grade).
+        vivid:
+          this.quality === 'high' || this.quality === 'ultra'
+            ? vividGrade(
+                optics.attenuation,
+                this.stats.cameraDepth,
+                this.lightLevel,
+                this.glowNight,
+              )
+            : null,
       });
     } else {
       // No half-float target for the absorption pass: a scalar fog in the water's colour.

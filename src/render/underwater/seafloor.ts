@@ -45,6 +45,8 @@ export interface ReefSource {
   radius: number;
   /** 'seamount': a submerged pinnacle reef with no island above it (`radius` is the crest radius). */
   kind?: 'island' | 'seamount';
+  /** A seamount's crest depth [m], shallowest at the centre and at the rim. Default `HOME_REEF_CREST`. */
+  crest?: readonly [number, number];
 }
 
 /**
@@ -53,8 +55,38 @@ export interface ReefSource {
  * water marks it (it is no island, so islands, traffic and the navigation clear zones ignore it).
  */
 export const HOME_REEF: ReefSource = { x: 0, y: 0, radius: 250, kind: 'seamount' };
+/**
+ * Shallowest depth [m] of the home reef's crest. Ships start over it, so it leaves the default
+ * feeder container ship (7 m draft) twice its draft of clear water under the keel, with room for
+ * the swell's troughs and for a diver's view between the hull and the reef.
+ */
+export const HOME_REEF_TOP = 21;
+/** The crest deepens this much [m] from its centre to its rim. */
+const HOME_REEF_CREST_SPAN = 6;
 /** Crest depth range [m]: the shallowest point at the centre, the rim of the crest. */
-export const HOME_REEF_CREST = [8, 14] as const;
+export const HOME_REEF_CREST: readonly [number, number] = [
+  HOME_REEF_TOP,
+  HOME_REEF_TOP + HOME_REEF_CREST_SPAN,
+];
+
+/**
+ * Deepest the crest sinks [m]: its rim stays 6 m above the edge of the shelf
+ * ({@link SHELF_MAX_DEPTH}), where the reef's life stops growing. A VLCC (21 m draft) still has
+ * more than a draft of water under its keel.
+ */
+export const HOME_REEF_DEEPEST_TOP = SHELF_MAX_DEPTH - 6 - HOME_REEF_CREST_SPAN;
+
+/**
+ * The home reef's crest under an experiment whose deepest hull draws `draft` [m]: three drafts
+ * deep (two drafts of water under the keel), never shallower than {@link HOME_REEF_TOP}, and no
+ * deeper than {@link HOME_REEF_DEEPEST_TOP}, so the reef keeps its life.
+ * Scenery only: the ships feel `env.depth`, so the reef keeps out of their way instead.
+ */
+export function homeReefCrest(draft: number): readonly [number, number] {
+  const sunk = Number.isFinite(draft) ? Math.min(3 * draft, HOME_REEF_DEEPEST_TOP) : 0;
+  const top = Math.max(HOME_REEF_TOP, sunk);
+  return top === HOME_REEF_TOP ? HOME_REEF_CREST : [top, top + HOME_REEF_CREST_SPAN];
+}
 /** The seamount's flanks shelve at 1:6. */
 export const HOME_REEF_SLOPE = 1 / 6;
 
@@ -76,11 +108,12 @@ export function reefDepthAt(x: number, y: number, reef: ReefSource): number | nu
   if (reef.kind === 'seamount') {
     const d = Math.hypot(x - reef.x, y - reef.y);
     if (d > reef.radius + REEF_INFLUENCE) return null;
+    const crest = reef.crest ?? HOME_REEF_CREST;
     if (d <= reef.radius) {
       const t = d / reef.radius;
-      return HOME_REEF_CREST[0] + (HOME_REEF_CREST[1] - HOME_REEF_CREST[0]) * t * t;
+      return crest[0] + (crest[1] - crest[0]) * t * t;
     }
-    return HOME_REEF_CREST[1] + HOME_REEF_SLOPE * (d - reef.radius);
+    return crest[1] + HOME_REEF_SLOPE * (d - reef.radius);
   }
   const lagoon = reef.radius * REEF_LAGOON;
   const d = Math.hypot(x - reef.x, y - reef.y);

@@ -236,13 +236,16 @@ export class SkyLighting {
       uSkyZenith: { value: new THREE.Vector3() },
       uSunTint: { value: new THREE.Vector3(1, 1, 1) },
     };
-    // The ocean ShaderMaterial uses `oceanUniforms` directly, so adding keys here reaches it.
-    Object.assign(parts.oceanUniforms, shared);
-    Object.assign(parts.skyMaterial.uniforms, shared, {
+    // The star frame: the sky dome's stars, and on High and Ultra the ocean's view of them from
+    // below (through Snell's window).
+    const stars: Record<string, THREE.IUniform> = {
       uCelestial: { value: this.celestial },
       uGalPole: { value: GALACTIC_POLE },
       uGalCentre: { value: GALACTIC_CENTRE },
-    });
+    };
+    // The ocean ShaderMaterial uses `oceanUniforms` directly, so adding keys here reaches it.
+    Object.assign(parts.oceanUniforms, shared, stars);
+    Object.assign(parts.skyMaterial.uniforms, shared, stars);
   }
 
   update(input: LightingInput): LightingState {

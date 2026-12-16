@@ -34,6 +34,7 @@ import {
   floorDepthAt,
   floorModeAt,
   HOME_REEF,
+  homeReefCrest,
   REEF_INFLUENCE,
   type ReefSource,
   refractedSunDirection,
@@ -50,7 +51,15 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
+import {
+  buildLifeGeometry,
+  LIFE_CAP,
+  LIFE_GLSL,
+  LIFE_RANGE,
+  REEF_KINDS,
+  seabedLifeNear,
+} from './seabedLife';
+import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
   patchUnderwaterMaterial,
@@ -117,14 +126,15 @@ export function seabedDepthAt(
 
 /**
  * Reefs near world `(x, y)` that can shape the floor in view: the islands' shelves (`islands`) and
- * the submerged home reef under the default start (`home`, on whenever the underwater scenery is).
+ * the submerged home reef under the default start (`home`, on whenever the underwater scenery is),
+ * its crest lowered below the deepest hull in the experiment (`draft` [m], see `homeReefCrest`).
  */
 export function reefsNear(
   x: number,
   y: number,
-  opts: { islands?: boolean; home?: boolean } = {},
+  opts: { islands?: boolean; home?: boolean; draft?: number } = {},
 ): ReefSource[] {
-  const { islands = true, home = true } = opts;
+  const { islands = true, home = true, draft = 0 } = opts;
   const out: ReefSource[] = [];
   if (islands) {
     for (const i of islandsNear(x, y, REEF_INFLUENCE + 200)) {
@@ -135,7 +145,7 @@ export function reefsNear(
     home &&
     Math.hypot(x - HOME_REEF.x, y - HOME_REEF.y) < HOME_REEF.radius + REEF_INFLUENCE + 250
   ) {
-    out.push(HOME_REEF);
+    out.push({ ...HOME_REEF, crest: homeReefCrest(draft) });
   }
   return out;
 }
@@ -390,6 +400,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly plantMat: THREE.MeshStandardMaterial;
   private readonly hardMat: THREE.MeshStandardMaterial;
   private readonly lifeMat: THREE.MeshStandardMaterial;
+  /** Strength of the reef's night glow (`reefGlow`), shared with the life material. */
+  private readonly lifeGlowUniform = { value: 0 };
+  /** Reach of the pieces kept [m] (`lifeFar`), shared with the life material's distance fade. */
+  private readonly lifeFarUniform = { value: LIFE_RANGE };
   /** Screen pixels a metre spans 1 m from the camera, for the tentacle fade (huge: no fade). */
   private readonly lifePxUniform = { value: 1e6 };
   private readonly lifeMesh: THREE.Mesh;
@@ -397,11 +411,15 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private lifeY = Number.NaN;
   private lifeKey = '';
   private lifeSpecs = 0;
+  private reefSpecs = 0;
   private readonly plantMesh: THREE.InstancedMesh;
   private readonly hardMesh: THREE.InstancedMesh;
   private readonly wreckMesh: THREE.InstancedMesh;
   private readonly particles = new MarineParticles(MAX_PARTICLES);
   private particleCountNow = 0;
+  private flarePts: readonly THREE.Vector3[] = [];
+  private readonly lastCam = new THREE.Vector3();
+  private lastCamT = -Infinity;
 
   /** Snapped seabed grid centre and the env depth it was built for. */
   private seabedKey = '';
@@ -417,6 +435,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private reefY = Number.NaN;
   private reefVersion = 0;
   private reefIslands = false;
+  private reefDraft = 0;
 
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpP = new THREE.Vector3();
@@ -459,7 +478,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       side: THREE.DoubleSide,
     });
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
-    patchSeabedLife(this.lifeMat, this.lifePxUniform);
+    patchSeabedLife(this.lifeMat, this.lifeGlowUniform, this.lifeFarUniform, this.lifePxUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -525,8 +544,42 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   }
 
   /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
+  /** Specks of marine snow and plankton drawn this frame. */
+  get speckCount(): number {
+    return this.particleCountNow;
+  }
+
+  /** Where fish schools stir the bloom (Three.js world; `MarineLifeLayer.flarePoints`). */
+  setFlarePoints(points: readonly THREE.Vector3[]): void {
+    this.flarePts = points;
+  }
+
+  /** Camera speed [m/s] over the wall clock, for the bloom's flare around a moving diver. */
+  private cameraSpeed(frame: SceneryFrame): number {
+    const p = frame.camera.position;
+    const dt = frame.wallT - this.lastCamT;
+    const v = dt > 1e-3 && dt < 1 ? this.lastCam.distanceTo(p) / dt : 0;
+    this.lastCam.copy(p);
+    this.lastCamT = frame.wallT;
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  /** Strength of the reef's night glow this frame (0 by day). */
+  get lifeGlow(): number {
+    return this.lifeGlowUniform.value;
+  }
+
   get lifeCount(): number {
     return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
+  }
+
+  /** Of `lifeCount`, the reef's fans, sponges, corals and rock (High and Ultra only). */
+  get reefLifeCount(): number {
+    return this.lifeCount > 0 ? this.reefSpecs : 0;
+  }
+  /** Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` cut the list. */
+  get lifeFar(): number {
+    return this.lifeFarUniform.value;
   }
 
   /** Number of active draw calls in the current frame (0 when surfaced). */
@@ -562,15 +615,18 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Reefs lift a floor out of deep water: the home reef under the start (always), and each
     // island's shelf (with islands on). Refreshed as the camera moves or the islands toggle.
     const islandsOn = frame.islands === true;
+    const draft = frame.deepestDraft ?? 0;
     if (
       Number.isNaN(this.reefX) ||
       islandsOn !== this.reefIslands ||
+      draft !== this.reefDraft ||
       Math.hypot(worldX - this.reefX, worldY - this.reefY) > 20
     ) {
       this.reefX = worldX;
       this.reefY = worldY;
       this.reefIslands = islandsOn;
-      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn });
+      this.reefDraft = draft;
+      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn, draft });
       this.reefVersion++;
     }
     const reefs = this.reefs;
@@ -609,17 +665,18 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     if (draws.plants || draws.hard || draws.wrecks) {
       const moved = Math.hypot(worldX - this.floraX, worldY - this.floraY) > 10;
       this.plantDensity = frame.cinematic === true && tier === 'full' ? 2 : 1;
-      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}`;
+      const key = `${envDepth}:${this.reefVersion}:${draws.plants}:${draws.hard}:${draws.wrecks}:${this.plantDensity}:${tier}`;
       if (moved || key !== this.floraKey || Number.isNaN(this.floraX)) {
         this.floraX = worldX;
         this.floraY = worldY;
         this.floraKey = key;
-        this.rebuildInstances(worldX, worldY, envDepth, draws, reefs);
+        this.rebuildInstances(worldX, worldY, envDepth, draws, reefs, tier === 'full');
       }
     }
 
     // 3. Seabed life (full tier, shelf only), rebuilt as the camera moves.
     this.lifeMesh.visible = draws.life;
+    this.lifeGlowUniform.value = reefGlow(frame.daylight, frame.glowNight ?? 0);
     if (draws.life) {
       const moved = Math.hypot(worldX - this.lifeX, worldY - this.lifeY) > 10;
       const key = `${envDepth}:${this.reefVersion}`;
@@ -633,12 +690,24 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
           seabedDepthAt(x, y, envDepth, reefs),
         );
         this.lifeSpecs = specs.length;
+        // Nearest first: when the cap cut the list short, the last piece kept marks the reach.
+        const last = specs.length >= LIFE_CAP ? specs[specs.length - 1] : undefined;
+        this.lifeFarUniform.value = last
+          ? Math.min(LIFE_RANGE, Math.hypot(last.x - worldX, last.y - worldY))
+          : LIFE_RANGE;
+        this.reefSpecs = specs.filter((sp) => REEF_KINDS.includes(sp.kind)).length;
       }
       this.lifeMesh.visible = this.lifeSpecs > 0;
     }
 
     // 4. Marine snow / bioluminescence (blue water on every tier, shelf on full).
-    const count = draws.particles ? particleCount(tier, mode === 'blue') : 0;
+    const bloom = Math.min(1, Math.max(0, frame.glowNight ?? 0));
+    // High and Ultra: a glow night fills the speck pool (the starfield) in the same draw.
+    const count = !draws.particles
+      ? 0
+      : tier === 'full'
+        ? bloomParticles(mode === 'blue', bloom)
+        : particleCount(tier, mode === 'blue');
     this.particleCountNow = count;
     this.particles.points.visible = count > 0;
     if (count > 0) {
@@ -657,6 +726,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         drift: [Math.sin(rad) * drift, -Math.cos(rad) * drift],
         sunTravel: [u.uUwSunTravel.value.x, u.uUwSunTravel.value.y, u.uUwSunTravel.value.z],
         sparkle: particleSparkle(frame.daylight, atm.causticStrength, bio),
+        bloom: tier === 'full' ? bloom : 0,
+        camSpeed: this.cameraSpeed(frame),
+        flarePts: this.flarePts,
       });
     }
   }
@@ -704,6 +776,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     envDepth: number,
     draws: { plants: boolean; hard: boolean; wrecks: boolean },
     reefs: readonly ReefSource[],
+    full: boolean,
   ): void {
     const features = underwaterFeaturesNear(worldX, worldY, UW_FLORA_RANGE, envDepth, reefs);
     let plantIdx = 0;
@@ -741,8 +814,13 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         if (plant) {
           this.tmpQ.setFromAxisAngle(up, rnd() * Math.PI * 2);
           if (f.kind === 'kelp') {
-            this.tmpS.set(sc, sc * (0.8 + 0.5 * rnd()), sc);
+            // High and Ultra: kelp holdfast on rock grows tall and golden (reefLook.ts kelpLook).
+            const look = kelpLook(full && reliefNoise(ox, oy) < -0.35);
+            this.tmpS.set(sc, sc * (0.8 + 0.5 * rnd()) * look.scale, sc);
             this.tmpC.setHSL(0.14 + 0.1 * rnd(), 0.45 + 0.2 * rnd(), 0.3 + 0.1 * rnd());
+            this.tmpC.r *= look.rgb[0];
+            this.tmpC.g *= look.rgb[1];
+            this.tmpC.b *= look.rgb[2];
           } else {
             this.tmpS.set(sc * 2, sc * (0.2 + 0.14 * rnd()), sc * 2);
             this.tmpC.setHSL(0.24 + 0.1 * rnd(), 0.55, 0.38 + 0.1 * rnd());
@@ -809,6 +887,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
  */
 function patchSeabedLife(
   material: THREE.MeshStandardMaterial,
+  glow: { value: number },
+  far: { value: number },
   pxPerMetre: { value: number },
 ): void {
   material.defines = { ...material.defines, SEABED_LIFE: '' };
@@ -816,33 +896,43 @@ function patchSeabedLife(
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    shader.uniforms.uLifeGlow = glow;
+    shader.uniforms.uLifeFar = far;
     shader.uniforms.uLifePx = pxPerMetre;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nattribute vec4 aAnim;\nvarying float vLifeFade;\nuniform float uLifePx;\n${LIFE_GLSL}`,
+        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeFar;\nuniform float uLifePx;\n${LIFE_GLSL}`,
       )
       .replace(
         '#include <begin_vertex>',
         [
           '#include <begin_vertex>',
           'transformed += lifeMotion(aAnim, uUwTime);',
-          // Anemone tentacles (the swaying vertices of kind 3) fade below a pixel.
+          'vLifeGlow = aGlow;',
           'float lifeKind = floor(aAnim.x + 0.001);',
-          'vLifeFade = abs(lifeKind - 3.0) < 0.5 && aAnim.x - lifeKind > 0.05',
-          '  ? tentacleFade(distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition), uLifePx)',
-          '  : 1.0;',
+          'vLifeFade = lifeFade(length(aAnim.zw - cameraPosition.xz), uLifeFar, lifeKind);',
+          // Anemone tentacles (the swaying vertices of kind 3) also fade below a pixel.
+          'if (abs(lifeKind - 3.0) < 0.5 && aAnim.x - lifeKind > 0.05) {',
+          '  vLifeFade = min(vLifeFade, tentacleFade(distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition), uLifePx));',
+          '}',
         ].join('\n'),
       );
+    // The reef's own light (reefLook.ts reefGlow), added after the caustics, unshadowed.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vLifeFade;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeGlow;',
+      )
+      // Distance and tentacle fade: a screen-door dither, so the mesh stays opaque and sorts as before.
       .replace(
         '#include <clipping_planes_fragment>',
-        [
-          '#include <clipping_planes_fragment>',
-          // Interleaved-gradient dither: an opaque fade with no sorting.
+        '#include <clipping_planes_fragment>\n' +
           'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vLifeFade) discard;',
-        ].join('\n'),
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        '#include <aomap_fragment>\ntotalEmissiveRadiance += vLifeGlow * uLifeGlow;',
       );
   };
   material.customProgramCacheKey = () => `${previousKey.call(material)}|seabed-life`;

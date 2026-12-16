@@ -75,3 +75,12 @@ export function fineRippleWeight(distance: number, wind: number): number {
     smooth(FINE_WIND[0], FINE_WIND[1], wind) * (1 - smooth(FINE_NEAR[0], FINE_NEAR[1], distance))
   );
 }
+
+/**
+ * Strength of the sea's own glow on a glow night (`uBloomSea`): the eased glow-night strength on
+ * High and Ultra (the hero water program draws it), 0 below and on an ordinary night.
+ */
+export function seaGlow(quality: OceanQuality, glowNight: number): number {
+  if (quality !== 'high' && quality !== 'ultra') return 0;
+  return Number.isFinite(glowNight) ? Math.min(1, Math.max(0, glowNight)) : 0;
+}

@@ -8,9 +8,10 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { HULL_SHADOW_GLSL } from './hullShadow';
+import { BLOOM_HUE_GLSL, NEBULA_NOISE_GLSL } from './reefLook';
 import { SURFACE_LIGHT_GLSL } from './uwMaterials';
 
-const VERT = /* glsl */ `
+export const PARTICLE_VERT = /* glsl */ `
 attribute vec4 aSeed;
 uniform vec3 uCam;
 uniform float uTime;
@@ -23,6 +24,13 @@ uniform vec3 uSunTravel;
 uniform float uSparkle;
 uniform float uLightTime;
 varying float vBright;
+// Glow nights (reefLook.ts): bloom strength, camera speed [m/s] and the nearest fish schools.
+uniform float uBloom;
+uniform float uCamSpeed;
+uniform vec3 uFlarePts[4];
+varying vec3 vHue;
+${BLOOM_HUE_GLSL}
+${NEBULA_NOISE_GLSL}
 ${SURFACE_LIGHT_GLSL}
 #ifdef UW_SHADOW
 ${HULL_SHADOW_GLSL}
@@ -53,6 +61,15 @@ void main() {
   lit *= 1.0 - uwHullShadow(world);
   #endif
   vBright *= 1.0 + 2.0 * uSparkle * lit;
+  // Glow nights: each speck one of the bloom's hues, gathered into drifting nebulae about 25 m
+  // across, and flaring where the water is stirred: around a moving camera and the fish schools.
+  vHue = uwBloomHue(fract(aSeed.z * 41.37 + aSeed.y * 7.19));
+  if (uBloom > 0.001) {
+    float neb = smoothstep(0.45, 0.8, uwnNoise(world / 25.0 + vec3(0.0, 0.0, uTime * 0.01)));
+    float flare = clamp(uCamSpeed / 2.0, 0.0, 1.0) * exp(-dist / 4.0);
+    for (int i = 0; i < 4; i++) flare = max(flare, exp(-length(world - uFlarePts[i]) / 4.0));
+    vBright *= (1.0 + 3.0 * uBloom * neb) * (1.0 + 2.0 * uBloom * flare);
+  }
   gl_PointSize = clamp(sz * 420.0 / max(0.4, -mv.z), 1.5, 9.0);
 #else
   gl_PointSize = clamp(sz * 420.0 / max(0.4, -mv.z), 1.5, 7.0);
@@ -62,12 +79,14 @@ void main() {
 }
 `;
 
-const FRAG = /* glsl */ `
+export const PARTICLE_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uOpacity;
 varying float vFade;
 #ifdef UW_PARTICLE_DETAIL
 varying float vBright;
+uniform float uBloom;
+varying vec3 vHue;
 #endif
 void main() {
   float d = length(gl_PointCoord - 0.5);
@@ -76,7 +95,7 @@ void main() {
   // still writes depth (the absorption pass fogs it by its own distance).
   float a = exp(-d * d * 14.0) * vFade * uOpacity;
   if (a < 0.08) discard;
-  gl_FragColor = vec4(uColor * vBright * (0.35 + 1.1 * a), 1.0);
+  gl_FragColor = vec4(mix(uColor, vHue, uBloom) * vBright * (0.35 + 1.1 * a), 1.0);
 #else
   float a = (1.0 - smoothstep(0.18, 0.5, d)) * vFade * uOpacity;
   if (a < 0.12) discard;
@@ -96,6 +115,9 @@ export function particleSparkle(daylight: number, caustic: number, bio: boolean)
   return Math.min(1, Math.max(0, daylight * caustic));
 }
 
+/** Where an unused flare point sits: far beyond any speck. */
+const FAR = new THREE.Vector3(1e6, 1e6, 1e6);
+
 export class MarineParticles {
   readonly points: THREE.Points;
   private readonly material: THREE.ShaderMaterial;
@@ -111,8 +133,8 @@ export class MarineParticles {
     );
     this.geometry.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
     this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
+      vertexShader: PARTICLE_VERT,
+      fragmentShader: PARTICLE_FRAG,
       uniforms: {
         uCam: { value: new THREE.Vector3() },
         uTime: { value: 0 },
@@ -126,6 +148,9 @@ export class MarineParticles {
         uLightTime: { value: 0 },
         uUwShadow: { value: null },
         uUwShadowMatrix: { value: new THREE.Matrix4() },
+        uBloom: { value: 0 },
+        uCamSpeed: { value: 0 },
+        uFlarePts: { value: Array.from({ length: 4 }, () => FAR.clone()) },
       },
       transparent: false,
       depthWrite: true,
@@ -149,6 +174,12 @@ export class MarineParticles {
     sunTravel: readonly [number, number, number];
     /** Shaft sparkle 0–1 (`particleSparkle`); 0 at night. */
     sparkle: number;
+    /** Glow-night strength 0–1 (full tier); omitted: 0. */
+    bloom?: number;
+    /** Camera speed [m/s]: a moving diver stirs the bloom to flare. */
+    camSpeed?: number;
+    /** Up to four points (Three.js world) where fish stir the bloom; omitted: none. */
+    flarePts?: readonly THREE.Vector3[];
   }): void {
     const u = this.material.uniforms;
     (u.uCam!.value as THREE.Vector3).copy(opts.camera);
@@ -160,6 +191,10 @@ export class MarineParticles {
     u.uOpacity!.value = opts.opacity;
     (u.uSunTravel!.value as THREE.Vector3).fromArray(opts.sunTravel);
     u.uSparkle!.value = opts.sparkle;
+    u.uBloom!.value = opts.bloom ?? 0;
+    u.uCamSpeed!.value = opts.camSpeed ?? 0;
+    const pts = u.uFlarePts!.value as THREE.Vector3[];
+    for (let i = 0; i < 4; i++) pts[i]!.copy(opts.flarePts?.[i] ?? FAR);
     // The god-ray pass runs its shafts on this clock: the sparkle must line up with them.
     u.uLightTime!.value = performance.now() / 1000;
     this.geometry.setDrawRange(0, Math.min(this.capacity, Math.max(0, opts.count)));

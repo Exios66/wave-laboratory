@@ -12,7 +12,35 @@ import { mulberry32 } from '../../core/rng';
 import { floorDepthAt, REEF_LAGOON, type ReefSource, SHELF_MAX_DEPTH } from './seafloor';
 import { SEABED_STEP } from './uwGeometry';
 
-export type LifeKind = 'starfish' | 'urchin' | 'cucumber' | 'anemone' | 'crab';
+export type LifeKind =
+  | 'starfish'
+  | 'urchin'
+  | 'cucumber'
+  | 'anemone'
+  | 'crab'
+  // The reef itself (High and Ultra, like all seabed life): sea fans, tube sponges, brain and
+  // table corals, soft corals, and the rock they grow on.
+  | 'fan'
+  | 'tube'
+  | 'brain'
+  | 'table'
+  | 'softcoral'
+  | 'outcrop'
+  | 'arch';
+
+/** The reef's own kinds, placed from a second random stream so the creatures never move. */
+export const REEF_KINDS: readonly LifeKind[] = [
+  'fan',
+  'tube',
+  'brain',
+  'table',
+  'softcoral',
+  'outcrop',
+  'arch',
+];
+
+/** Table coral grows only where the floor is shallower than this [m]. */
+export const TABLE_MAX_DEPTH = 25;
 
 export interface LifeSpec {
   kind: LifeKind;
@@ -29,8 +57,10 @@ export interface LifeSpec {
 export const LIFE_CELL = 11;
 /** Creatures are placed this close to the camera [m]: they are small, and the water hides more. */
 export const LIFE_RANGE = 70;
-/** Most creatures in the mesh at once. */
-export const LIFE_CAP = 900;
+/** Most creatures and reef pieces in the mesh at once. */
+export const LIFE_CAP = 1300;
+/** Most vertices in the merged mesh; the farthest pieces are left out past it. */
+export const LIFE_VERTEX_BUDGET = 260_000;
 
 /** Code of each kind in `aAnim.x` (its whole part). */
 export const LIFE_CODE: Record<LifeKind, number> = {
@@ -39,9 +69,18 @@ export const LIFE_CODE: Record<LifeKind, number> = {
   cucumber: 2,
   anemone: 3,
   crab: 4,
+  fan: 5,
+  tube: 6,
+  brain: 7,
+  table: 8,
+  softcoral: 9,
+  outcrop: 10,
+  arch: 11,
 };
 
 const LIFE_SALT = 0x5eab;
+/** Salt of the reef's random stream (`cellSeed ^ REEF_SALT`). */
+const REEF_SALT = 0x2eef;
 
 function cellSeed(ix: number, iy: number): number {
   let h = Math.imul((LIFE_SALT ^ ix) | 0, 0x9e3779b1);
@@ -103,6 +142,34 @@ export function seabedLifeInCell(
       const phase = rnd();
       const d = floorDepthAt(x, y, envDepth, reefs);
       if (d === null || d > SHELF_MAX_DEPTH) continue;
+      out.push({ kind, x, y, yaw, scale, phase });
+    }
+  }
+  // The reef: its own stream, drawn in a fixed order, so the creatures above never move.
+  const rr = mulberry32(cellSeed(ix, iy) ^ REEF_SALT);
+  const reefCounts: [LifeKind, number][] = reef
+    ? [
+        ['fan', Math.floor(rr() * 3)],
+        ['tube', Math.floor(rr() * 3)],
+        ['brain', rr() < 0.5 ? 1 : 0],
+        ['table', rr() < 0.5 ? 1 : 0],
+        ['softcoral', Math.floor(rr() * 3)],
+        ['outcrop', rr() < 0.3 ? 1 : 0],
+        ['arch', rr() < 0.04 ? 1 : 0],
+      ]
+    : [['outcrop', rr() < 0.05 ? 1 : 0]];
+  for (const [kind, n] of reefCounts) {
+    for (let k = 0; k < n; k++) {
+      const x = (ix + rr()) * LIFE_CELL;
+      const y = (iy + rr()) * LIFE_CELL;
+      const yaw = rr() * Math.PI * 2;
+      // Corals at twice life size like the creatures; rock is built to its true size.
+      const grow = 1.9 + 0.7 * rr();
+      const scale = kind === 'outcrop' || kind === 'arch' ? 1 : grow;
+      const phase = rr();
+      const d = floorDepthAt(x, y, envDepth, reefs);
+      if (d === null || d > SHELF_MAX_DEPTH) continue;
+      if (kind === 'table' && d >= TABLE_MAX_DEPTH) continue;
       out.push({ kind, x, y, yaw, scale, phase });
     }
   }
@@ -171,6 +238,32 @@ export function crabOffset(phase: number, t: number): [number, number] {
   return [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m];
 }
 
+/** Pieces finish fading this far inside the reach [m], so a camera that has drifted up to the
+ * rebuild step (10 m) toward the edge never sees a piece pop in or out. */
+export const LIFE_FADE_INSET = 10;
+/** Length of the fade [m]. */
+export const LIFE_FADE_SPAN = 15;
+/** Fan lattices (centimetre strips) fade over this range [m], before they shrink below a pixel. */
+export const FAN_FADE: readonly [number, number] = [25, 40];
+
+function step01(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * How much of a piece is drawn (1 whole, 0 gone; the shader dithers between), from its anchor's
+ * distance `dist` [m] to the camera and the reach `far` [m] of the pieces kept. The same as the
+ * shader's `lifeFade`.
+ */
+export function lifeFade(dist: number, far: number, code: number): number {
+  if (!Number.isFinite(dist) || !Number.isFinite(far)) return 1;
+  const end = far - LIFE_FADE_INSET;
+  let f = 1 - step01(end - LIFE_FADE_SPAN, end, dist);
+  if (code === LIFE_CODE.fan) f = Math.min(f, 1 - step01(FAN_FADE[0], FAN_FADE[1], dist));
+  return f;
+}
+
 /**
  * Width of an anemone tentacle at its root as drawn [m]: 4 cm, at the creatures' twice life size.
  * The shader fades tentacles by it ({@link tentacleFade}).
@@ -205,13 +298,21 @@ vec2 crabOffset(float ph, float t) {
   float m = smoothstep(${(1 - CRAB_MOVE).toFixed(2)}, 1.0, s - k);
   return mix(lifeSpot(k, ph), lifeSpot(k + 1.0, ph), m);
 }
+float lifeFade(float dist, float far, float code) {
+  float end = far - ${LIFE_FADE_INSET.toFixed(1)};
+  float f = 1.0 - smoothstep(end - ${LIFE_FADE_SPAN.toFixed(1)}, end, dist);
+  if (abs(code - ${LIFE_CODE.fan.toFixed(1)}) < 0.5) {
+    f = min(f, 1.0 - smoothstep(${FAN_FADE[0].toFixed(1)}, ${FAN_FADE[1].toFixed(1)}, dist));
+  }
+  return f;
+}
 float tentacleFade(float dist, float pxPerMetre) {
   return smoothstep(0.5, 1.0, ${TENTACLE_WIDTH.toFixed(2)} * pxPerMetre / max(dist, 1.0e-3));
 }
 vec3 lifeMotion(vec4 anim, float t) {
   float kind = floor(anim.x + 0.001);
   float w = anim.x - kind;
-  if (kind > 3.5) {
+  if (kind > 3.5 && kind < 4.5) {
     vec2 o = crabOffset(anim.y, t);
     return vec3(o.x, 0.0, o.y);
   }
@@ -416,12 +517,285 @@ function crab(s: Shape, rnd: () => number): void {
   }
 }
 
+/** Reef colours, warm against the blue: the water takes the reds first, so they need it. */
+export const REEF_PALETTES: Record<'fan' | 'tube' | 'softcoral', V3[]> = {
+  // Gorgonians: purple, crimson, orange and gold.
+  fan: [
+    [0.55, 0.15, 0.45],
+    [0.75, 0.12, 0.14],
+    [0.88, 0.42, 0.1],
+    [0.86, 0.7, 0.2],
+  ],
+  // Tube and vase sponges: orange, magenta, yellow and rust.
+  tube: [
+    [0.88, 0.45, 0.15],
+    [0.62, 0.2, 0.5],
+    [0.82, 0.72, 0.25],
+    [0.62, 0.25, 0.15],
+  ],
+  // Soft corals: pink, orange, red and lemon.
+  softcoral: [
+    [0.92, 0.45, 0.6],
+    [0.92, 0.5, 0.2],
+    [0.82, 0.2, 0.26],
+    [0.9, 0.82, 0.32],
+  ],
+};
+
+const pick = <T>(list: readonly T[], rnd: () => number): T =>
+  list[Math.floor(rnd() * list.length) % list.length]!;
+
+/** A strip of width `w` [m] from `a` to `b` in the y–z plane (a fan's branch), both faces. */
+function strip(s: Shape, a: V3, b: V3, w: number, rgb: V3, swayA: number, swayB: number): void {
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = Math.hypot(dy, dz) || 1;
+  const ny = (-dz / len) * (w / 2);
+  const nz = (dy / len) * (w / 2);
+  const a0: V3 = [a[0], a[1] + ny, a[2] + nz];
+  const a1: V3 = [a[0], a[1] - ny, a[2] - nz];
+  const b0: V3 = [b[0], b[1] + ny, b[2] + nz];
+  const b1: V3 = [b[0], b[1] - ny, b[2] - nz];
+  s.tri(a0, a1, b0, rgb, [swayA, swayA, swayB]);
+  s.tri(a1, b1, b0, shade(rgb, 0.85), [swayA, swayB, swayB]);
+}
+
+/** A gorgonian sea fan: a flat lattice of branches across the current, swaying at its rim. */
+function fan(s: Shape, rnd: () => number): void {
+  const rgb = pick(REEF_PALETTES.fan, rnd);
+  const W = 0.6 + 0.4 * rnd();
+  const H = W * (0.85 + 0.25 * rnd());
+  const n = 7;
+  const segs = 3;
+  // Each branch fans out from the holdfast; a little bow along x keeps the fan thin but alive.
+  const point = (i: number, j: number): V3 => {
+    const a = ((i / (n - 1)) * 0.8 - 0.4) * Math.PI;
+    const r = (j / segs) * 0.5;
+    const z = Math.sin(a) * r * W;
+    const y = 0.04 + Math.cos(a) * r * 2 * H * 0.95;
+    return [0.02 * Math.sin(z * 6 + i), y, z];
+  };
+  const sway = (p: V3) => 0.85 * Math.min(1, p[1] / H) ** 2;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < segs; j++) {
+      const a = point(i, j);
+      const b = point(i, j + 1);
+      strip(s, a, b, 0.03 - 0.006 * j, shade(rgb, 0.9 + 0.1 * ((i + j) % 2)), sway(a), sway(b));
+    }
+  }
+  // Two cross-rows of the lattice.
+  for (const j of [2, 3]) {
+    for (let i = 0; i < n - 1; i++) {
+      const a = point(i, j);
+      const b = point(i + 1, j);
+      strip(s, a, b, 0.018, shade(rgb, 0.8), sway(a), sway(b));
+    }
+  }
+}
+
+/** A cluster of three to five tube sponges, their open mouths dark inside. */
+function tube(s: Shape, rnd: () => number): void {
+  const rgb = pick(REEF_PALETTES.tube, rnd);
+  const inside = shade(rgb, 0.25);
+  const count = 3 + Math.floor(rnd() * 3);
+  for (let t = 0; t < count; t++) {
+    // The first two stand apart, so the cluster always spans the same footprint.
+    const a = t < 2 ? t * Math.PI : rnd() * Math.PI * 2;
+    const off = t < 2 ? 0.22 : 0.08 + 0.12 * rnd();
+    const cx = Math.cos(a) * off;
+    const cz = Math.sin(a) * off;
+    const r = 0.05 + 0.04 * rnd();
+    const h = 0.4 + 0.4 * rnd();
+    const lean: [number, number] = [(rnd() - 0.5) * 0.15, (rnd() - 0.5) * 0.15];
+    const sides = 6;
+    for (let i = 0; i < sides; i++) {
+      const a0 = (i / sides) * Math.PI * 2;
+      const a1 = ((i + 1) / sides) * Math.PI * 2;
+      const b0: V3 = [cx + Math.cos(a0) * r, 0, cz + Math.sin(a0) * r];
+      const b1: V3 = [cx + Math.cos(a1) * r, 0, cz + Math.sin(a1) * r];
+      const t0: V3 = [b0[0] + lean[0], h, b0[2] + lean[1]];
+      const t1: V3 = [b1[0] + lean[0], h, b1[2] + lean[1]];
+      s.tri(b0, t0, t1, shade(rgb, 0.85 + 0.15 * (i % 2)));
+      s.tri(b0, t1, b1, shade(rgb, 0.8));
+      // The dark mouth, a little below the lip.
+      s.tri([cx + lean[0], h - 0.04, cz + lean[1]], t1, t0, inside);
+    }
+  }
+}
+
+/** A brain coral: a low dome whose faces alternate light and dark like its grooves. */
+function brain(s: Shape, rnd: () => number): void {
+  const base: V3 = rnd() < 0.5 ? [0.62, 0.55, 0.32] : [0.45, 0.5, 0.3];
+  const R = 0.28 + 0.09 * rnd();
+  const ico = new THREE.IcosahedronGeometry(R, 1).toNonIndexed();
+  const p = ico.getAttribute('position');
+  const v = (i: number): V3 => [p.getX(i), Math.max(0, p.getY(i)) * 0.7, p.getZ(i)];
+  for (let i = 0; i < p.count; i += 3) {
+    if (p.getY(i) < -0.05 && p.getY(i + 1) < -0.05 && p.getY(i + 2) < -0.05) continue;
+    const groove = Math.sin((p.getX(i) + p.getZ(i + 1)) * 40) > 0 ? 1 : 0.72;
+    s.tri(v(i), v(i + 1), v(i + 2), shade(base, groove));
+  }
+  ico.dispose();
+}
+
+/** A table coral: a broad, irregular plate on a short stalk. */
+function table(s: Shape, rnd: () => number): void {
+  const top: V3 = rnd() < 0.5 ? [0.66, 0.6, 0.42] : [0.52, 0.56, 0.38];
+  const under = shade(top, 0.55);
+  const R = 0.4 + 0.3 * rnd();
+  const stalkH = 0.3 + 0.15 * rnd();
+  const sides = 6;
+  for (let i = 0; i < sides; i++) {
+    const a0 = (i / sides) * Math.PI * 2;
+    const a1 = ((i + 1) / sides) * Math.PI * 2;
+    const b0: V3 = [Math.cos(a0) * 0.09, 0, Math.sin(a0) * 0.09];
+    const b1: V3 = [Math.cos(a1) * 0.09, 0, Math.sin(a1) * 0.09];
+    const t0: V3 = [Math.cos(a0) * 0.05, stalkH, Math.sin(a0) * 0.05];
+    const t1: V3 = [Math.cos(a1) * 0.05, stalkH, Math.sin(a1) * 0.05];
+    s.tri(b0, t0, t1, under);
+    s.tri(b0, t1, b1, under);
+  }
+  const n = 8;
+  const rim: number[] = [];
+  for (let i = 0; i < n; i++) rim.push(R * (0.8 + 0.2 * rnd()));
+  const c: V3 = [0, stalkH + 0.03, 0];
+  const cu: V3 = [0, stalkH - 0.02, 0];
+  for (let i = 0; i < n; i++) {
+    const a0 = (i / n) * Math.PI * 2;
+    const a1 = ((i + 1) / n) * Math.PI * 2;
+    const r0 = rim[i]!;
+    const r1 = rim[(i + 1) % n]!;
+    const p0: V3 = [Math.cos(a0) * r0, stalkH + 0.06, Math.sin(a0) * r0];
+    const p1: V3 = [Math.cos(a1) * r1, stalkH + 0.06, Math.sin(a1) * r1];
+    const q0: V3 = [p0[0], p0[1] - 0.04, p0[2]];
+    const q1: V3 = [p1[0], p1[1] - 0.04, p1[2]];
+    s.tri(c, p1, p0, shade(top, 0.92 + 0.08 * (i % 2)));
+    s.tri(cu, q0, q1, under);
+    s.tri(p0, p1, q1, shade(top, 0.75));
+    s.tri(p0, q1, q0, shade(top, 0.7));
+  }
+}
+
+/** A triangular-section limb from `a` to `b` (radius `r`), for soft-coral branches. */
+function limb(s: Shape, a: V3, b: V3, r: number, rgb: V3, swayA: number, swayB: number): void {
+  for (let i = 0; i < 3; i++) {
+    const t0 = (i / 3) * Math.PI * 2;
+    const t1 = ((i + 1) / 3) * Math.PI * 2;
+    const a0: V3 = [a[0] + Math.cos(t0) * r, a[1], a[2] + Math.sin(t0) * r];
+    const a1: V3 = [a[0] + Math.cos(t1) * r, a[1], a[2] + Math.sin(t1) * r];
+    const b0: V3 = [b[0] + Math.cos(t0) * r * 0.6, b[1], b[2] + Math.sin(t0) * r * 0.6];
+    const b1: V3 = [b[0] + Math.cos(t1) * r * 0.6, b[1], b[2] + Math.sin(t1) * r * 0.6];
+    s.tri(a0, b0, b1, shade(rgb, 0.85 + 0.15 * (i % 2)), [swayA, swayB, swayB]);
+    s.tri(a0, b1, a1, shade(rgb, 0.8), [swayA, swayB, swayA]);
+  }
+}
+
+/** A soft coral: a fleshy trunk dividing into swaying branches. */
+function softcoral(s: Shape, rnd: () => number): void {
+  const rgb = pick(REEF_PALETTES.softcoral, rnd);
+  const H = 0.4 + 0.3 * rnd();
+  const fork: V3 = [0, H * 0.35, 0];
+  limb(s, [0, 0, 0], fork, 0.07, shade(rgb, 0.8), 0, 0.15);
+  const n = 5 + Math.floor(rnd() * 3);
+  for (let k = 0; k < n; k++) {
+    // The first two branches reach out to either side, so every colony keeps its spread.
+    const a = k < 2 ? k * Math.PI + Math.PI / 2 : rnd() * Math.PI * 2;
+    const out = k < 2 ? 0.3 : 0.12 + 0.18 * rnd();
+    const mid: V3 = [Math.cos(a) * out * 0.5, H * (0.6 + 0.1 * rnd()), Math.sin(a) * out * 0.5];
+    const tip: V3 = [Math.cos(a) * out, H * (0.85 + 0.15 * rnd()), Math.sin(a) * out];
+    limb(s, fork, mid, 0.045, rgb, 0.15, 0.5);
+    limb(s, mid, tip, 0.03, shade(rgb, 1.08), 0.5, 0.9);
+  }
+}
+
+const ROCK: V3 = [0.42, 0.38, 0.33];
+const ROCK_PATCHES: V3[] = [
+  [0.62, 0.36, 0.42],
+  [0.32, 0.4, 0.22],
+  [0.5, 0.45, 0.36],
+];
+
+function rockColour(x: number, y: number, z: number): V3 {
+  const h = Math.sin(x * 3.1 + y * 5.7 + z * 2.3) * 43758.5453;
+  const f = h - Math.floor(h);
+  return f < 0.3
+    ? ROCK_PATCHES[Math.floor(f * 10) % ROCK_PATCHES.length]!
+    : shade(ROCK, 0.8 + 0.4 * f);
+}
+
+/** A rock outcrop 2-5 m across, lumpy and sunk into the floor so it never floats on a slope. */
+function outcrop(s: Shape, rnd: () => number): void {
+  const R = 1 + 1.5 * rnd();
+  const seed = rnd() * 10;
+  const ico = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const p = ico.getAttribute('position');
+  // A displacement that depends only on the unit direction, so shared corners stay shared.
+  const v = (i: number): V3 => {
+    const x = p.getX(i);
+    const y = p.getY(i);
+    const z = p.getZ(i);
+    const n =
+      1 + 0.22 * Math.sin(x * 4.1 + seed) * Math.cos(z * 3.7 - seed) + 0.1 * Math.sin(y * 6);
+    return [x * R * n, R * (0.2 + y * 0.6 * n), z * R * n];
+  };
+  for (let i = 0; i < p.count; i += 3) {
+    const a = v(i);
+    const b = v(i + 1);
+    const c = v(i + 2);
+    s.tri(a, b, c, rockColour(a[0] + b[0], a[1] + c[1], b[2] + c[2]));
+  }
+  ico.dispose();
+}
+
+/** A rock arch spanning 6-9.5 m: a thick, knobbly bow whose feet are sunk into the floor. */
+function arch(s: Shape, rnd: () => number): void {
+  const span = 6 + 3.5 * rnd();
+  const H = 3 + 1.5 * rnd();
+  const segs = 9;
+  const sides = 6;
+  const ring = (j: number): V3[] => {
+    const th = (j / segs) * Math.PI;
+    const cz = -Math.cos(th) * span * 0.5;
+    const cy = -0.6 + Math.sin(th) * (H + 0.6);
+    // Thick at the feet, thinner over the top; the section stands across the bow.
+    const r = 0.9 - 0.3 * Math.sin(th);
+    const tz = Math.sin(th);
+    const ty = Math.cos(th);
+    const out: V3[] = [];
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2;
+      const knob = 1 + 0.15 * Math.sin(j * 2.3 + i * 1.7);
+      const u = Math.cos(a) * r * knob;
+      const w = Math.sin(a) * r * knob;
+      // Across: x; in the bow's plane, normal to its tangent: (y, z) = (tz, -ty) scaled.
+      out.push([u, cy + w * tz, cz - w * ty]);
+    }
+    return out;
+  };
+  for (let j = 0; j < segs; j++) {
+    const a = ring(j);
+    const b = ring(j + 1);
+    for (let i = 0; i < sides; i++) {
+      const i1 = (i + 1) % sides;
+      s.tri(a[i]!, b[i]!, b[i1]!, rockColour(a[i]![0], b[i]![1], b[i1]![2]));
+      s.tri(a[i]!, b[i1]!, a[i1]!, rockColour(a[i1]![0], a[i]![1], b[i1]![2]));
+    }
+  }
+}
+
 const BUILDERS: Record<LifeKind, (s: Shape, rnd: () => number) => void> = {
   starfish,
   urchin,
   cucumber,
   anemone,
   crab,
+  fan,
+  tube,
+  brain,
+  table,
+  softcoral,
+  outcrop,
+  arch,
 };
 
 /**
@@ -449,6 +823,33 @@ export function drawnFloorDepth(
     fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
   const ad = fz >= fx ? a + (d - c) * fx + (c - a) * fz : a + (b - a) * fx + (d - b) * fz;
   return Math.min(bc, ad);
+}
+
+/** The light each kind gives off at night (linear RGB, before the `reefGlow` strength). */
+const GLOW_LIME: V3 = [0.25, 0.9, 0.2];
+const GLOW_ORANGE: V3 = [0.95, 0.42, 0.08];
+const GLOW_CYAN: V3 = [0.08, 0.8, 0.95];
+const GLOW_MAGENTA: V3 = [0.9, 0.15, 0.85];
+
+/**
+ * A piece's glow colour and whether only its tips carry it (the swaying vertices, by their sway
+ * weight), or `null` where the kind does not glow. Fans and anemones are cyan or magenta by phase.
+ */
+function glowOf(kind: LifeKind, phase: number): { rgb: V3; tips: boolean } | null {
+  switch (kind) {
+    case 'brain':
+    case 'table':
+      return { rgb: GLOW_LIME, tips: false };
+    case 'tube':
+      return { rgb: GLOW_ORANGE, tips: false };
+    case 'fan':
+    case 'anemone':
+      return { rgb: phase < 0.5 ? GLOW_CYAN : GLOW_MAGENTA, tips: true };
+    case 'softcoral':
+      return { rgb: GLOW_MAGENTA, tips: true };
+    default:
+      return null;
+  }
 }
 
 /** One piece's triangles in its own frame, with a flat normal per vertex, ready to place. */
@@ -527,23 +928,31 @@ const SHARED_SHAPES = new LifeShapeCache();
 /**
  * Merge every creature into one geometry in world space (Three axes), each standing on the drawn
  * seabed over the floor `depthAt(x, y)` [m, positive down] (see {@link drawnFloorDepth}). Attributes: position, normal (flat), color and `aAnim` =
- * (kind code + sway weight, phase, anchor x, anchor z).
+ * (kind code + sway weight, phase, anchor x, anchor z), and `aGlow` (the night glow colour, 0 where
+ * a vertex does not glow).
  */
 export function buildLifeGeometry(
   specs: readonly LifeSpec[],
   depthAt: (x: number, y: number) => number,
   cache: LifeShapeCache = SHARED_SHAPES,
 ): THREE.BufferGeometry {
-  const shapes = specs.map((spec) => cache.get(spec.kind, spec.phase));
-  let count = 0;
-  for (const shape of shapes) count += shape.pos.length / 3;
-  const pos = new Float32Array(count * 3);
-  const nrm = new Float32Array(count * 3);
-  const col = new Float32Array(count * 3);
-  const anim = new Float32Array(count * 4);
+  // Nearest first: past the vertex budget the farthest pieces are left out.
+  const kept: { spec: LifeSpec; shape: BuiltShape }[] = [];
+  let verts = 0;
+  for (const spec of specs) {
+    const shape = cache.get(spec.kind, spec.phase);
+    const n = shape.pos.length / 3;
+    if (verts + n > LIFE_VERTEX_BUDGET) continue;
+    kept.push({ spec, shape });
+    verts += n;
+  }
+  const pos = new Float32Array(verts * 3);
+  const nrm = new Float32Array(verts * 3);
+  const col = new Float32Array(verts * 3);
+  const anim = new Float32Array(verts * 4);
+  const glow = new Float32Array(verts * 3);
   let v = 0;
-  specs.forEach((spec, n) => {
-    const shape = shapes[n]!;
+  for (const { spec, shape } of kept) {
     const ax = spec.x;
     const az = -spec.y;
     const ay = -drawnFloorDepth(spec.x, spec.y, depthAt) - 0.01;
@@ -551,9 +960,18 @@ export function buildLifeGeometry(
     const sn = Math.sin(spec.yaw);
     const k = spec.scale;
     const code = LIFE_CODE[spec.kind];
+    const lit = glowOf(spec.kind, spec.phase);
     col.set(shape.col, v * 3);
-    const m = shape.pos.length / 3;
-    for (let j = 0; j < m; j++, v++) {
+    const n = shape.pos.length / 3;
+    for (let j = 0; j < n; j++, v++) {
+      const sway = shape.sway[j]!;
+      if (lit) {
+        // Tips only: the glow ramps in over the outer part of the sway (weight 0.3 to 1).
+        const w = lit.tips ? Math.max(0, (sway - 0.3) / 0.7) : 1;
+        glow[v * 3] = lit.rgb[0] * w;
+        glow[v * 3 + 1] = lit.rgb[1] * w;
+        glow[v * 3 + 2] = lit.rgb[2] * w;
+      }
       const x = shape.pos[j * 3]! * k;
       const y = shape.pos[j * 3 + 1]! * k;
       const z = shape.pos[j * 3 + 2]! * k;
@@ -566,16 +984,17 @@ export function buildLifeGeometry(
       nrm[v * 3] = nx * c - nz * sn;
       nrm[v * 3 + 1] = shape.nrm[j * 3 + 1]!;
       nrm[v * 3 + 2] = nx * sn + nz * c;
-      anim[v * 4] = code + 0.9 * shape.sway[j]!;
+      anim[v * 4] = code + 0.9 * sway;
       anim[v * 4 + 1] = spec.phase;
       anim[v * 4 + 2] = ax;
       anim[v * 4 + 3] = az;
     }
-  });
+  }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('aAnim', new THREE.BufferAttribute(anim, 4));
+  geo.setAttribute('aGlow', new THREE.BufferAttribute(glow, 3));
   return geo;
 }
