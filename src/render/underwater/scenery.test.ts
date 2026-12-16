@@ -311,8 +311,10 @@ describe('home reef under the default start', () => {
   it('keeps the floor it built when the draft is not a number, instead of rebuilding it every frame', () => {
     const layer = new UnderwaterSceneryLayer();
     const written = () =>
-      (layer.object.getObjectByName('underwater-seabed') as THREE.Mesh).geometry.getAttribute(
-        'position',
+      (
+        (layer.object.getObjectByName('underwater-seabed') as THREE.Mesh).geometry.getAttribute(
+          'position',
+        ) as THREE.BufferAttribute
       ).version;
     layer.update(
       makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: Number.NaN }),
