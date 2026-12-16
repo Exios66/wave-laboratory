@@ -213,7 +213,8 @@ describe('swell', () => {
   it('leaves a sea that is not a swell exactly as it was', () => {
     const plain = makeSpectrum(opts);
     const notSwell = makeSpectrum({ ...opts, swell: false });
-    for (const r of [0.8, 1, 1.6, 2, 3]) expect(notSwell.density(r * wp)).toBe(plain.density(r * wp));
+    for (const r of [0.8, 1, 1.6, 2, 3])
+      expect(notSwell.density(r * wp)).toBe(plain.density(r * wp));
     expect(plain.density(3 * wp)).toBeGreaterThan(0);
   });
 });

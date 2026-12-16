@@ -108,6 +108,31 @@ describe('OceanField', () => {
     expect(sum / 400).toBeCloseTo((-k * 2 * 2) / 2, 4);
   });
 
+  it('has an Eulerian mean level of −λ k a²/2, with or without the Stokes harmonic', () => {
+    // A pure Gerstner wave (Stokes harmonic off, as long-swell components are) and the same wave
+    // at half choppiness. Sampled on a uniform grid of world points over one wavelength.
+    const meanLevel = (lambda: number, stokes: boolean): { mean: number; expected: number } => {
+      const e = env({ depth: 4000, choppiness: lambda });
+      const f = new OceanField([regular(4, 10, 270)], e);
+      const sea = (f as unknown as { sea: { regular: { stokes: boolean; k: number }[] } }).sea;
+      sea.regular[0].stokes = stokes;
+      const k = sea.regular[0].k;
+      const L = (2 * Math.PI) / k;
+      let sum = 0;
+      for (let i = 0; i < 400; i++) sum += f.surface((i / 400) * L, 0, 0).eta;
+      return { mean: sum / 400, expected: (-lambda * k * 2 * 2) / 2 };
+    };
+    for (const [lambda, stokes] of [
+      [1, false],
+      [1, true],
+      [0.5, false],
+      [0.5, true],
+    ] as const) {
+      const { mean, expected } = meanLevel(lambda, stokes);
+      expect(mean).toBeCloseTo(expected, 4);
+    }
+  });
+
   it('matches direct spectral summation (interpolation accuracy < 1.5 % of H_s)', () => {
     const e = env({ depth: 4000, choppiness: 0 });
     const f = new OceanField([jonswap(3, 9)], e);

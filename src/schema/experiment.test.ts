@@ -33,7 +33,9 @@ describe('experiment schema', () => {
       ...old,
       waves: old.waves.map((w) => (w.kind === 'spectrum' ? { ...w, swell: true } : w)),
     });
-    const kept = flagged.ok ? flagged.experiment.waves.find((w) => w.kind === 'spectrum') : undefined;
+    const kept = flagged.ok
+      ? flagged.experiment.waves.find((w) => w.kind === 'spectrum')
+      : undefined;
     expect(kept && kept.kind === 'spectrum' && kept.swell).toBe(true);
   });
 
