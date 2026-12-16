@@ -148,3 +148,30 @@ describe('WaterspoutLayer', () => {
     layer.dispose();
   });
 });
+
+describe('WaterspoutLayer warm-up', () => {
+  const alpha = (layer: WaterspoutLayer) =>
+    (meshes(layer)[0]!.material as THREE.ShaderMaterial).uniforms.uAlpha!.value as number;
+  const calm = {
+    t: 0,
+    dt: 0.1,
+    gateAt: () => 0,
+    windFromRad: 0,
+    windSpeed: 5,
+    camera,
+    light: 0.6,
+    tier: 'full' as const,
+  };
+
+  it('draws once with nothing showing, so its shader is built before the first spout', () => {
+    const layer = new WaterspoutLayer();
+    layer.update(calm);
+    layer.warm();
+    expect(meshes(layer)[0]!.visible).toBe(true);
+    expect(alpha(layer)).toBe(0);
+    expect(layer.active).toBe(false);
+    layer.update(calm);
+    expect(meshes(layer)[0]!.visible).toBe(false);
+    expect(layer.active).toBe(false);
+  });
+});

@@ -94,3 +94,43 @@ describe('MeteorLayer', () => {
     layer.dispose();
   });
 });
+
+describe('MeteorLayer warm-up', () => {
+  const alpha = (layer: MeteorLayer) =>
+    (meshes(layer)[0]!.material as THREE.ShaderMaterial).uniforms.uAlpha!.value as number;
+  const night = {
+    hours: 23,
+    sunElevationDeg: -30,
+    cloud: 0.1,
+    visibilityKm: 30,
+    tier: 'full' as const,
+    camera,
+    heightPx: 800,
+  };
+
+  it('draws once with nothing showing, so its shader is built before the first meteor', () => {
+    const layer = new MeteorLayer();
+    const { during, between } = times(layer.seed, 23);
+    layer.update({ ...night, wallT: between });
+    layer.warm();
+    expect(meshes(layer)[0]!.visible).toBe(true);
+    expect(alpha(layer)).toBe(0);
+    // Not a meteor: the stats and the next frame see none.
+    expect(layer.active).toBe(false);
+    layer.update({ ...night, wallT: between });
+    expect(meshes(layer)[0]!.visible).toBe(false);
+    layer.update({ ...night, wallT: during });
+    expect(layer.active).toBe(true);
+    expect(alpha(layer)).toBeGreaterThan(0);
+  });
+
+  it('leaves a meteor already in the sky as it is', () => {
+    const layer = new MeteorLayer();
+    const { during } = times(layer.seed, 23);
+    layer.update({ ...night, wallT: during });
+    const shown = alpha(layer);
+    layer.warm();
+    expect(alpha(layer)).toBe(shown);
+    expect(layer.active).toBe(true);
+  });
+});

@@ -507,6 +507,9 @@ export class LabRenderer implements LabRendererApi {
   private readonly curtains = new RainCurtainLayer();
   private readonly meteors = new MeteorLayer();
   private readonly spout = new WaterspoutLayer();
+  /** Whether the meteor and spout shaders have been built (see `MeteorLayer.warm`). */
+  private meteorsWarm = false;
+  private spoutWarm = false;
   /** Drops on the camera lens in rain and spray (see `stepDroplets`). */
   private readonly lensState: { drops: Droplet[]; carry: number } = { drops: [], carry: 0 };
   private readonly layers: SceneryLayer[] = [
@@ -881,6 +884,9 @@ export class LabRenderer implements LabRendererApi {
       opts.onContextLost?.();
     };
     this.onRestored = () => {
+      // A restored context has no programs: build the event shaders again ahead of time.
+      this.meteorsWarm = false;
+      this.spoutWarm = false;
       this.ocean.restore();
       this.post.restore();
       this.gpuTimer.reset();
@@ -1338,6 +1344,18 @@ export class LabRenderer implements LabRendererApi {
       light,
     });
     if (this.underwater) this.spout.object.visible = false;
+    // Build each event's shader on the first frame its tier could show it, with one draw that
+    // shows nothing, so the first meteor or spout of the session does not stall while it compiles.
+    if (!this.underwater) {
+      if (!this.meteorsWarm && tier !== 'lite') {
+        this.meteors.warm();
+        this.meteorsWarm = true;
+      }
+      if (!this.spoutWarm && tier === 'full') {
+        this.spout.warm();
+        this.spoutWarm = true;
+      }
+    }
     // Spindrift blown off the crests reaches a camera near the sea in a gale.
     const spray = lensSprayRate(wind, cam.y - this.surfaceNow);
     const rate = this.underwater || tier === 'lite' ? 0 : lensDropletRate(rain, spray, this.mode);
