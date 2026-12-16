@@ -112,6 +112,27 @@ describe('WaterspoutLayer', () => {
     expect(box.max.y).toBeLessThan(660);
   });
 
+  it('holds still while sim time stands still, whatever the wind where the camera is', () => {
+    // The wind reaches the layer as sampled at the camera, so moving the camera changes it.
+    const layer = new WaterspoutLayer();
+    const [mesh] = meshes(layer);
+    layer.update({ ...base, tier: 'full' });
+    const p0 = mesh!.position.clone();
+    layer.update({ ...base, tier: 'full', dt: 0, windSpeed: 40 });
+    expect(mesh!.position.distanceTo(p0)).toBeLessThan(1e-6);
+    // Time moving on drifts it at the wind of the moment, from where it stood.
+    layer.update({ ...base, tier: 'full', t: mid + 60, windSpeed: 15 });
+    expect(mesh!.position.x - p0.x).toBeCloseTo(-0.6 * 15 * 60, 3);
+    layer.dispose();
+  });
+
+  it('opens the foot as it forms without doubling the rest of the funnel', () => {
+    // The reveal mask (0-1) joins the full reach by max, not by adding a second 1.
+    const fs = (meshes(new WaterspoutLayer())[0]!.material as THREE.ShaderMaterial).fragmentShader;
+    expect(fs).not.toMatch(/\)\s*\+\s*step\(0\.999, uReach\)/);
+    expect(fs).toMatch(/max\(\s*smoothstep\(1\.0 - uReach/);
+  });
+
   it('drifts downwind', () => {
     const layer = new WaterspoutLayer();
     const [mesh] = meshes(layer);
