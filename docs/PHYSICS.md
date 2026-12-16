@@ -156,14 +156,17 @@ loses freeboard. The boot-top paint stays at the design waterline.
   blends as γ = 1 + 2.3·smoothstep(1, 1.5, ω_p,fetch / ω_p,PM), so H_s and T_p are continuous and
   never fall as the wind or the fetch grows.
 - **Growth cap**: H_s is then held below `HS_MAX = 20 m`, about the largest significant height a
-  buoy has measured, by Hs' = Hs / (1 + (Hs/20)⁴)^¼. A 10 m sea loses 1.5 %; the 60 m/s, 1000 km
-  hurricane preset gives 10.97 m (11.23 m before the cap). A real hurricane sea stays below the
-  fixed-wind, fixed-fetch answer because the storm moves; the cap stands in for that. T_p is left
-  as the growth law gives it.
+  buoy has measured, by Hs' = Hs / (1 + (Hs/20)⁴)^¼. A 10 m sea loses 1.5 %; the Hurricane
+  weather preset (42 m/s over the 200 km weather fetch) gives 10.97 m (11.23 m before the cap). A
+  real hurricane sea stays below the fixed-wind, fixed-fetch answer because the storm moves; the
+  cap stands in for that. T_p is left as the growth law gives it, so a capped extreme sea keeps a
+  long peak: 42 m/s over 5000 km gives H_s 19.6 m at T_p 30.7 s, a peak wave of about 1470 m,
+  longer than the 1024 m cascade, which then draws about 18.3 m of it.
 - **Swell taper**: a system marked `swell` (the travelled swells in the presets) keeps its
   spectrum up to 1.5 ω_p and falls on a raised cosine to nothing at 2.5 ω_p, then is
   re-normalised to its H_s. A swell from a distant storm has lost the short waves its wind once
-  raised; without the taper a JONSWAP swell drew a wind sea's chop on top.
+  raised; without the taper a JONSWAP swell drew a wind sea's chop on top. The inspector's
+  "Travelled swell" switch sets the mark on any spectrum.
 - **Spreading**: cos-2s, Mitsuyasu (frequency-dependent s), Donelan–Banner sech², all
   normalised to ∫D dθ = 1.
 
@@ -239,26 +242,41 @@ foam' = max(foam·e^{−Δt/τ}, inject), with τ = 5, 3.5, 2 s, and a "fresh" c
 tells active breaking from the residue. A cascade injects where its Jacobian falls below a gate
 taken from Monahan's coverage W:
 
-    gate      = min(0.62 + 0.45 √W + 0.15 · squall, 1)
+    gate      = min(0.72 + 0.62 √W + 0.15 · squall, 1) · onset(W)
     gate_i    = 1 − (1 − gate + m_i) s_i,   m = [0.05, 0.02, 0],  s_i = √(mss_i / Σ mss)
 
 s_i is the cascade's share of the slope variance and m_i an extra margin, so the long waves
 whiten only their steepest groups instead of every crest. W comes from the mean wind, not the
 gust under the camera: `gateWind(mean, local, squall) = mean + (local − mean)·squall`, so only a
 squall's gust front moves the gate. The gate never passes 1, because a surface that is not
-compressed does not break.
+compressed does not break. Below 3 m/s nothing breaks at all, and the gate ramps in up to
+4.5 m/s (`WHITECAP_ONSET_WIND`), so a swell or a steep sea left over from an earlier wind does not
+whiten in near-calm air. The constants live in `src/render/ocean/foamGate.ts` and are spliced into
+both shaders.
 
-The constants are calibrated so the foam a weather sea leaves covers W within a factor of two.
-Measured coverage on the High grid after 12 s (`src/render/ocean/monahan.test.ts`, which
-integrates the maps the way the GPU does):
+What the view draws is more than the maps. OCEAN_FRAG combines the mapped cascades as
+1 − Π(1 − fᵢ); a cascade the quality has no map for breaks instantly by the same rule (the 64 m
+one at ×0.8); left-behind foam thins to 0.4 (`FOAM_STRETCH_FLOOR`) where the whole surface is
+stretching again (J above 1.15); and a crest breaking this instant on the total Jacobian, with the
+whole-sea gate, always shows.
 
-| U₁₀ [m/s]         | 5    | 10   | 15   | 20   | 25   |
-| ----------------- | ---- | ---- | ---- | ---- | ---- |
-| coverage / W(U₁₀) | 0.76 | 0.99 | 1.59 | 0.94 | 0.97 |
+The constants are calibrated so the foam the view draws for a weather sea, at the default High
+quality, covers W within a factor of two. `src/render/ocean/monahan.test.ts` measures it with a CPU
+mirror of that composition (`src/test/foamCoverage.ts`): the share of a 512 m patch drawn with
+foam above ½, averaged over eight instants from 10 to 31 s of a spun-up sea, since a single
+instant varies up to threefold as wave groups pass.
 
-Before calibration (gate 0.5 + 0.7 √W, no margins, local wind) the same sea covered
-0.00, 0.02, 0.13, 0.12 and 0.29 of W. The Medium grid reaches 0.20 W at 5 m/s: its coarser
-slopes miss the shortest breakers.
+| U₁₀ [m/s]         | 3   | 5    | 10   | 15   | 20   | 25   |
+| ----------------- | --- | ---- | ---- | ---- | ---- | ---- |
+| High: drawn / W   | 0   | 1.60 | 0.71 | 1.56 | 1.31 | 1.32 |
+| Medium: drawn / W | 0   | 0.40 | 0.27 | 0.71 | 0.64 | 0.75 |
+| Ultra: drawn / W  | 0   | 2.22 | 0.99 | 2.40 | 1.99 | 1.78 |
+| Low: drawn / W    | 0   | 0.00 | 0.00 | 0.05 | 0.12 | 0.27 |
+
+Medium keeps one map and has a coarser grid, so it draws about half the whitecaps; Ultra keeps
+three and a finer grid, so it draws up to 2.4 times W; Low has no maps and a 64² grid whose slopes
+are too smooth to break below gale force. Calibrating on the foam maps alone (gate 0.62 + 0.45 √W)
+had left the drawn sea at 0.10 to 0.33 of W.
 
 **Spray and spindrift from real crests** (`src/sim/crestSpots.ts`). When the wind is above
 7 m/s or spindrift is on, the renderer asks the simulation for crests round the camera's focus.
