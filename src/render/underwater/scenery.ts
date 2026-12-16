@@ -571,7 +571,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   get reefLifeCount(): number {
     return this.lifeCount > 0 ? this.reefSpecs : 0;
   }
-  /** Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` cut the list. */
+
+  /**
+   * Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` or the vertex
+   * budget cut the list.
+   */
   get lifeFar(): number {
     return this.lifeFarUniform.value;
   }
