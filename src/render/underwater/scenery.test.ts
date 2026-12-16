@@ -134,6 +134,32 @@ describe('UnderwaterSceneryLayer', () => {
     expect(layer.activeDrawCalls).toBe(1);
     layer.dispose();
   });
+
+  it('fades anemone tentacles as they shrink below a pixel, sized from the screen', () => {
+    const layer = new UnderwaterSceneryLayer();
+    let life: THREE.Mesh | undefined;
+    layer.object.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (m?.defines && 'SEABED_LIFE' in m.defines) life = o as THREE.Mesh;
+    });
+    const mat = life!.material as THREE.MeshStandardMaterial;
+    const shader = {
+      uniforms: {} as Record<string, { value: number }>,
+      vertexShader: THREE.ShaderLib.physical.vertexShader,
+      fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    };
+    mat.onBeforeCompile(shader as never, null as never);
+    expect(shader.vertexShader).toContain('tentacleFade(');
+    expect(shader.fragmentShader).toMatch(/>= vLifeFade\) discard;/);
+    // Pixels per metre at unit distance: half the screen height over tan(half the fov).
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000);
+    layer.update(makeFrame({ camera, heightPx: 720 }));
+    expect(shader.uniforms.uLifePx!.value).toBeCloseTo(360 / Math.tan((25 * Math.PI) / 180), 3);
+    // With no screen size known nothing fades.
+    layer.update(makeFrame({ camera }));
+    expect(shader.uniforms.uLifePx!.value).toBeGreaterThan(1e5);
+    layer.dispose();
+  });
 });
 
 describe('island reef shelves in deep water', () => {

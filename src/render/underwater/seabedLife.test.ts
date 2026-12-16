@@ -18,6 +18,7 @@ import {
   REEF_PALETTES,
   seabedLifeInCell,
   seabedLifeNear,
+  tentacleFade,
 } from './seabedLife';
 import { floorDepthAt, HOME_REEF, homeReefCrest, SHELF_MAX_DEPTH } from './seafloor';
 import { buildSeabedGeometry, SEABED_STEP } from './uwGeometry';
@@ -430,6 +431,32 @@ describe('life mesh rebuilds', () => {
     const specs = seabedLifeNear(0, 0, LIFE_RANGE, DEEP, reefs);
     buildLifeGeometry(specs, depthAt, cache).dispose();
     expect(cache.size).toBeLessThanOrEqual(50);
+  });
+
+  it('fades a tentacle out as its width on screen falls from a pixel to half of one', () => {
+    // 720 px tall at a 50° field of view: about 772 px per metre at 1 m.
+    const px = 360 / Math.tan((25 * Math.PI) / 180);
+    expect(tentacleFade(10, px)).toBe(1);
+    expect(tentacleFade(300, px)).toBe(0);
+    const mid = tentacleFade(100, px);
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(1);
+    // Nearer is never fainter.
+    for (let d = 1; d < 300; d += 7)
+      expect(tentacleFade(d, px)).toBeGreaterThanOrEqual(tentacleFade(d + 7, px));
+    expect(tentacleFade(Number.NaN, px)).toBe(1);
+    expect(tentacleFade(50, Number.NaN)).toBe(1);
+  });
+
+  it('keeps at least the piece it just built, whatever capacity it is given', () => {
+    for (const max of [0, -3, Number.NaN]) {
+      const cache = new LifeShapeCache(max);
+      const a = cache.get('urchin', 0.25);
+      expect(cache.size).toBe(1);
+      expect(cache.get('urchin', 0.25)).toBe(a);
+      cache.get('starfish', 0.5);
+      expect(cache.size).toBe(1);
+    }
   });
 });
 

@@ -161,6 +161,7 @@ import { maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/s
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
 import { boxMeshes, HULL_COLORS, type BoxMeshDeps } from './vessel/boxMeshes';
 import { CargoDress, cargoRoles, type CargoRoles } from './vessel/cargoDress';
+import { wallStep } from './wallClock';
 
 export { mergeBoxes } from './vessel/boxMeshes';
 
@@ -615,6 +616,8 @@ export class LabRenderer implements LabRendererApi {
   private chaseOffset: THREE.Vector3 | null = null;
   private readonly telemetryPose: PlanePose = { x: 0, y: 0, z: 0, heading: 0, bank: 0 };
   private wallDt = 0;
+  /** Real seconds since the last frame, uncapped (see wallStep). */
+  private wallGap = 0;
   private userMoved = false;
   private dragging = false;
   private dragged = false;
@@ -1317,9 +1320,10 @@ export class LabRenderer implements LabRendererApi {
     this.spout.update({
       t,
       dt,
-      // Weather without squalls (Calm, say) dissolves a standing spout in seconds, paused or not.
+      // Weather without squalls (Calm, say) dissolves a standing spout in seconds, paused or not,
+      // and in real seconds however slowly frames come.
       squalls: wf?.weather.squalls.enabled === true,
-      wallDt: this.wallDt,
+      wallDt: this.wallGap,
       gateAt: (x, z) =>
         wf ? spoutGate(wf.squall(x, -z, t), wf.rainAt(x, -z, t), wf.cloudAt(x, -z, t)) : 0,
       windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
@@ -2257,11 +2261,11 @@ export class LabRenderer implements LabRendererApi {
 
   /** Advance the wall clock the scenery runs on (before the camera, which may ride a plane). */
   private tickWall(now: number): void {
-    const dt =
-      this.lastRenderAt > 0 ? Math.min(0.1, Math.max(0, (now - this.lastRenderAt) / 1000)) : 0;
+    const { dt, gap } = wallStep(this.lastRenderAt, now);
     this.lastRenderAt = now;
     this.wallT += dt;
     this.wallDt = dt;
+    this.wallGap = gap;
   }
 
   private updateScenery(t: number): void {
@@ -2288,6 +2292,7 @@ export class LabRenderer implements LabRendererApi {
       dt,
       wallT: this.wallT,
       camera: this.camera,
+      heightPx: this.renderer.getDrawingBufferSize(this.bufferSize).y,
       bridgeView: this.mode === 'bridge',
       calm: this.calm,
       daylight: light?.daylight ?? 1,

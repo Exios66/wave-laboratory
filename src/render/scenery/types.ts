@@ -96,6 +96,8 @@ export interface SceneryFrame {
   /** 10 m wind [m/s] and the compass bearing it blows FROM [deg]. */
   windSpeed: number;
   windDirectionDeg: number;
+  /** Drawing-buffer height [px], for fading thin features as they shrink below a pixel. */
+  heightPx?: number;
   /** Significant wave height of the current sea [m]. */
   hs: number;
   /** Mean wave period Tm01 of the current sea [s]; absent or NaN for a flat sea. */

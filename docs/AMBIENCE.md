@@ -83,11 +83,11 @@ Only at night (daylight under 0.35) and under cloud below 0.3; it fades over a m
 
 ### Chance events in the sky
 
-Each is a pure function of a fixed seed and the clock, so the same moment always shows the same event, and each costs nothing while absent (`RendererStats.events` reports them):
+Each is scheduled by a pure function of a fixed seed and the clock, so the same moment always holds the same event, and each costs nothing while absent (`RendererStats.events` reports them). A waterspout also depends on the camera and the weather: it stands where the camera was when it formed, plus its bearing and distance, and its strength follows the weather where it stands.
 
 | Event          | Module                                           | When                                                                                                                                                     | Tiers         | Draw calls                     |
 | -------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------------------------------ |
-| Rainbow        | `render/sky/rainbow.ts`                          | Rain over 2 mm/h and the sun 0°–42° up; fades under cloud from 0.6 to 0.85 cover. Two extra curtains stand at the bow's feet                             | Medium and up | none (on the rain curtains)    |
+| Rainbow        | `render/sky/rainbow.ts`                          | Rain over 2 mm/h and the sun 0°–42° up; fades under cloud from 0.6 to 0.85 cover. One extra curtain stands toward the bow, opposite the sun              | Medium and up | none (on the rain curtains)    |
 | Shooting stars | `render/sky/meteors.ts`, `meteorLayer.ts`        | Sun 10° down, cloud under 0.4, visibility from 10 km; about one every 40 s, more before dawn; 1 in 12 a fireball with a green train                      | Medium and up | 1 while a meteor is in the sky |
 | Waterspout     | `render/sky/waterspout.ts`, `waterspoutLayer.ts` | A squall over 0.3 with rain over 4 mm/h and cloud over 0.6 where the spout stands; half of the 10-minute slots hold one, 2–5 minutes long, 1.5–4 km away | High and up   | 1 while standing               |
 

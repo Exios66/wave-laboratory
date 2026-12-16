@@ -59,6 +59,31 @@ describe('MeteorLayer', () => {
     }
   });
 
+  it('keeps each slot to the hour it was first seen at, so a clock change never pops a meteor mid-flight', () => {
+    // A meteor the 04:00 rate admits and the 16:00 rate does not.
+    let m = null as ReturnType<typeof meteorAt>;
+    for (let t = 0; t < 36000 && !m; t += 0.25) {
+      const at4 = meteorAt(layer.seed, t, 4);
+      if (at4 && !meteorAt(layer.seed, t, 16)) m = at4;
+    }
+    expect(m).not.toBeNull();
+    const mid = m!.start + 0.4 * m!.duration;
+    // First seen at 16:00, then the clock jumps to 04:00 mid-flight: it stays hidden.
+    const a = new MeteorLayer();
+    a.update({ ...night, hours: 16, wallT: m!.start + 0.01 });
+    expect(a.active).toBe(false);
+    a.update({ ...night, hours: 4, wallT: mid });
+    expect(a.active).toBe(false);
+    // First seen at 04:00, then the clock jumps to 16:00: it finishes its flight.
+    const b = new MeteorLayer();
+    b.update({ ...night, hours: 4, wallT: m!.start + 0.01 });
+    expect(b.active).toBe(true);
+    b.update({ ...night, hours: 16, wallT: mid });
+    expect(b.active).toBe(true);
+    a.dispose();
+    b.dispose();
+  });
+
   it('keeps its geometry and material across updates', () => {
     const [mesh] = meshes(layer);
     const geo = mesh!.geometry;

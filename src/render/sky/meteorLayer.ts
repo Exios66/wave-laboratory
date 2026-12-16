@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import type { SceneryTier } from '../scenery/types';
-import { meteorAt, meteorsAllowed } from './meteors';
+import { METEOR_SLOT_S, meteorAt, meteorsAllowed } from './meteors';
 
 export interface MeteorInput {
   /** Wall-clock time [s]: meteors run in real time, paused or not. */
@@ -84,6 +84,9 @@ export class MeteorLayer {
   private readonly geometry = new THREE.PlaneGeometry(1, 1, 16, 1);
   private readonly material: THREE.ShaderMaterial;
   private readonly uniforms: Record<string, THREE.IUniform>;
+  /** The schedule slot last seen and the clock hour its rate was judged at. */
+  private slot = Number.NaN;
+  private slotHours = 0;
 
   constructor() {
     this.uniforms = {
@@ -123,7 +126,14 @@ export class MeteorLayer {
     if (input.tier === 'lite') return;
     const allowed = meteorsAllowed(input.sunElevationDeg, input.cloud, input.visibilityKm);
     if (allowed <= 0) return;
-    const m = meteorAt(this.seed, input.wallT, input.hours);
+    // Each slot is judged at the hour it was first seen: a clock change mid-flight (the rate
+    // follows the hour) must neither pop a meteor in nor cut one off. Daylight still hides it.
+    const slot = Math.floor(input.wallT / METEOR_SLOT_S);
+    if (slot !== this.slot) {
+      this.slot = slot;
+      this.slotHours = input.hours;
+    }
+    const m = meteorAt(this.seed, input.wallT, this.slotHours);
     if (!m) return;
     const age = input.wallT - m.start;
     const head = Math.min(1, age / m.duration);

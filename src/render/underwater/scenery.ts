@@ -404,6 +404,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly lifeGlowUniform = { value: 0 };
   /** Reach of the pieces kept [m] (`lifeFar`), shared with the life material's distance fade. */
   private readonly lifeFarUniform = { value: LIFE_RANGE };
+  /** Screen pixels a metre spans 1 m from the camera, for the tentacle fade (huge: no fade). */
+  private readonly lifePxUniform = { value: 1e6 };
   private readonly lifeMesh: THREE.Mesh;
   private lifeX = Number.NaN;
   private lifeY = Number.NaN;
@@ -476,7 +478,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       side: THREE.DoubleSide,
     });
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
-    patchSeabedLife(this.lifeMat, this.lifeGlowUniform, this.lifeFarUniform);
+    patchSeabedLife(this.lifeMat, this.lifeGlowUniform, this.lifeFarUniform, this.lifePxUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -600,6 +602,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       return;
     }
     this.object.visible = true;
+    // Pixels per metre at 1 m: half the screen height over tan(half the vertical field of view).
+    const proj = frame.camera.projectionMatrix.elements[5]!;
+    const px = 0.5 * (frame.heightPx ?? Number.NaN) * proj;
+    this.lifePxUniform.value = Number.isFinite(px) && px > 0 ? px : 1e6;
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const camX = frame.camera.position.x;
@@ -883,6 +889,7 @@ function patchSeabedLife(
   material: THREE.MeshStandardMaterial,
   glow: { value: number },
   far: { value: number },
+  pxPerMetre: { value: number },
 ): void {
   material.defines = { ...material.defines, SEABED_LIFE: '' };
   const previous = material.onBeforeCompile;
@@ -891,15 +898,25 @@ function patchSeabedLife(
     previous.call(material, shader, renderer);
     shader.uniforms.uLifeGlow = glow;
     shader.uniforms.uLifeFar = far;
+    shader.uniforms.uLifePx = pxPerMetre;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeFar;\n${LIFE_GLSL}`,
+        `#include <common>\nattribute vec4 aAnim;\nattribute vec3 aGlow;\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeFar;\nuniform float uLifePx;\n${LIFE_GLSL}`,
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);\nvLifeGlow = aGlow;\n' +
-          'vLifeFade = lifeFade(length(aAnim.zw - cameraPosition.xz), uLifeFar, floor(aAnim.x + 0.001));',
+        [
+          '#include <begin_vertex>',
+          'transformed += lifeMotion(aAnim, uUwTime);',
+          'vLifeGlow = aGlow;',
+          'float lifeKind = floor(aAnim.x + 0.001);',
+          'vLifeFade = lifeFade(length(aAnim.zw - cameraPosition.xz), uLifeFar, lifeKind);',
+          // Anemone tentacles (the swaying vertices of kind 3) also fade below a pixel.
+          'if (abs(lifeKind - 3.0) < 0.5 && aAnim.x - lifeKind > 0.05) {',
+          '  vLifeFade = min(vLifeFade, tentacleFade(distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition), uLifePx));',
+          '}',
+        ].join('\n'),
       );
     // The reef's own light (reefLook.ts reefGlow), added after the caustics, unshadowed.
     shader.fragmentShader = shader.fragmentShader
@@ -907,7 +924,7 @@ function patchSeabedLife(
         '#include <common>',
         '#include <common>\nvarying vec3 vLifeGlow;\nvarying float vLifeFade;\nuniform float uLifeGlow;',
       )
-      // Distance fade: a screen-door dither, so the mesh stays opaque and sorts as before.
+      // Distance and tentacle fade: a screen-door dither, so the mesh stays opaque and sorts as before.
       .replace(
         '#include <clipping_planes_fragment>',
         '#include <clipping_planes_fragment>\n' +

@@ -23,7 +23,10 @@ export interface WaterspoutInput {
    * outliving a squall that has passed. Leave it out for weather with squalls.
    */
   squalls?: boolean;
-  /** Wall-clock frame time [s], which runs while paused; used only when `squalls` is false. */
+  /**
+   * Real seconds since the last frame (uncapped, so the dissolve ends on time at any frame rate),
+   * which run while paused; used only when `squalls` is false.
+   */
   wallDt?: number;
   /** spoutGate() for the weather at a point of the sea (Three x and z [m]), 0–1. */
   gateAt: (x: number, z: number) => number;
@@ -95,7 +98,7 @@ void main() {
   float sheath = 1.0 - smoothstep(0.0, 0.08, vH);
   float a = wall * bands * top * mix(1.0, 0.5, sheath) * uAlpha;
   // While forming it hangs from the cloud: the lower end is still open air.
-  a *= smoothstep(1.0 - uReach, 1.0 - uReach + 0.06, vH) + step(0.999, uReach);
+  a *= max(smoothstep(1.0 - uReach, 1.0 - uReach + 0.06, vH), step(0.999, uReach));
   if (a < 0.003) discard;
   // A dark rope against the brighter sky beneath the squall; white-grey spray at the sea.
   vec3 col = uColor * mix(1.0, 3.5, sheath);
@@ -115,6 +118,9 @@ export class WaterspoutLayer {
   /** The spout the anchor belongs to (its start time), and where it formed. */
   private anchorStart = Number.NaN;
   private readonly anchor = new THREE.Vector3();
+  /** Drift so far (Three x, z [m]) and the sim time it was brought up to. */
+  private readonly drift = new THREE.Vector2();
+  private driftT = 0;
   /** The gate at the spout, eased: open over 5 s, closed over 90 s, or 5 s once squalls are off. */
   private eased = 0;
 
@@ -173,14 +179,22 @@ export class WaterspoutLayer {
           cam.z - Math.cos(s.bearingRad) * s.distanceM,
         );
         this.eased = 0;
+        // Seen first part-way through its life: as if the wind of the moment had blown since.
+        this.drift.set(0, 0);
+        this.driftT = s.start;
       }
-      // Downwind is opposite the bearing the wind blows from.
-      const drift = DRIFT * input.windSpeed * (input.t - s.start);
-      this.object.position.set(
-        this.anchor.x - Math.sin(input.windFromRad) * drift,
-        0,
-        this.anchor.z + Math.cos(input.windFromRad) * drift,
-      );
+      // Downwind is opposite the bearing the wind blows from. The drift adds up step by step in
+      // sim time, so a new wind (or the camera moving to where the wind differs) steers it from
+      // where it stands rather than moving it along its whole path, and a paused clock holds it.
+      const step = DRIFT * input.windSpeed * Math.max(0, input.t - this.driftT);
+      this.driftT = Math.max(this.driftT, input.t);
+      const dx = -Math.sin(input.windFromRad) * step;
+      const dz = Math.cos(input.windFromRad) * step;
+      if (Number.isFinite(dx) && Number.isFinite(dz)) {
+        this.drift.x += dx;
+        this.drift.y += dz;
+      }
+      this.object.position.set(this.anchor.x + this.drift.x, 0, this.anchor.z + this.drift.y);
       target = input.gateAt(this.object.position.x, this.object.position.z);
     }
     this.eased =
