@@ -23,13 +23,7 @@ export const FOAM_TAU: readonly number[] = [5, 3.5, 2];
  * waves would whiten every crest in a broad sheet; only their steepest groups break.
  */
 export const FOAM_MARGIN: readonly number[] = [0.05, 0.02, 0];
-/**
- * Breaking gate J < WHITECAP_GATE_BASE + WHITECAP_GATE_SLOPE √W, calibrated with the margins
- * above so the foam a weather sea leaves covers Monahan & O'Muircheartaigh's W(U) within a
- * factor of two from 5 to 25 m/s (src/render/ocean/monahan.test.ts, High detail grid).
- */
-export const WHITECAP_GATE_BASE = 0.62;
-export const WHITECAP_GATE_SLOPE = 0.45;
+export { WHITECAP_GATE_BASE, WHITECAP_GATE_SLOPE, whitecapGate } from './foamGate';
 /** e-folding time of the "fresh" (actively breaking) foam channel [s]. */
 export const FOAM_FRESH_TAU = 0.8;
 
@@ -51,20 +45,6 @@ export function foamDecay(dt: number, tau: number): number {
 export function foamShares(slopeVariance: readonly number[]): number[] {
   const total = slopeVariance.reduce((s, v) => s + Math.max(v, 0), 0);
   return slopeVariance.map((v) => (total > 0 ? Math.sqrt(Math.max(v, 0) / total) : 0));
-}
-
-/**
- * Jacobian below which a cascade breaks. The whole-sea gate 0.62 + 0.45 √W (+ 0.15 in a squall,
- * W = Monahan whitecap fraction), never above 1 (a surface that is not compressed does not
- * break), is the one the instantaneous shader path uses; a cascade with share s of the
- * compression and margin m breaks at 1 − (1 − gate + m) s.
- */
-export function whitecapGate(whitecap: number, squall: number, share: number, margin = 0): number {
-  const gate = Math.min(
-    WHITECAP_GATE_BASE + WHITECAP_GATE_SLOPE * Math.sqrt(Math.max(whitecap, 0)) + 0.15 * squall,
-    1,
-  );
-  return 1 - (1 - gate + margin) * share;
 }
 
 /**

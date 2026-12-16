@@ -16,6 +16,7 @@ const glf = (v: number): string => v.toFixed(4);
  */
 
 import { BREAKING_JACOBIAN } from '../../ocean/overlays';
+import { FOAM_GATE_GLSL } from './foamGate';
 import { RIPPLE_ROUGHNESS_GLSL, SUBGRID_SLOPE_VARIANCE_GLSL } from './calmWater';
 
 export const FFT_VERT = /* glsl */ `
@@ -519,11 +520,7 @@ void main() {
  * 'share' is a cascade's share of the surface compression (1 for the whole sea).
  */
 const FOAM_GLSL = /* glsl */ `
-float foamGate(float whitecap, float squall, float share, float margin) {
-  float gate = 0.62 + 0.45 * sqrt(max(whitecap, 0.0)) + 0.15 * squall;
-  gate = min(gate, 1.0);
-  return 1.0 - (1.0 - gate + margin) * share;
-}
+${FOAM_GATE_GLSL}
 float foamInject(float jacobian, float gate, float share, float onCrest) {
   float width = max(0.25 * share, 1.0e-3);
   return (1.0 - smoothstep(gate - width, gate, jacobian)) * (0.35 + 0.65 * onCrest);
