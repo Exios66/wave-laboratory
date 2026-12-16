@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { curtainCount, curtainPlacement } from './rainCurtains';
 import { RainCurtainLayer } from './rainCurtainLayer';
+import LAYER_SOURCE from './rainCurtainLayer.ts?raw';
 
 function meshOf(layer: RainCurtainLayer): THREE.InstancedMesh {
   const found: THREE.InstancedMesh[] = [];
@@ -147,5 +148,54 @@ describe('RainCurtainLayer', () => {
     layer.update({ ...base, rainMmH: 0, sunDir: sun, cloud: 0.2 });
     expect(mesh.count).toBe(0);
     layer.dispose();
+  });
+});
+
+async function sha256(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+describe('rain curtains without a bow', () => {
+  const frag = /const FRAG = \/\* glsl \*\/ `([\s\S]*?)`;/.exec(LAYER_SOURCE)![1]!;
+
+  it('resolve to the curtain program from before the rainbow, less the bow and the fade', async () => {
+    // Take out what the rainbow added: its uniforms and chunk, the branch that only runs while
+    // uBow > 0, and the per-curtain fade (1 on every curtain but the bow's own).
+    const bowBlock = /\n {2}if \(uBow > 0\.0\) \{[\s\S]*?\n {2}\}/;
+    expect(frag).toMatch(bowBlock);
+    const plain = frag
+      .replace(bowBlock, '')
+      .replace('uniform vec3 uAntiSun;\n', '')
+      .replace('uniform float uBow;\n', '')
+      .replace('varying float vFade;\n', '')
+      .replace('varying vec3 vWorld;\n', '')
+      .replace('${RAINBOW_GLSL}\n', '')
+      .replace(' * vFade', '')
+      .replace('  vec3 col = uColor;\n', '')
+      .replace('vec4(col, a)', 'vec4(uColor, a)');
+    // The fragment shader as it was before the rainbow (c9ecaff~1).
+    expect(await sha256(plain)).toBe(
+      '73a7b16efd56c1258238738f482e0291360ec457c94df36e6599af3984ae24c1',
+    );
+  });
+
+  it('draw every curtain at full strength with the bow off', () => {
+    const layer = new RainCurtainLayer();
+    const sunHigh = new THREE.Vector3(0, 1, 0);
+    layer.update({
+      rainMmH: 20,
+      tier: 'full',
+      windFromRad: 0,
+      camera,
+      light: 1,
+      sunDir: sunHigh,
+      cloud: 0.5,
+    });
+    const mesh = meshOf(layer);
+    expect(layer['material'].uniforms.uBow!.value).toBe(0);
+    const fade = mesh.geometry.getAttribute('aFade') as THREE.InstancedBufferAttribute;
+    expect(mesh.count).toBe(curtainCount(20, 'full'));
+    for (let i = 0; i < mesh.count; i++) expect(fade.getX(i)).toBe(1);
   });
 });
