@@ -1182,6 +1182,8 @@ vec3 uwNightSky(vec3 dir) {
   if (uStars < 0.001 || dir.y <= 0.0) return vec3(0.0);
   float seen = uStars * (1.0 - gSkyCloudA) * (1.0 - overcastAmount());
   seen *= mix(0.15, 1.0, smoothstep(0.0, 0.25, dir.y));
+  // Under cloud there is nothing to see: skip the star and Milky Way noise.
+  if (seen < 0.001) return vec3(0.0);
   float moonWash = smoothstep(-0.05, 0.3, uMoonDir.y);
   vec3 c = uCelestial * dir;
   float density;

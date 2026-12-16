@@ -54,6 +54,20 @@ describe('MarineLifeLayer', () => {
     layer.dispose();
   });
 
+  it('clears its flare points once the fish are hidden, so no bloom flares where they were', () => {
+    for (const hide of ['disabled', 'surfaced'] as const) {
+      const layer = new MarineLifeLayer();
+      const f = frame();
+      f.camera.position.set(-4, -8, 150);
+      layer.update(f);
+      expect(layer.flarePoints.some((p) => p.length() < 1e5)).toBe(true);
+      if (hide === 'disabled') layer.setEnabled(false);
+      layer.update(hide === 'surfaced' ? { ...f, underwater: false } : f);
+      for (const p of layer.flarePoints) expect(p.length()).toBeGreaterThan(1e5);
+      layer.dispose();
+    }
+  });
+
   it('draws nothing when surfaced or disabled', () => {
     const layer = new MarineLifeLayer();
     layer.update(frame({ underwater: false }));

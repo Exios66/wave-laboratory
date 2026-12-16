@@ -449,6 +449,8 @@ export class MarineLifeLayer implements SceneryLayer {
    * 20 m horizontally.
    */
   update(frame: SceneryFrame): void {
+    // Cleared every frame: hidden fish stir no bloom, and visible ones refill the points below.
+    for (const p of this.flarePoints) p.set(1e6, 1e6, 1e6);
     if (!this.enabled || !frame.underwater) {
       this.object.visible = false;
       return;
@@ -488,7 +490,6 @@ export class MarineLifeLayer implements SceneryLayer {
     const t = frame.t;
     const pose = this.pose;
     let flares = 0;
-    for (const p of this.flarePoints) p.set(1e6, 1e6, 1e6);
     for (const m of this.meshes) {
       if (!m.mesh.visible) continue;
       const arr = m.mesh.instanceMatrix.array as Float32Array;

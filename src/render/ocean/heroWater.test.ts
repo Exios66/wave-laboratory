@@ -191,6 +191,15 @@ describe('the night sky from below', () => {
     expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uwNightSky');
   });
 
+  it('skips the star and Milky Way noise when cloud hides them', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const start = hero.indexOf('vec3 uwNightSky(');
+    const body = hero.slice(start, hero.indexOf('\n}\n', start));
+    const exit = body.search(/if \(seen < [0-9.e-]+\) return vec3\(0\.0\);/);
+    expect(exit).toBeGreaterThan(0);
+    expect(exit).toBeLessThan(body.indexOf('milkyWay('));
+  });
+
   it('leaves the sky dome program unchanged', async () => {
     // Pinned before the star chunk was shared with the ocean (reef plan Task 8).
     expect(await sha256(SKY_FRAG)).toBe(
