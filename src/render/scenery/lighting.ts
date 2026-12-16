@@ -69,6 +69,11 @@ export interface LightingState {
   skyTable: SkyTable;
   /** The directional (shadow-casting) light is the moon, not the sun. */
   lightIsMoon: boolean;
+  /**
+   * The sun's own daylight 0 … 1 (the `skyMood` curve, none once it is 9° down), with no
+   * moonlight floor: under a fixed sun `daylight` is the sky-light level, which keeps one.
+   */
+  sunlight: number;
   /** Star visibility 0 … 1; same as the uStars uniform (0 under a fixed sun, which has no stars). */
   stars: number;
 }
@@ -203,6 +208,7 @@ export class SkyLighting {
     dusk: 0,
     exposureScale: 1,
     lightIsMoon: false,
+    sunlight: 1,
     stars: 0,
     hemiSky: HEMI_SKY_DAY.clone(),
     hemiGround: HEMI_GROUND_DAY.clone(),
@@ -272,6 +278,7 @@ export class SkyLighting {
       st.stars = 0;
       st.skyLight = skyLightLevel(sun.y, 0, 0);
       st.daylight = st.skyLight;
+      st.sunlight = skyMood(env.sunElevationDeg).daylight;
       st.timeOfDay = 12;
       st.exposureScale = 1;
       st.hemiSky.copy(HEMI_SKY_DAY);
@@ -289,6 +296,7 @@ export class SkyLighting {
       st.stars = mood.stars;
       st.skyLight = skyLightLevel(sun.y, mood.night, mood.dusk);
       st.daylight = mood.daylight;
+      st.sunlight = mood.daylight;
       st.timeOfDay = hours;
       skyToStars(hours, this.celestial);
 

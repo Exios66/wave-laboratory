@@ -258,7 +258,10 @@ describe('sunlitLevel', () => {
         RENDERER_SOURCE,
       );
     expect(call?.[1]).toBe('this.sunlit');
-    expect(RENDERER_SOURCE).toMatch(/this\.sunlit = sunlitLevel\(/);
+    // From the sun's own curve, which a fixed sun's sky-light level (with its floor) is not.
+    expect(RENDERER_SOURCE).toMatch(
+      /this\.sunlit = sunlitLevel\(\s*this\.lightState\?\.sunlight \?\? /,
+    );
   });
 });
 

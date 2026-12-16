@@ -133,6 +133,21 @@ describe('SkyLighting star visibility', () => {
     expect(sky.uniforms.uStars!.value).toBe(0);
   });
 
+  it('reports no sunlight from a fixed sun below the horizon, and full sunlight from one well up', () => {
+    const { l } = lighting();
+    expect(l.update({ env, timeOfDay: null, calm: 1, dt: 0 }).sunlight).toBe(0);
+    const high = { ...env, sunElevationDeg: 40 } as Environment;
+    expect(l.update({ env: high, timeOfDay: null, calm: 1, dt: 0 }).sunlight).toBe(1);
+  });
+
+  it('reports the sun curve as the daylight on a running clock', () => {
+    const { l } = lighting();
+    for (const h of [3, 6.5, 12, 19]) {
+      const st = l.update({ env, timeOfDay: h, calm: 1, dt: 0 });
+      expect(st.sunlight, `${h} h`).toBe(st.daylight);
+    }
+  });
+
   it('reports the stars the sky dome shows on a running clock at night', () => {
     const { l, sky } = lighting();
     const st = l.update({ env, timeOfDay: 23, calm: 1, dt: 0 });

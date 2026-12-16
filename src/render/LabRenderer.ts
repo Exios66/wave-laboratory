@@ -1242,7 +1242,7 @@ export class LabRenderer implements LabRendererApi {
     this.fog.density = density;
     const light = this.daylight * (1 - 0.55 * cloud);
     this.lightLevel = light;
-    this.sunlit = sunlitLevel(this.lightState?.daylight ?? this.daylight, cloud);
+    this.sunlit = sunlitLevel(this.lightState?.sunlight ?? this.daylight, cloud);
     this.localWind = wind;
     this.updateGlowNight(cloud, wind, wf ? this.windSample.squall : 0);
     this.weatherStorm = Math.max(
