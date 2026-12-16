@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { spectralParameters, welchPsd, zeroCrossingStatistics } from '../instruments/analysis';
 import { env, jonswap } from '../test/fixtures';
 import { OceanField } from './oceanField';
+import { HS_MAX, windSeaParameters } from './spectra';
 
 const FS = 4; // Hz
 const DURATION = 1536; // s
@@ -76,5 +77,20 @@ describe('V3 — wave statistics', () => {
     const skew = samples.reduce((s, v) => s + ((v - mean) / sd) ** 3, 0) / samples.length;
     expect(skew).toBeGreaterThan(0.05);
     expect(mean).toBeLessThan(0); // Eulerian mean level drops (cf. −k a²/2 for a trochoid)
+  });
+});
+
+describe('V4 — wind-sea growth', () => {
+  it('stays under the record height and never falls as wind and fetch grow', () => {
+    for (const km of [20, 200, 2000]) {
+      let prev = { hs: 0, tp: 0 };
+      for (let u = 1; u <= 45; u += 0.25) {
+        const p = windSeaParameters(u, km * 1000, 9.81);
+        expect(p.hs).toBeLessThanOrEqual(HS_MAX);
+        expect(p.hs).toBeGreaterThanOrEqual(prev.hs);
+        expect(p.tp).toBeGreaterThanOrEqual(prev.tp);
+        prev = p;
+      }
+    }
   });
 });
