@@ -4,6 +4,7 @@ import {
   CAMERA_MAX_DEPTH,
   CAMERA_MIN_DEPTH,
   countDraws,
+  deepestDraft,
   depthGrade,
   floorDepthAt,
   floorModeAt,
@@ -244,5 +245,14 @@ describe('room under the keel', () => {
     expect(top).toBeGreaterThanOrEqual(2 * 21);
     expect(shallowest(21)).toBeGreaterThanOrEqual(2 * 21);
     expect(homeReefCrest(40)).toEqual(homeReefCrest(21));
+  });
+});
+
+describe('deepestDraft', () => {
+  it('takes the deepest real draft and ignores drafts that are not a depth', () => {
+    expect(deepestDraft([5, 12, 7])).toBe(12);
+    expect(deepestDraft([5, Number.NaN, 12, Number.POSITIVE_INFINITY, -3])).toBe(12);
+    expect(deepestDraft([Number.NaN])).toBe(0);
+    expect(deepestDraft([])).toBe(0);
   });
 });

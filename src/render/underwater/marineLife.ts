@@ -35,7 +35,7 @@ import {
   type SchoolSpec,
 } from './marineLifeModel';
 import { reefsNear, seabedDepthAt, underwaterFeaturesNear } from './scenery';
-import type { ReefSource } from './seafloor';
+import { deepestDraft, type ReefSource } from './seafloor';
 
 /** The plan is rebuilt once the camera is this far [m] from where it was last made. */
 const REPLAN_DISTANCE = 20;
@@ -464,7 +464,7 @@ export class MarineLifeLayer implements SceneryLayer {
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
     const cinematic = frame.cinematic === true;
-    const draft = frame.deepestDraft ?? 0;
+    const draft = deepestDraft([frame.deepestDraft ?? 0]);
     if (
       this.plan === null ||
       tier !== this.planTier ||

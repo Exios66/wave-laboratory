@@ -31,6 +31,7 @@ import type { WaterType } from '../../schema/experiment';
 import { islandsNear } from '../scenery/islands';
 import type { SceneryFrame, SceneryLayer } from '../scenery/types';
 import {
+  deepestDraft,
   floorDepthAt,
   floorModeAt,
   HOME_REEF,
@@ -615,7 +616,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Reefs lift a floor out of deep water: the home reef under the start (always), and each
     // island's shelf (with islands on). Refreshed as the camera moves or the islands toggle.
     const islandsOn = frame.islands === true;
-    const draft = frame.deepestDraft ?? 0;
+    const draft = deepestDraft([frame.deepestDraft ?? 0]);
     if (
       Number.isNaN(this.reefX) ||
       islandsOn !== this.reefIslands ||
