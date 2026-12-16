@@ -154,8 +154,10 @@ test('life on the seabed shows under water and goes when the camera surfaces', a
     return above;
   };
   // The first two dives build what the underwater view caches; the third must add no texture.
-  // Geometries: the base build (before seabed life) already gains one per dive, so allow that
-  // and no more; the life mesh itself is rebuilt in place.
+  // Geometries: the renderer counts one the first time it is drawn, and a few that were in the
+  // scene all along are first drawn only by chance (a bird's splash when one first plunges), so
+  // allow one more and no further. Traced with every geometry's dispose listener: across a dive
+  // none is dropped from the scene undisposed. The life mesh itself is rebuilt in place.
   await dive();
   const second = await dive();
   const third = await dive();
