@@ -64,6 +64,13 @@ describe('wind and sea agree', () => {
     }
   });
 
+  it('trusts a sea that follows the weather, whatever its fetch', () => {
+    const e = env({ windSpeed: 14, depth: 28 });
+    const sheltered = { ...weatherFollowingSea(), fetchKm: 20 };
+    expect(seaMismatch([sheltered], e)).toBeNull();
+    expect(seaMismatch([{ ...sheltered, enabled: false }], e)?.kind).toBe('sea-too-low');
+  });
+
   it('flags a wind sea driven hard under a near calm', () => {
     expect(seaMismatch([ownWind(12)], env({ windSpeed: 2 }))).toEqual({
       kind: 'wind-too-low',

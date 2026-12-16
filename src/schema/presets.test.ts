@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { seaMismatch } from '../ocean/seaAgreement';
 import { PRESETS } from './presets';
+import { draupnerExperiment } from './secretPresets';
 
 describe('preset seas', () => {
   it('marks exactly the spectrum seas named as swells as swells', () => {
@@ -18,5 +20,17 @@ describe('preset seas', () => {
       'shallow-swell/swell-1',
       'at-anchor/swell-1',
     ]);
+  });
+});
+
+describe('every scenario’s sea agrees with its wind', () => {
+  it('no preset or secret preset shows the mismatch notice', () => {
+    const all = [
+      ...PRESETS.map((p) => [p.id, p.experiment] as const),
+      ['draupner', draupnerExperiment()] as const,
+    ];
+    for (const [id, x] of all) {
+      expect(seaMismatch(x.waves, x.environment), id).toBeNull();
+    }
   });
 });

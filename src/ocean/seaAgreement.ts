@@ -70,6 +70,9 @@ export function seaMismatch(waves: readonly WaveSystem[], env: Environment): Sea
     return driven ? { kind: 'wind-too-low', systemId: driven.id } : null;
   }
   if (env.windSpeed < SEA_CHECK_WIND) return null;
+  // A sea that follows the weather is the sea this wind raises over the fetch the person chose
+  // (a sheltered anchorage, a strait); it agrees with the wind by construction.
+  if (waves.some((w) => w.enabled && w.kind === 'wind' && w.followWeather)) return null;
   const expectedHs = expectedWindSeaHs(env);
   let seaHs = 0;
   for (const w of waves) seaHs = Math.max(seaHs, windSeaHs(w, env) ?? 0);

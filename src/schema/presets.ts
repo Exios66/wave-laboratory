@@ -189,12 +189,14 @@ export const PRESETS: readonly Preset[] = [
     title: 'Agulhas Current · light bulk carrier',
     summary:
       'A ballasted ship runs down the Agulhas Current off South Africa against a Southern Ocean ' +
-      'swell: the current sets it along and Doppler shortens the waves it meets.',
+      'swell and the wind sea of a Bf 6 wind: the current sets it along and Doppler shortens ' +
+      'the waves it meets.',
     experiment: experiment(
       'Agulhas Current · light bulk carrier',
       'The Agulhas Current flows south-west at up to 2 m/s, straight into the swell arriving ' +
         'from the Southern Ocean, and is notorious for freak waves. Here a 1.8 m/s current runs ' +
-        'against a 12 s swell and a ship loaded to 60 % of its design displacement (high ' +
+        'against a 12 s swell, under a 12 m/s wind that raises its own sea over 300 km, and a ' +
+        'ship loaded to 60 % of its design displacement (high ' +
         'freeboard, red bottom paint showing) heads down-current. The current is uniform: the ' +
         'waves are Doppler shifted, but the steepening on the current edge is not modelled.',
       env({
@@ -221,6 +223,7 @@ export const PRESETS: readonly Preset[] = [
           spreading: spreading(40),
           seed: 1858,
         },
+        weatherSea('agulhas-sea', 'Wind sea', 300, 1866, 8),
       ],
       [
         vessel('ship-1', 'cargo-ship', 'MV Cape Agulhas', {
@@ -530,10 +533,11 @@ export const PRESETS: readonly Preset[] = [
     id: 'at-anchor',
     title: 'At anchor in a swell',
     summary:
-      'A cargo ship riding to her anchor in 28 m of water: she weathervanes into the wind, the chain lifts and settles with the swell.',
+      'A cargo ship riding to her anchor in 28 m of water: she weathervanes into the wind, the chain lifts and settles with the swell and the short wind sea.',
     experiment: experiment(
       'At anchor in a swell',
-      'The anchor is down with five times the depth in chain. Wind and swell load the catenary, ' +
+      'The anchor is down with five times the depth in chain. Wind, swell and the short sea the ' +
+        'wind raises across 20 km of open water load the catenary, ' +
         'which pulls the bow back toward the anchor; weigh anchor from the inspector to set her ' +
         'adrift, or raise the wind until the anchor drags.',
       env({ depth: 28, windSpeed: 14, windDirectionDeg: 250, waterType: 'coastal-3' }),
@@ -553,6 +557,7 @@ export const PRESETS: readonly Preset[] = [
           spreading: spreading(30, 'cos2s'),
           seed: 18,
         },
+        weatherSea('anchor-sea', 'Wind sea', 20, 1818, 8),
       ],
       [
         vessel('cargo-1', 'cargo-ship', 'Cargo ship', {
