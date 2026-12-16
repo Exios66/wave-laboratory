@@ -315,6 +315,7 @@ function PostSettings() {
 
 function ScenerySettings() {
   const ambience = useLab((s) => s.ambience);
+  const coastIslands = useLab((s) => s.experiment.environment.coast.kind === 'islands');
   const set = useLab.getState().setAmbience;
   return (
     <fieldset className="fieldset">
@@ -322,7 +323,13 @@ function ScenerySettings() {
       <p className="field__hint" style={{ marginTop: 0 }}>
         Decoration only: none of it changes the waves or the ships.
       </p>
-      <Switch label="Islands" checked={ambience.islands} onChange={(v) => set({ islands: v })} />
+      <Switch
+        label="Islands"
+        checked={ambience.islands || coastIslands}
+        onChange={(v) => set({ islands: v })}
+        disabled={coastIslands}
+        hint={coastIslands ? "This experiment's coast is the islands" : undefined}
+      />
       <Switch
         label="Sea life & birds"
         checked={ambience.wildlife}

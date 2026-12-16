@@ -7,7 +7,7 @@
  * maps to Three.js as (x, z, −y).
  */
 import type * as THREE from 'three';
-import type { WaterType } from '../../schema/experiment';
+import type { CoastKind, WaterType } from '../../schema/experiment';
 import type { VesselDefinition } from '../../vessel/api';
 
 /**
@@ -117,6 +117,8 @@ export interface SceneryFrame {
   glowNight?: number;
   /** Island scenery is on: islands raise reef shelves out of deep water. */
   islands?: boolean;
+  /** The experiment's coast: under `homeReef` the home reef is the shallow ring. */
+  coast?: CoastKind;
   /** Current Jerlov water type, for underwater tinting and bioluminescence. */
   waterType?: WaterType;
   /** Scenery performance tier ('full' | 'mid' | 'lite'). */

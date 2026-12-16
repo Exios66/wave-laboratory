@@ -969,8 +969,14 @@ export class LabRenderer implements LabRendererApi {
     for (const view of this.vessels.values()) view.wetting.handle.setCoast(this.ocean.coastOn);
   }
 
+  /** Islands are drawn when the viewer wants them, and always when they are the coast. */
+  private get islandsShown(): boolean {
+    return this.ambience.islands || this.env?.coast.kind === 'islands';
+  }
+
   setEnvironment(env: Environment): void {
     this.env = env;
+    this.islands.setEnabled(this.islandsShown);
     this.applyOverlay();
     this.weatherField = new WeatherField(this.weather, env);
     this.uploadGusts();
@@ -1012,7 +1018,7 @@ export class LabRenderer implements LabRendererApi {
   }
 
   private applyAmbience(): void {
-    this.islands.setEnabled(this.ambience.islands);
+    this.islands.setEnabled(this.islandsShown);
     this.traffic.setFlags({
       traffic: this.ambience.traffic,
       structures: this.ambience.structures,
@@ -1873,7 +1879,7 @@ export class LabRenderer implements LabRendererApi {
   }
 
   mapIslands(x: number, y: number, radius: number): MapIsland[] {
-    return this.ambience.islands ? chartIslands(x, y, radius) : [];
+    return this.islandsShown ? chartIslands(x, y, radius) : [];
   }
 
   setExplorePoint(point: { x: number; y: number } | null): void {
@@ -2354,7 +2360,8 @@ export class LabRenderer implements LabRendererApi {
       waterDepth: this.env?.depth,
       deepestDraft: this.deepestDraft(),
       glowNight: this.glowNight,
-      islands: this.ambience.islands,
+      islands: this.islandsShown,
+      coast: this.env?.coast.kind ?? 'none',
       tier: this.sceneryTier,
       cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
@@ -3033,7 +3040,11 @@ export class LabRenderer implements LabRendererApi {
     const ex = tx + reach * sy;
     const ez = tz + reach * cy;
     const reefs = this.ambience.underwater
-      ? reefsNear(ex, -ez, { islands: this.ambience.islands, draft: this.deepestDraft() })
+      ? reefsNear(ex, -ez, {
+          islands: this.islandsShown,
+          draft: this.deepestDraft(),
+          coast: this.env?.coast.kind ?? 'none',
+        })
       : [];
     this.uwLimit = maxCameraDepthAt(ex, -ez, this.env?.depth ?? 4000, reefs);
     const y = -Math.min(this.uwDepth, this.uwLimit);

@@ -419,6 +419,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private reefY = Number.NaN;
   private reefVersion = 0;
   private reefIslands = false;
+  private reefCoast: CoastKind = 'none';
   private reefDraft = 0;
 
   private readonly tmpM = new THREE.Matrix4();
@@ -603,18 +604,21 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Reefs lift a floor out of deep water: the home reef under the start (always), and each
     // island's shelf (with islands on). Refreshed as the camera moves or the islands toggle.
     const islandsOn = frame.islands === true;
+    const coast = frame.coast ?? 'none';
     const draft = realDraft(frame.deepestDraft ?? 0);
     if (
       Number.isNaN(this.reefX) ||
       islandsOn !== this.reefIslands ||
+      coast !== this.reefCoast ||
       draft !== this.reefDraft ||
       Math.hypot(worldX - this.reefX, worldY - this.reefY) > 20
     ) {
       this.reefX = worldX;
       this.reefY = worldY;
       this.reefIslands = islandsOn;
+      this.reefCoast = coast;
       this.reefDraft = draft;
-      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn, draft });
+      this.reefs = reefsNear(worldX, worldY, { islands: islandsOn, draft, coast });
       this.reefVersion++;
     }
     const reefs = this.reefs;

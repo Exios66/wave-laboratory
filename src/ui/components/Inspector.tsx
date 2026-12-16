@@ -11,6 +11,7 @@ import type {
   WaveSystem,
   Weather,
 } from '../../schema/experiment';
+import { COAST_OPTIONS } from '../coast';
 import { WATER_TYPE_OPTIONS } from '../../ocean/waterTypes';
 import { applyWeatherPreset, weatherFollowingSea } from '../../ocean/seaAgreement';
 import { WEATHER_PRESETS } from '../../weather/presets';
@@ -203,6 +204,13 @@ function EnvironmentInspector({
           options={WATER_TYPE_OPTIONS}
           onChange={(v) => set('waterType', v, false)}
           hint="Jerlov optical type: colour and how far light travels (rendering only). Oceanic I is tropical blue; coastal 9 is a turbid harbour."
+        />
+        <SelectField
+          label="Coast"
+          value={env.coast.kind}
+          options={COAST_OPTIONS}
+          onChange={(v) => set('coast', { kind: v, version: 1 })}
+          hint="Shelters, shoals and breaks the sea that ships feel and you see. A home reef is a ring of shallow reef round the start, with a pass to the south-west."
         />
         <SelectField
           label="Salinity"
@@ -993,9 +1001,10 @@ function VesselInspector({ vessel }: { vessel: VesselConfig }) {
             style={{ margin: '0 0 12px', display: 'flex', gap: 6, flexWrap: 'wrap' }}
           >
             {tel.capsized && <span className="badge badge--danger">Capsized</span>}
+            {tel.grounded && <span className="badge badge--danger">Aground</span>}
             {tel.slamming && <span className="badge badge--warning">Slamming</span>}
             {tel.greenWater && <span className="badge badge--warning">Green water</span>}
-            {!tel.capsized && !tel.slamming && !tel.greenWater && (
+            {!tel.capsized && !tel.grounded && !tel.slamming && !tel.greenWater && (
               <span className="badge badge--ok">Normal</span>
             )}
           </p>

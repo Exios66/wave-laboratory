@@ -36,6 +36,7 @@ function stubVessel(id: string): SimVessel & { steps: number } {
         slamming: false,
         greenWater: false,
         capsized: false,
+        grounded: false,
         windSpeed: 0,
         windFromDeg: 0,
         apparentWind: 0,
