@@ -666,6 +666,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.depthLimited = c))}
             hint="Applies the Kitaigorodskii depth factor in water shallower than 1000 m."
           />
+          <Switch
+            label="Travelled swell"
+            checked={wave.swell}
+            onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.swell = c))}
+            hint="A swell from a distant storm: it has lost its short waves, and from an 18 s peak period it is drawn as analytic waves."
+          />
         </>
       )}
       {wave.kind === 'wind' && (

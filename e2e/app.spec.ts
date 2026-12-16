@@ -656,6 +656,38 @@ test.describe('Wave Laboratory app', () => {
     expect(errors).toEqual([]);
   });
 
+  test('marks a spectrum as a travelled swell, and a long one is drawn as analytic waves', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    await page.goto('/');
+    await waitForSimulation(page);
+    await page.getByRole('button', { name: 'Presets' }).click();
+    await page
+      .getByRole('dialog', { name: 'Experiment presets' })
+      .getByRole('button', { name: /^Southern Ocean swell \+ wind sea/ })
+      .first()
+      .click();
+    await waitForSimulation(page);
+    await page
+      .getByRole('navigation', { name: 'Scene' })
+      .getByRole('button', { name: /^SW swell/ })
+      .click();
+
+    const swell = page.getByRole('switch', { name: /Travelled swell/ });
+    await expect(swell).toHaveAttribute('aria-checked', 'true');
+    const tp = page.getByRole('textbox', { name: 'Peak period Tp' });
+    await tp.fill('20');
+    await tp.press('Enter');
+    await expect(page.getByText(/Drawn as 12 analytic waves/)).toBeVisible();
+
+    // A spectrum that is not a swell stays in the FFT, however long its period.
+    await swell.click();
+    await expect(swell).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByText(/Drawn as 12 analytic waves/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('rogue-wave preset loads without a model-validity error', async ({ page }) => {
     const errors = trackErrors(page);
     await page.goto('/');
