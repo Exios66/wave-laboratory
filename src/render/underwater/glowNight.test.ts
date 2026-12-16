@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countClockDays,
   GlowNightState,
   easeGlow,
   glowNightChance,
@@ -166,5 +167,32 @@ describe('glow nights', () => {
       expect(g.step(input(night * 24 + 12 + 14), 0)).toBeCloseTo(1, 5);
       expect(g.step(input(night * 24 + 12 + 14, { cloud: 0.6 }), 1)).toBeCloseTo(1 - 1 / 60, 5);
     });
+  });
+});
+
+describe('countClockDays', () => {
+  it('moves to the next day as the running clock passes midnight, and back if run back over it', () => {
+    expect(countClockDays(3, 23.95, 0.02)).toBe(4);
+    expect(countClockDays(3, 0.02, 23.95)).toBe(2);
+  });
+
+  it('keeps the day when the clock is set to another hour of it, however far', () => {
+    expect(countClockDays(3, 6, 20)).toBe(3);
+    expect(countClockDays(3, 20, 6)).toBe(3);
+    expect(countClockDays(3, 12, 12.01)).toBe(3);
+  });
+
+  it('lands a jump from 06:00 to 20:00 on the night that running there reaches', () => {
+    let day = 0;
+    let last = 6;
+    for (let h = 6; h <= 20; h += 0.05) {
+      day = countClockDays(day, last, h);
+      last = h;
+    }
+    expect(nightNumber(countClockDays(0, 6, 20) * 24 + 20)).toBe(nightNumber(day * 24 + 20));
+  });
+
+  it('starts counting from the first hour it is given', () => {
+    expect(countClockDays(0, Number.NaN, 20)).toBe(0);
   });
 });

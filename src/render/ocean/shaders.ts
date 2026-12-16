@@ -768,7 +768,7 @@ vec3 starLayer(vec3 c, float scale, float keep, float twinkleT) {
   vec3 jitter = vec3(hash13(cell + 11.3), hash13(cell + 27.1), hash13(cell + 43.7)) * 0.5 + 0.25;
   float r = length(fract(p) - jitter);
   float mag = (n - keep) / (1.0 - keep);
-  float core = smoothstep(0.22, 0.0, r) * (0.25 + 0.75 * mag * mag);
+  float core = (1.0 - smoothstep(0.0, 0.22, r)) * (0.25 + 0.75 * mag * mag);
   float tw = 0.78 + 0.22 * sin(twinkleT * (2.0 + 5.0 * fract(n * 91.7)) + n * 400.0);
   // Blue-white to warm orange, most stars near white.
   float temp = fract(n * 53.1);
@@ -802,7 +802,7 @@ vec3 milkyWay(vec3 c, out float density) {
   float riftOff = l - 0.02 - 0.03 * sin(lon * 2.3) - (fbm3(c * 14.0) - 0.5) * 0.05;
   float riftW = 0.022 + 0.03 * toCore;
   float rift = exp(-riftOff * riftOff / (2.0 * riftW * riftW));
-  rift *= smoothstep(0.3, 0.6, fbm3(c * 5.0 + 4.0)) * smoothstep(2.4, 0.3, abs(lon));
+  rift *= smoothstep(0.3, 0.6, fbm3(c * 5.0 + 4.0)) * (1.0 - smoothstep(0.3, 2.4, abs(lon)));
   // Filaments of dust across the band.
   float dust = smoothstep(0.52, 0.72, fbm3(c * 13.0 + 9.0)) * band;
   glow *= (1.0 - 0.92 * rift) * (1.0 - 0.7 * dust);

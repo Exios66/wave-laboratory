@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { MeteorLayer } from './meteorLayer';
 import { meteorAt } from './meteors';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
 
 const camera = new THREE.PerspectiveCamera(50, 1.6, 0.2, 40000);
 camera.position.set(100, 30, -50);
@@ -32,6 +33,7 @@ describe('MeteorLayer', () => {
   const night = {
     hours: 23,
     sunElevationDeg: -30,
+    stars: 1,
     cloud: 0.1,
     visibilityKm: 30,
     tier: 'full' as const,
@@ -52,6 +54,8 @@ describe('MeteorLayer', () => {
       { ...night, wallT: during, sunElevationDeg: 10 },
       { ...night, wallT: during, cloud: 0.9 },
       { ...night, wallT: between },
+      // A fixed sun below the horizon draws a starless sky: no meteor on it either.
+      { ...night, wallT: during, sunElevationDeg: -10, stars: 0 },
     ]) {
       layer.update(input);
       expect(layer.active).toBe(false);
@@ -92,5 +96,54 @@ describe('MeteorLayer', () => {
     expect(mesh!.geometry).toBe(geo);
     expect(mesh!.material).toBe(mat);
     layer.dispose();
+  });
+});
+
+describe('MeteorLayer warm-up', () => {
+  const alpha = (layer: MeteorLayer) =>
+    (meshes(layer)[0]!.material as THREE.ShaderMaterial).uniforms.uAlpha!.value as number;
+  const night = {
+    hours: 23,
+    sunElevationDeg: -30,
+    stars: 1,
+    cloud: 0.1,
+    visibilityKm: 30,
+    tier: 'full' as const,
+    camera,
+    heightPx: 800,
+  };
+
+  it('draws once with nothing showing, so its shader is built before the first meteor', () => {
+    const layer = new MeteorLayer();
+    const { during, between } = times(layer.seed, 23);
+    layer.update({ ...night, wallT: between });
+    layer.warm();
+    expect(meshes(layer)[0]!.visible).toBe(true);
+    expect(alpha(layer)).toBe(0);
+    // Not a meteor: the stats and the next frame see none.
+    expect(layer.active).toBe(false);
+    layer.update({ ...night, wallT: between });
+    expect(meshes(layer)[0]!.visible).toBe(false);
+    layer.update({ ...night, wallT: during });
+    expect(layer.active).toBe(true);
+    expect(alpha(layer)).toBeGreaterThan(0);
+  });
+
+  it('leaves a meteor already in the sky as it is', () => {
+    const layer = new MeteorLayer();
+    const { during } = times(layer.seed, 23);
+    layer.update({ ...night, wallT: during });
+    const shown = alpha(layer);
+    layer.warm();
+    expect(alpha(layer)).toBe(shown);
+    expect(layer.active).toBe(true);
+  });
+});
+
+describe('MeteorLayer in the renderer', () => {
+  it('is gated by the stars the sky shows', () => {
+    expect(RENDERER_SOURCE).toMatch(
+      /this\.meteors\.update\(\{[^}]*stars: this\.lightState\?\.stars \?\? 0,/,
+    );
   });
 });

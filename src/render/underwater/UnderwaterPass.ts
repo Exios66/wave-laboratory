@@ -117,7 +117,7 @@ export const UnderwaterShader = {
       vec3 rd = normalize(uCamFwd + ndc.x * uTanHalf.x * uCamRight + ndc.y * uTanHalf.y * uCamUp);
       // Open water has a vertical gradient: bright toward the sun-lit surface, dark toward the abyss.
       float up = smoothstep(0.15, 0.95, rd.y);
-      float down = smoothstep(0.05, -0.75, rd.y);
+      float down = 1.0 - smoothstep(-0.75, 0.05, rd.y);
       vec3 veil = uInscatter * (1.0 + shaft * 0.85) * (1.0 + 0.7 * up - 0.6 * down);
       vec3 rays = vec3(0.0);
       if (uRays > 0.001) {

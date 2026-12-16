@@ -77,6 +77,21 @@ export const HOME_REEF_CREST: readonly [number, number] = [
 export const HOME_REEF_DEEPEST_TOP = SHELF_MAX_DEPTH - 6 - HOME_REEF_CREST_SPAN;
 
 /**
+ * The deepest draft [m] among the experiment's hulls, ignoring any that is not a real depth
+ * (NaN, infinite or negative), so one bad definition never sinks the reef or forces a rebuild.
+ */
+export function deepestDraft(drafts: Iterable<number>): number {
+  let deepest = 0;
+  for (const d of drafts) deepest = Math.max(deepest, realDraft(d));
+  return deepest;
+}
+
+/** One hull's draft [m] as a real depth: anything that is not (NaN, infinite or negative) reads 0. */
+export function realDraft(draft: number): number {
+  return Number.isFinite(draft) && draft > 0 ? draft : 0;
+}
+
+/**
  * The home reef's crest under an experiment whose deepest hull draws `draft` [m]: three drafts
  * deep (two drafts of water under the keel), never shallower than {@link HOME_REEF_TOP}, and no
  * deeper than {@link HOME_REEF_DEEPEST_TOP}, so the reef keeps its life.

@@ -6,6 +6,8 @@
  * than grey; and sunlit shallows turn turquoise.
  */
 
+import type { OceanQuality } from '../../schema/experiment';
+
 export interface VividGrade {
   /** Per-channel gain on near objects, ≥ 1 (the white balance), red, green, blue. */
   gain: [number, number, number];
@@ -43,6 +45,16 @@ export function reefGlow(daylight: number, bloom: number): number {
   return smoothstep(0.6, 0.1, daylight) * (0.6 + 1.6 * clamp(bloom, 0, 1));
 }
 
+/**
+ * Sunlight on the water 0–1: the sky's daylight (0 once the sun is 9° down) dimmed by cloud as
+ * the light level is, but without its moonlight floor, so the sunlit turquoise of the shallows
+ * goes with the sun.
+ */
+export function sunlitLevel(skyDaylight: number, cloud: number): number {
+  const d = Number.isFinite(skyDaylight) ? clamp(skyDaylight, 0, 1) : 0;
+  return d * (1 - 0.55 * clamp(cloud, 0, 1));
+}
+
 /** The heightened grade at an eye depth [m], daylight 0–1 and glow-night strength 0–1. */
 export function vividGrade(
   kd: readonly [number, number, number],
@@ -62,6 +74,17 @@ export function vividGrade(
     shallowMix: 0.35 * Math.exp(-d / 12) * clamp(daylight, 0, 1),
     glow,
   };
+}
+
+/** The heightened grade on High and Ultra; null on Low and Medium, which keep the base grade. */
+export function vividGradeFor(
+  quality: OceanQuality,
+  kd: readonly [number, number, number],
+  depth: number,
+  daylight: number,
+  glow: number,
+): VividGrade | null {
+  return quality === 'high' || quality === 'ultra' ? vividGrade(kd, depth, daylight, glow) : null;
 }
 
 // --- Sand, shallows and kelp (Task 5) -------------------------------------------------------

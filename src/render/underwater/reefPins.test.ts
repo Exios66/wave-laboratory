@@ -41,7 +41,9 @@ describe('Low and Medium underwater programs', () => {
       particleVert: await plain(PARTICLE_VERT),
       particleFrag: await plain(PARTICLE_FRAG),
     }).toEqual({
-      absorption: 'a7e6b8ea5ebe6fd592f68c85dc2dfd7c7ab9c08f59d6853fe6ccaa1cb25a48b3',
+      // Re-pinned when its reversed smoothstep became 1 − smoothstep (glslEdges.test.ts): the
+      // same curve, written the way GLSL defines.
+      absorption: '5c514ebe40aa2704969db10b4df1d162810266d3755dcfd5d40cba27a1505eef',
       seabed: '5815a55bf96266f0f429e2abebaffef715d39597e1c9c705447232b6939e2bd4',
       plant: '5815a55bf96266f0f429e2abebaffef715d39597e1c9c705447232b6939e2bd4',
       hard: '5815a55bf96266f0f429e2abebaffef715d39597e1c9c705447232b6939e2bd4',

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { WATER_TYPES } from '../../ocean/waterTypes';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
+import MARINE_SOURCE from './marineLife.ts?raw';
+import SCENERY_SOURCE from './scenery.ts?raw';
 import {
   CAMERA_MAX_DEPTH,
   CAMERA_MIN_DEPTH,
   countDraws,
+  deepestDraft,
+  realDraft,
   depthGrade,
   floorDepthAt,
   floorModeAt,
@@ -244,5 +249,33 @@ describe('room under the keel', () => {
     expect(top).toBeGreaterThanOrEqual(2 * 21);
     expect(shallowest(21)).toBeGreaterThanOrEqual(2 * 21);
     expect(homeReefCrest(40)).toEqual(homeReefCrest(21));
+  });
+});
+
+describe('deepestDraft', () => {
+  it('takes the deepest real draft and ignores drafts that are not a depth', () => {
+    expect(deepestDraft([5, 12, 7])).toBe(12);
+    expect(deepestDraft([5, Number.NaN, 12, Number.POSITIVE_INFINITY, -3])).toBe(12);
+    expect(deepestDraft([Number.NaN])).toBe(0);
+    expect(deepestDraft([])).toBe(0);
+  });
+});
+
+describe('realDraft', () => {
+  it('keeps a real draft and reads anything that is not a depth as no draft', () => {
+    expect(realDraft(12)).toBe(12);
+    expect(realDraft(0)).toBe(0);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -3]) {
+      expect(realDraft(bad)).toBe(0);
+    }
+  });
+
+  it('is read every frame without building an array of drafts', () => {
+    for (const source of [SCENERY_SOURCE, MARINE_SOURCE]) {
+      expect(source).not.toMatch(/deepestDraft\(\[/);
+      expect(source).toMatch(/realDraft\(frame\.deepestDraft \?\? 0\)/);
+    }
+    const renderer = RENDERER_SOURCE.slice(RENDERER_SOURCE.indexOf('private deepestDraft()'));
+    expect(renderer.slice(0, renderer.indexOf('\n  }'))).not.toMatch(/\[\]|push\(/);
   });
 });

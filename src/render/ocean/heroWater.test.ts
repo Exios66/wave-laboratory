@@ -201,9 +201,11 @@ describe('the night sky from below', () => {
   });
 
   it('leaves the sky dome program unchanged', async () => {
-    // Pinned before the star chunk was shared with the ocean (reef plan Task 8).
+    // Pinned before the star chunk was shared with the ocean (reef plan Task 8); re-pinned when
+    // the chunk's two reversed smoothsteps became 1 − smoothstep, the same curves written the way
+    // GLSL defines (glslEdges.test.ts).
     expect(await sha256(SKY_FRAG)).toBe(
-      '5b482d48cc5d9b2951b41af2897078f58d0f1fbf0ccbe87565e39f4fc4c04da0',
+      '021ef59da03680dbdab2d497afca5399781ba1023f0ccda2ad4757b865c4e2b9',
     );
   });
 

@@ -10,8 +10,11 @@ import {
   reefGlow,
   sandPatch,
   shallowCaustic,
+  sunlitLevel,
   vividGrade,
+  vividGradeFor,
 } from './reefLook';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
 import { mulberry32 } from '../../core/rng';
 import { UnderwaterPass, type UnderwaterParams } from './UnderwaterPass';
 import { createUwUniforms, patchUnderwaterMaterial } from './uwMaterials';
@@ -233,5 +236,44 @@ describe('the glow-night water on screen', () => {
     }
     expect(nebulaCloud(0.5, 1, 0)).toEqual([0, 0, 0]);
     expect(nebulaCloud(0.5, 0, 1)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('sunlitLevel', () => {
+  it('is the sun on the water, dimmed by cloud, with no moonlight floor', () => {
+    expect(sunlitLevel(1, 0)).toBe(1);
+    expect(sunlitLevel(1, 1)).toBeCloseTo(0.45, 6);
+    expect(sunlitLevel(0, 0)).toBe(0);
+    expect(sunlitLevel(Number.NaN, 0)).toBe(0);
+  });
+
+  it('leaves the shallows untinted at night', () => {
+    expect(vividGrade(OCEANIC, 3, sunlitLevel(0, 0.1), 0).shallowMix).toBe(0);
+    expect(vividGrade(OCEANIC, 3, sunlitLevel(1, 0.1), 0).shallowMix).toBeGreaterThan(0.2);
+  });
+
+  it('is what the renderer grades the water with, not the light level and its moonlight floor', () => {
+    const call =
+      /vividGradeFor\(\s*this\.quality,\s*optics\.attenuation,\s*this\.stats\.cameraDepth,\s*([\w.]+),/.exec(
+        RENDERER_SOURCE,
+      );
+    expect(call?.[1]).toBe('this.sunlit');
+    // From the sun's own curve, which a fixed sun's sky-light level (with its floor) is not.
+    expect(RENDERER_SOURCE).toMatch(
+      /this\.sunlit = sunlitLevel\(\s*this\.lightState\?\.sunlight \?\? /,
+    );
+  });
+});
+
+describe('vividGradeFor', () => {
+  it('grades the water on High and Ultra only; Low and Medium keep the base grade', () => {
+    for (const q of ['low', 'medium'] as const)
+      expect(vividGradeFor(q, OCEANIC, 6, 1, 1), q).toBeNull();
+    for (const q of ['high', 'ultra'] as const)
+      expect(vividGradeFor(q, OCEANIC, 6, 1, 1), q).toEqual(vividGrade(OCEANIC, 6, 1, 1));
+  });
+
+  it('is what the renderer grades the water with', () => {
+    expect(RENDERER_SOURCE).toMatch(/vivid: vividGradeFor\(\s*this\.quality,/);
   });
 });

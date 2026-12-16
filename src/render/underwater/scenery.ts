@@ -31,6 +31,7 @@ import type { WaterType } from '../../schema/experiment';
 import { islandsNear } from '../scenery/islands';
 import type { SceneryFrame, SceneryLayer } from '../scenery/types';
 import {
+  realDraft,
   floorDepthAt,
   floorModeAt,
   HOME_REEF,
@@ -51,14 +52,7 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import {
-  buildLifeGeometry,
-  LIFE_CAP,
-  LIFE_GLSL,
-  LIFE_RANGE,
-  REEF_KINDS,
-  seabedLifeNear,
-} from './seabedLife';
+import { buildLifeGeometry, LIFE_CAP, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
@@ -543,7 +537,6 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.plantMesh.count;
   }
 
-  /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
   /** Specks of marine snow and plankton drawn this frame. */
   get speckCount(): number {
     return this.particleCountNow;
@@ -569,6 +562,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.lifeGlowUniform.value;
   }
 
+  /** Seabed life pieces (creatures and reef) drawn this frame (0 when surfaced, off the full tier or in blue water). */
   get lifeCount(): number {
     return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
   }
@@ -577,7 +571,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   get reefLifeCount(): number {
     return this.lifeCount > 0 ? this.reefSpecs : 0;
   }
-  /** Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` cut the list. */
+
+  /**
+   * Reach [m] of the life pieces kept: `LIFE_RANGE`, or nearer when `LIFE_CAP` or the vertex
+   * budget cut the list.
+   */
   get lifeFar(): number {
     return this.lifeFarUniform.value;
   }
@@ -615,7 +613,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     // Reefs lift a floor out of deep water: the home reef under the start (always), and each
     // island's shelf (with islands on). Refreshed as the camera moves or the islands toggle.
     const islandsOn = frame.islands === true;
-    const draft = frame.deepestDraft ?? 0;
+    const draft = realDraft(frame.deepestDraft ?? 0);
     if (
       Number.isNaN(this.reefX) ||
       islandsOn !== this.reefIslands ||
@@ -689,13 +687,16 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         this.lifeMesh.geometry = buildLifeGeometry(specs, (x, y) =>
           seabedDepthAt(x, y, envDepth, reefs),
         );
-        this.lifeSpecs = specs.length;
-        // Nearest first: when the cap cut the list short, the last piece kept marks the reach.
-        const last = specs.length >= LIFE_CAP ? specs[specs.length - 1] : undefined;
+        const pieces = this.lifeMesh.geometry.userData.pieces as number;
+        this.lifeSpecs = pieces;
+        // Nearest first: when the cap or the vertex budget cut the list short, the last piece
+        // kept marks the reach.
+        const last =
+          specs.length >= LIFE_CAP || pieces < specs.length ? specs[pieces - 1] : undefined;
         this.lifeFarUniform.value = last
           ? Math.min(LIFE_RANGE, Math.hypot(last.x - worldX, last.y - worldY))
           : LIFE_RANGE;
-        this.reefSpecs = specs.filter((sp) => REEF_KINDS.includes(sp.kind)).length;
+        this.reefSpecs = this.lifeMesh.geometry.userData.reefPieces as number;
       }
       this.lifeMesh.visible = this.lifeSpecs > 0;
     }

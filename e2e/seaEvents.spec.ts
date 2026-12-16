@@ -11,8 +11,10 @@ test.use({ viewport: { width: 1300, height: 650 } });
 
 interface Stats {
   frames: number;
+  drawCalls: number;
   geometries: number;
   textures: number;
+  programs: number;
   underwater: boolean;
   events: { rainbow: number; meteor: boolean; spout: boolean };
   seabedLife: number;
@@ -45,6 +47,13 @@ async function settled(page: Page): Promise<Stats> {
   }
   return prev;
 }
+
+/** The GPU objects alive: what an event must give back when it is over. */
+const gpu = (s: Stats) => ({
+  geometries: s.geometries,
+  textures: s.textures,
+  programs: s.programs,
+});
 
 /** Wait until some frame shows `event`, testing every frame (a meteor lasts about a second). */
 async function sometime(page: Page, event: 'rainbow' | 'meteor', timeout: number): Promise<void> {
@@ -123,9 +132,30 @@ test('shooting stars cross a clear night sky, on Medium too', async ({ page }) =
   // so it needs the frame rate Medium keeps under software GL (on Ultra it crawls).
   await open(page, 23, 'medium');
   await weather(page, {});
+  const before = await settled(page);
+  expect(before.events.meteor).toBe(false);
   // The first is due 43.5 s into the night, then about one every 15 s.
   await sometime(page, 'meteor', 420_000);
   expect((await stats(page)).events.rainbow).toBe(0);
+  // The meteor is one draw: the frame it ends on draws one call fewer, or the same.
+  const edge = await page.waitForFunction(
+    () => {
+      const w = window as unknown as LabHook & { __was?: { meteor: boolean; draws: number } };
+      const s = w.__waveLab.stats()!;
+      const was = w.__was;
+      w.__was = { meteor: s.events.meteor, draws: s.drawCalls };
+      return was?.meteor === true && !s.events.meteor
+        ? { during: was.draws, after: s.drawCalls }
+        : null;
+    },
+    null,
+    { timeout: 120_000, polling: 'raf' },
+  );
+  const { during, after } = (await edge.jsonValue())!;
+  expect(during - after).toBeGreaterThanOrEqual(0);
+  expect(during - after).toBeLessThanOrEqual(1);
+  // Built at load (the layer is warmed up on the first frame), so a meteor leaves no GPU objects.
+  expect(gpu(await settled(page))).toEqual(gpu(before));
   expect(errors).toEqual([]);
 });
 
@@ -154,8 +184,10 @@ test('life on the seabed shows under water and goes when the camera surfaces', a
     return above;
   };
   // The first two dives build what the underwater view caches; the third must add no texture.
-  // Geometries: the base build (before seabed life) already gains one per dive, so allow that
-  // and no more; the life mesh itself is rebuilt in place.
+  // Geometries: the renderer counts one the first time it is drawn, and a few that were in the
+  // scene all along are first drawn only by chance (a bird's splash when one first plunges), so
+  // allow one more and no further. Traced with every geometry's dispose listener: across a dive
+  // none is dropped from the scene undisposed. The life mesh itself is rebuilt in place.
   await dive();
   const second = await dive();
   const third = await dive();

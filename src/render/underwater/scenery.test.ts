@@ -308,6 +308,41 @@ describe('home reef under the default start', () => {
     layer.dispose();
   });
 
+  it('keeps the floor it built when the draft is not a number, instead of rebuilding it every frame', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const written = () =>
+      (
+        (layer.object.getObjectByName('underwater-seabed') as THREE.Mesh).geometry.getAttribute(
+          'position',
+        ) as THREE.BufferAttribute
+      ).version;
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: Number.NaN }),
+    );
+    const first = written();
+    layer.update(
+      makeFrame({ waterDepth: 4000, islands: false, tier: 'full', deepestDraft: Number.NaN }),
+    );
+    expect(written()).toBe(first);
+    layer.dispose();
+  });
+
+  it('leaves the plankton bloom off below High, even on a glow night', () => {
+    const bloomOn = (tier: 'full' | 'mid') => {
+      const layer = new UnderwaterSceneryLayer();
+      layer.update(makeFrame({ tier, daylight: 0, timeOfDay: 3, glowNight: 1, waterDepth: 4000 }));
+      let bloom = -1;
+      layer.object.traverse((o) => {
+        const u = ((o as THREE.Points).material as THREE.ShaderMaterial | undefined)?.uniforms;
+        if ((o as THREE.Points).isPoints && u?.uBloom) bloom = u.uBloom.value as number;
+      });
+      layer.dispose();
+      return bloom;
+    };
+    expect(bloomOn('mid')).toBe(0);
+    expect(bloomOn('full')).toBe(1);
+  });
+
   it('draws the floor layers at the default start with islands off, within budget', () => {
     const layer = new UnderwaterSceneryLayer();
     for (const tier of ['full', 'mid', 'lite'] as const) {

@@ -124,6 +124,9 @@ export class WaterspoutLayer {
   /** The gate at the spout, eased: open over 5 s, closed over 90 s, or 5 s once squalls are off. */
   private eased = 0;
 
+  /** Drawn this frame only to build the shader (see `warm`). */
+  private warming = false;
+
   constructor() {
     // Unit height, standing on y = 0; the shader sets the radius.
     this.geometry = new THREE.CylinderGeometry(1, 1, 1, 20, 40, true);
@@ -160,10 +163,23 @@ export class WaterspoutLayer {
 
   /** Whether a spout is being drawn this frame. */
   get active(): boolean {
-    return this.object.visible;
+    return this.object.visible && !this.warming;
+  }
+
+  /**
+   * Draws once with nothing showing (alpha 0), unless a spout is already in the sky, so the GPU
+   * builds this layer's shader now rather than on the frame the first spout appears. The next
+   * update hides it again; `active` stays false.
+   */
+  warm(): void {
+    if (this.object.visible) return;
+    this.material.uniforms.uAlpha!.value = 0;
+    this.warming = true;
+    this.object.visible = true;
   }
 
   update(input: WaterspoutInput): void {
+    this.warming = false;
     this.object.visible = false;
     const s = spoutAt(this.seed, input.t);
     const phase = s ? spoutPhase(s, input.t) : 0;
