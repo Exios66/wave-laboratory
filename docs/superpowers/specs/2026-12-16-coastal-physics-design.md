@@ -1,9 +1,8 @@
 # Coastal interaction physics — design
 
-Status: **direction approved by the owner** (2026-12-16): option 1, the coast saved in the
-experiment. Nothing here is built. It follows the open-sea physics design
-(`2026-12-15-open-sea-physics-design.md`), which comes first. A builder check is still to run
-before the plan.
+Status: **approved by the owner** (2026-12-16): option 1, the coast saved in the experiment, and
+the four builder-check answers below. It follows the open-sea physics design
+(`2026-12-15-open-sea-physics-design.md`) and builds on its branch.
 
 ## Intent
 
@@ -54,6 +53,37 @@ option 1, the coast saved in the experiment.
 
 The rest of this document builds option 1.
 
+## Builder check: the owner's answers (2026-12-16)
+
+1. **Height only.** Waves grow, shelter and break by the local depth; their wavelength stays the
+   open sea's. Approach 2 and goal 4 are dropped.
+2. **A fixed shallow home reef.** With `coast: homeReef` the reef no longer sinks with the
+   deepest draft: its crest is a fixed, saved 4 m, so surf breaks on it and a ship can ground.
+   - My call, because the ships start over the home reef at (0, 0): the felt home reef is a ring.
+     Its rim rises to the 4 m crest about 250 m out; inside, the water keeps today's sunk depth
+     (three drafts, at least 21 m), so no ship grounds at load. One pass, 60 m wide at the
+     bottom and 3 drafts deep, opens the ring to the south-west, where the default sea comes
+     from, so ships can leave and swell can enter.
+   - With `coast: none` or `islands` the home reef is the sinking scenery of today, drawn and not
+     felt, exactly as on the open-sea branch.
+3. **No coast by default.** New experiments and every scenario keep `coast: none`; the coast is a
+   setting a person turns on. No scenario's numbers change.
+4. **Every quality follows the coast.** Low and Medium read the same coastal field as High and
+   Ultra, so the drawn sea never differs from the felt one.
+
+**My calls on the builder's other questions:**
+
+- **Seabed shape (Q3):** only the home-reef ring and pass are new. Islands keep today's seabed
+  (`floorDepthAt`) and shoreline; island land counts as depth 0 in the field.
+- **Stability (Q6):** the island placement, `WORLD_SALT`, the relief noise and the reef constants
+  are pinned by tests that hash a grid of `floorDepthAt` values, and the coast setting carries a
+  `version` (1), so a later seabed change can keep old files reproducible.
+- **Field granularity (Q7):** one height factor per cell for each FFT cascade, at that cascade's
+  representative period, plus one per analytic component at its own period and direction.
+- **Lee reach (Q8):** the field covers each coast out to 2 km downwave (beyond that the
+  diffraction shadow is within 5% of the open sea) and 600 m elsewhere, at 4 m cells near the
+  coast and coarser beyond.
+
 ## Goals
 
 1. **Shelter.** Behind an island the sea is lower, with a shadow that widens and fills in with
@@ -61,17 +91,14 @@ The rest of this document builds option 1.
    it is at most half the open-sea height for waves at the peak period. Short wind waves recover
    faster than long swell.
 2. **Shoaling.** Approaching a shelf, a wave's height follows the linear shoaling coefficient
-   K_s = √(c_g,deep / c_g(h)) for its period and the local depth. Its wavelength shortens with
-   the finite-depth dispersion the engine already uses.
+   K_s = √(c_g,deep / c_g(h)) for its period and the local depth. The wavelength stays the open
+   sea's (owner's answer 1, below): heights change near the coast, crest spacing does not.
 3. **Depth-limited breaking.** No wave is taller than the water can carry: H ≤ γ_b·h with
    γ_b = 0.78 (individual waves), or Hs ≤ 0.55·h for the sea as a whole. Where waves are cut
    down, they break, so surf foam appears there, on the reef edge, in a lagoon mouth and on a
    shoal, and not along every shore regardless of depth.
-4. **Refraction, as far as it can be seen.** Over a shelf, the dominant swell's crests turn
-   toward shallower water, so they wrap round a headland and arrive more square to the beach.
-   - My call: this goal applies to the peak swell direction only, not the whole spectrum.
-   - It is the one goal that may not fit the frame budget (see Approaches). It is the last task
-     and can be dropped.
+4. **Refraction: dropped** (my call, following answer 1). Turning crests needs approach 2's
+   analytic swell near the coast, which the owner declined for wavelength; it stays a non-goal.
 5. **One sea for everyone.** The ships, gauges, recorder and drawn sea all read the same coastal
    sea. The CPU and GPU sample the same coastal data and stay within the agreement the existing
    tests set.
@@ -80,6 +107,7 @@ The rest of this document builds option 1.
 
 ## Non-goals
 
+- Shorter wavelengths and turned crests near the coast (answer 1): heights change, phases do not.
 - A phase-resolving near-shore solver (Boussinesq, shallow-water equations or SPH).
 - Wave set-up, rip currents, longshore currents, tides and run-up on a beach.
 - Plunging-breaker geometry: breaking shows as foam and height loss, not as a curling lip.
