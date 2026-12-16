@@ -390,6 +390,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly plantMat: THREE.MeshStandardMaterial;
   private readonly hardMat: THREE.MeshStandardMaterial;
   private readonly lifeMat: THREE.MeshStandardMaterial;
+  /** Screen pixels a metre spans 1 m from the camera, for the tentacle fade (huge: no fade). */
+  private readonly lifePxUniform = { value: 1e6 };
   private readonly lifeMesh: THREE.Mesh;
   private lifeX = Number.NaN;
   private lifeY = Number.NaN;
@@ -457,7 +459,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       side: THREE.DoubleSide,
     });
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
-    patchSeabedLife(this.lifeMat);
+    patchSeabedLife(this.lifeMat, this.lifePxUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -547,6 +549,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       return;
     }
     this.object.visible = true;
+    // Pixels per metre at 1 m: half the screen height over tan(half the vertical field of view).
+    const proj = frame.camera.projectionMatrix.elements[5]!;
+    const px = 0.5 * (frame.heightPx ?? Number.NaN) * proj;
+    this.lifePxUniform.value = Number.isFinite(px) && px > 0 ? px : 1e6;
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const camX = frame.camera.position.x;
@@ -801,17 +807,42 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
  * anemone tentacles sway and crabs scuttle, from the `aAnim` attribute and the shared wall-time
  * uniform. Its own program (define and cache key), so no other underwater material changes.
  */
-function patchSeabedLife(material: THREE.MeshStandardMaterial): void {
+function patchSeabedLife(
+  material: THREE.MeshStandardMaterial,
+  pxPerMetre: { value: number },
+): void {
   material.defines = { ...material.defines, SEABED_LIFE: '' };
   const previous = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey;
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer);
+    shader.uniforms.uLifePx = pxPerMetre;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec4 aAnim;\n${LIFE_GLSL}`)
+      .replace(
+        '#include <common>',
+        `#include <common>\nattribute vec4 aAnim;\nvarying float vLifeFade;\nuniform float uLifePx;\n${LIFE_GLSL}`,
+      )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed += lifeMotion(aAnim, uUwTime);',
+        [
+          '#include <begin_vertex>',
+          'transformed += lifeMotion(aAnim, uUwTime);',
+          // Anemone tentacles (the swaying vertices of kind 3) fade below a pixel.
+          'float lifeKind = floor(aAnim.x + 0.001);',
+          'vLifeFade = abs(lifeKind - 3.0) < 0.5 && aAnim.x - lifeKind > 0.05',
+          '  ? tentacleFade(distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition), uLifePx)',
+          '  : 1.0;',
+        ].join('\n'),
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vLifeFade;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        [
+          '#include <clipping_planes_fragment>',
+          // Interleaved-gradient dither: an opaque fade with no sorting.
+          'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vLifeFade) discard;',
+        ].join('\n'),
       );
   };
   material.customProgramCacheKey = () => `${previousKey.call(material)}|seabed-life`;

@@ -171,6 +171,24 @@ export function crabOffset(phase: number, t: number): [number, number] {
   return [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m];
 }
 
+/**
+ * Width of an anemone tentacle at its root as drawn [m]: 4 cm, at the creatures' twice life size.
+ * The shader fades tentacles by it ({@link tentacleFade}).
+ */
+export const TENTACLE_WIDTH = 0.08;
+
+/**
+ * How much of a tentacle is drawn (1 whole, 0 gone; the shader dithers between) at `dist` [m]
+ * from the camera, with `pxPerMetre` the screen pixels a metre spans 1 m away: whole while its
+ * root is a pixel or more across, gone at half a pixel, so thin tentacles never shimmer. The same
+ * as the shader's `tentacleFade`.
+ */
+export function tentacleFade(dist: number, pxPerMetre: number): number {
+  if (!Number.isFinite(dist) || !Number.isFinite(pxPerMetre) || dist <= 0) return 1;
+  const t = Math.min(1, Math.max(0, ((TENTACLE_WIDTH * pxPerMetre) / dist - 0.5) / 0.5));
+  return t * t * (3 - 2 * t);
+}
+
 /** The vertex-shader motion, the same as {@link crabOffset} and the anemones' sway. */
 export const LIFE_GLSL = /* glsl */ `
 float lifeHash(float k, float ph) {
@@ -186,6 +204,9 @@ vec2 crabOffset(float ph, float t) {
   float k = floor(s);
   float m = smoothstep(${(1 - CRAB_MOVE).toFixed(2)}, 1.0, s - k);
   return mix(lifeSpot(k, ph), lifeSpot(k + 1.0, ph), m);
+}
+float tentacleFade(float dist, float pxPerMetre) {
+  return smoothstep(0.5, 1.0, ${TENTACLE_WIDTH.toFixed(2)} * pxPerMetre / max(dist, 1.0e-3));
 }
 vec3 lifeMotion(vec4 anim, float t) {
   float kind = floor(anim.x + 0.001);
@@ -249,15 +270,21 @@ function starfish(s: Shape, rnd: () => number): void {
   }
 }
 
+/** The urchin's body: a 0.12 m icosahedron's triangles, built once (x, y, z per vertex). */
+const URCHIN_BODY: Float32Array = (() => {
+  const ico = new THREE.IcosahedronGeometry(0.12, 0).toNonIndexed();
+  const out = Float32Array.from(ico.getAttribute('position').array as ArrayLike<number>);
+  ico.dispose();
+  return out;
+})();
+
 function urchin(s: Shape, rnd: () => number): void {
   const dark = rnd() < 0.7;
   const body: V3 = dark ? [0.12, 0.05, 0.14] : [0.45, 0.12, 0.35];
   const spine: V3 = dark ? [0.08, 0.04, 0.1] : [0.55, 0.2, 0.45];
-  const ico = new THREE.IcosahedronGeometry(0.12, 0).toNonIndexed();
-  const p = ico.getAttribute('position');
-  const v = (i: number): V3 => [p.getX(i), Math.max(0, p.getY(i)) * 0.8 + 0.05, p.getZ(i)];
-  for (let i = 0; i < p.count; i += 3) s.tri(v(i), v(i + 1), v(i + 2), body);
-  ico.dispose();
+  const p = URCHIN_BODY;
+  const v = (i: number): V3 => [p[i * 3]!, Math.max(0, p[i * 3 + 1]!) * 0.8 + 0.05, p[i * 3 + 2]!];
+  for (let i = 0; i < p.length / 3; i += 3) s.tri(v(i), v(i + 1), v(i + 2), body);
   // Spines: thin three-sided spikes radiating from the upper body, the first four splayed low
   // around the rim so every urchin keeps its spiky width.
   for (let k = 0; k < 16; k++) {
@@ -470,7 +497,11 @@ export class LifeShapeCache {
   /** Pieces built so far (cache misses). */
   builds = 0;
   private readonly map = new Map<string, BuiltShape>();
-  constructor(private readonly max = 4096) {}
+  private readonly max: number;
+  /** `max` pieces at most; it always keeps the one just built (a capacity under 1 counts as 1). */
+  constructor(max = 4096) {
+    this.max = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1;
+  }
 
   get size(): number {
     return this.map.size;

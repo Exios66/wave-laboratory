@@ -2229,6 +2229,7 @@ export class LabRenderer implements LabRendererApi {
       dt,
       wallT: this.wallT,
       camera: this.camera,
+      heightPx: this.renderer.getDrawingBufferSize(this.bufferSize).y,
       bridgeView: this.mode === 'bridge',
       calm: this.calm,
       daylight: light?.daylight ?? 1,
