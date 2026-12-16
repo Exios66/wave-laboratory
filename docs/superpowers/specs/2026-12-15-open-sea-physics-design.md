@@ -12,7 +12,7 @@ on **coastal interaction physics**. This document is the first project.
 The wave engine itself is sound. It uses Tessendorf FFT in four cascades (1024, 256, 64 and 16 m)
 with JONSWAP, Pierson–Moskowitz and TMA spectra, Mitsuyasu spreading and finite-depth dispersion,
 and the CPU and GPU share the spectral data and the clock. What drifts from reality is everything
-*around* the engine:
+_around_ the engine:
 
 - the weather and the sea can disagree;
 - the growth curve runs away in extreme wind;
@@ -196,6 +196,7 @@ marked so the owner can check it.
    - At anchor: 20 km fetch, seed 1818. Its 28 m depth limits it through TMA, which is right.
 
    Their before and after Hs and Tp go in the PR table.
+
 5. **Long swell.**
    - A `swell: true` system with Tp ≥ 18 s is represented, on both the CPU and the GPU, by 12
      analytic components drawn from its own spectrum and spreading (same seed, same data).
@@ -234,7 +235,8 @@ marked so the owner can check it.
 
 ## Follow-up project: coastal interaction physics
 
-Separate design, started as soon as this one is merged or ready for review. The outline to brainstorm:
+Separate design, drafted in `2026-12-16-coastal-physics-design.md` (awaiting the owner, with one
+question only they can answer). The outline it started from:
 
 - the sea feels bathymetry: islands shelter their lee; waves refract round headlands and shoal
   onto reefs;
