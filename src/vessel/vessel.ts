@@ -174,8 +174,10 @@ export class Vessel {
   private foundered = false;
   /** The sea and its seabed: a coast's shallows ground the keel (grounding.ts). */
   private readonly field: OceanField;
-  /** Aground on a coast's seabed: stopped dead for the rest of the run. */
+  /** Aground on a coast's seabed: a surface ship for the rest of the run, a submarine while she touches. */
   private grounded = false;
+  /** Submarines: the ordered CoG depth [m]; a coast's seabed can hold the boat above it. */
+  private depthOrder = 0;
   private readonly keelZ: number[] = KEEL_STATIONS.map(() => 0);
   private readonly keelSeabed: number[] = KEEL_STATIONS.map(() => 0);
   /** Anchor line at the hawse pipe (see `mooring.ts`). */
@@ -339,6 +341,7 @@ export class Vessel {
           BALLAST_FRACTION * def.mass * g,
         )
       : null;
+    this.depthOrder = this.diver?.depthCmd ?? 0;
 
     // Depth levels of the water patch: stretched towards the surface, down to the deepest a
     // hull point can reach when heeled or pitched.
@@ -531,7 +534,8 @@ export class Vessel {
       const d = this.definition;
       // The constructor rejects water too shallow for any order, so the range exists.
       const r = keelDepthRange(d.draft, this.seaDepth)!;
-      this.diver.depthCmd = Math.max(r.min, Math.min(r.max, cmd.depthM)) - d.kg;
+      this.depthOrder = Math.max(r.min, Math.min(r.max, cmd.depthM)) - d.kg;
+      this.diver.depthCmd = this.depthOrder;
     }
     if (cmd.autopilot !== undefined && cmd.autopilot !== this.autopilotOn) {
       this.autopilotOn = cmd.autopilot;
@@ -703,7 +707,7 @@ export class Vessel {
    */
   step(dt: number, t: number): void {
     if (!(dt > 0)) return;
-    if (this.grounded) {
+    if (this.grounded && !this.diver) {
       this.holdAground(t + dt);
       return;
     }
@@ -740,6 +744,7 @@ export class Vessel {
     // Submarine: hydroplanes follow the depth and pitch controller (once per step).
     if (this.diver) {
       const R0 = s.rot;
+      this.diver.depthCmd = this.coastDepthCmd();
       this.diver.update(
         {
           depth: -s.pz,
@@ -836,10 +841,17 @@ export class Vessel {
     this.slamming = slam;
     this.greenWater = green;
     // ---- a coast's seabed under the keel (the open sea has none to meet)
-    if (this.field.coast && this.keelInSeabed()) {
-      this.grounded = true;
-      this.holdAground(t + dt);
-      return;
+    if (this.field.coast) {
+      const clearance = this.keelClearanceNow();
+      if (this.diver) {
+        // A submarine rests on the bottom and can always rise off it again.
+        this.grounded = clearance < 0;
+        if (this.grounded) this.restOnSeabed(clearance);
+      } else if (clearance < 0) {
+        this.grounded = true;
+        this.holdAground(t + dt);
+        return;
+      }
     }
 
     // ---- point accelerations (kinematic, gravity excluded)
@@ -913,8 +925,33 @@ export class Vessel {
     if (this.foundered) this.settleOnSeabed();
   }
 
-  /** Whether a keel station is below the seabed under it (grounding.ts). */
-  private keelInSeabed(): boolean {
+  /**
+   * A submarine's depth order for this step: as ordered, but over a coast's seabed no deeper
+   * than {@link BOTTOM_CLEARANCE} above the bottom under her (and never above her shallowest).
+   */
+  private coastDepthCmd(): number {
+    if (!this.field.coast) return this.depthOrder;
+    const d = this.definition;
+    const floor = this.field.seabedDepth(this.s.px, this.s.py);
+    const keel = Math.max(keelDepthRange(d.draft, Infinity)!.min, floor - BOTTOM_CLEARANCE);
+    return Math.min(this.depthOrder, keel - d.kg);
+  }
+
+  /** Lift a submarine whose keel is `clearance` (< 0) into the seabed and stop her sinking. */
+  private restOnSeabed(clearance: number): void {
+    const s = this.s;
+    const R = s.rot;
+    s.pz -= clearance;
+    const rise = R[6]! * s.u + R[7]! * s.v + R[8]! * s.w;
+    if (rise < 0) {
+      s.u -= rise * R[6]!;
+      s.v -= rise * R[7]!;
+      s.w -= rise * R[8]!;
+    }
+  }
+
+  /** Least keel height above the seabed over the keel stations [m] (grounding.ts). */
+  private keelClearanceNow(): number {
     const s = this.s;
     const R = s.rot;
     const b = this.bodyBox;
@@ -927,7 +964,7 @@ export class Vessel {
         s.py + R[3]! * x + R[5]! * z,
       );
     }
-    return keelClearance(this.keelZ, this.keelSeabed) < 0;
+    return keelClearance(this.keelZ, this.keelSeabed);
   }
 
   /** Stopped dead on the seabed: no motion, no thrust, nothing happening this step. */

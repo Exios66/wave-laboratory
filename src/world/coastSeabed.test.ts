@@ -86,3 +86,29 @@ describe('the seabed of an islands coast', () => {
     expect(coastDepthAt(...found!, 'islands', DEEP, 7)).toBe(DEEP);
   });
 });
+
+describe('the felt seabed of a coast', () => {
+  it('is exactly the experiment’s depth on open water in a shallow sea', () => {
+    for (const coast of ['homeReef', 'islands'] as const) {
+      for (let k = 0; k < 60; k++) {
+        const r = 1000 + 2000 * (k / 59);
+        const b = k * 2.399;
+        const x = r * Math.cos(b);
+        const y = r * Math.sin(b);
+        if (coast === 'islands' && islandsNear(x, y, 600).length > 0) continue;
+        expect(coastDepthAt(x, y, coast, 12, 7)).toBe(12);
+      }
+    }
+  });
+
+  it('does not feel the sunk home seamount under an islands coast', () => {
+    for (const draft of [7, 16]) {
+      for (let y = -400; y <= 400; y += 50) {
+        for (let x = -400; x <= 400; x += 50) {
+          if (islandsNear(x, y, 600).length > 0) continue;
+          expect(coastDepthAt(x, y, 'islands', DEEP, draft)).toBe(DEEP);
+        }
+      }
+    }
+  });
+});

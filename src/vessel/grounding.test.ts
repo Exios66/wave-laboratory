@@ -12,8 +12,14 @@ describe('keel clearance', () => {
   });
 });
 
-/** A 7 m-draft cargo ship at (x, y) on a coast, in a calm or a gale. */
-function sim(kind: 'none' | 'homeReef', x: number, y: number, gale = false): Simulation {
+/** A 7 m-draft cargo ship (or another type) at (x, y) on a coast, in a calm or a gale. */
+function sim(
+  kind: 'none' | 'homeReef',
+  x: number,
+  y: number,
+  gale = false,
+  type = 'cargo-ship',
+): Simulation {
   const exp: Experiment = ExperimentSchema.parse({
     schemaVersion: SCHEMA_VERSION,
     name: 'Grounding',
@@ -23,7 +29,7 @@ function sim(kind: 'none' | 'homeReef', x: number, y: number, gale = false): Sim
       {
         id: 'ship',
         name: 'ship',
-        type: 'cargo-ship',
+        type,
         scale: 1,
         x,
         y,
@@ -69,4 +75,26 @@ describe('a ship on the coast', () => {
     s.step(steps(s, 5));
     expect(ship(s).grounded).toBe(false);
   });
+});
+
+describe('a submarine on the coast', () => {
+  it('keeps off the lagoon floor when ordered below it, and can rise again', () => {
+    const s = sim('homeReef', 0, 0, false, 'submarine');
+    const v = s.vessels[0]!;
+    const kg = v.definition.kg;
+    const keel = () => -ship(s).position.z + kg;
+    const floor = s.field.seabedDepth(0, 0);
+    s.command('ship', { depthM: 100 });
+    let deepest = 0;
+    for (let k = 0; k < 300; k++) {
+      s.step(steps(s, 5));
+      deepest = Math.max(deepest, keel());
+    }
+    expect(deepest).toBeGreaterThan(floor - 15);
+    expect(deepest).toBeLessThan(floor);
+    s.command('ship', { depthM: 20 });
+    s.step(steps(s, 900));
+    expect(ship(s).grounded).toBe(false);
+    expect(Math.abs(keel() - 20)).toBeLessThan(2);
+  }, 300_000);
 });

@@ -8,7 +8,9 @@ import {
   CoastField,
   type CoastFieldOptions,
   type CoastWindow,
+  coastFieldFor,
 } from './coastField';
+import { presetExperiment } from '../../schema/presets';
 
 const G = 9.81;
 
@@ -107,6 +109,20 @@ describe('the coastal transfer field', () => {
     const f = field({ depthAt: () => 12, envDepth: 12, bands: [band(8, 0, 1, 12)], hsOpen: 8 });
     expect(f.factor(10, 20, 0)).toBe(1);
     expect(f.breaking(10, 20)).toBe(0);
+  });
+
+  it('leaves a shallow experiment’s open water upwave of the home reef untouched', () => {
+    const env = { ...presetExperiment('moderate-sea').environment, depth: 12 };
+    const f = coastFieldFor({ kind: 'homeReef', version: 1 }, env, [band(8, 45, 1, 12)], 8, 7)!;
+    for (let r = 1000; r <= 3000; r += 125) {
+      for (const deg of [210, 225, 240]) {
+        const b = (deg * Math.PI) / 180;
+        const x = centre(r * Math.cos(b));
+        const y = centre(r * Math.sin(b));
+        expect(f.factor(x, y, 0)).toBe(1);
+        expect(f.breaking(x, y)).toBe(0);
+      }
+    }
   });
 
   describe('round the home reef in a gale from the south-west', () => {

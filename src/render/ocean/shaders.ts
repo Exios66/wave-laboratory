@@ -1593,10 +1593,16 @@ void main() {
   float fresh = 0.0;
   if (uFoamCascades > 0.5) {
     vec2 f = foamSample(uF0, uSize0, foamAt);
+#ifdef COAST
+    f *= min(vCoast.x, 1.0); // the maps grow from the open sea: shelter thins their trails
+#endif
     foamAcc = f.r;
     fresh = f.g;
     if (uFoamCascades > 1.5) {
       f = foamSample(uF1, uSize1, foamAt);
+#ifdef COAST
+      f *= min(vCoast.y, 1.0);
+#endif
       foamAcc = 1.0 - (1.0 - foamAcc) * (1.0 - f.r);
       fresh = max(fresh, f.g);
     } else if (uCount > 1.5) {
@@ -1606,6 +1612,9 @@ void main() {
     }
     if (uFoamCascades > 2.5) {
       f = foamSample(uF2, uSize2, foamAt);
+#ifdef COAST
+      f *= min(vCoast.z, 1.0);
+#endif
       foamAcc = 1.0 - (1.0 - foamAcc) * (1.0 - f.r * 0.8);
       fresh = max(fresh, f.g * 0.8);
     } else if (uCount > 2.5 && uDetailCascades > 2.5) {

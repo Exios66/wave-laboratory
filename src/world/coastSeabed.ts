@@ -13,7 +13,10 @@ import {
   HOME_REEF,
   HOME_RING,
   homeReefCrest,
+  reefDepthAt,
   REEF_INFLUENCE,
+  reliefAt,
+  reliefNoise,
   type ReefSource,
 } from '../render/underwater/seafloor';
 import type { CoastKind } from '../schema/experiment';
@@ -58,8 +61,26 @@ export function coastReefs(x: number, y: number, coast: CoastKind, draft: number
 }
 
 /**
- * Seabed depth [m, positive down] of a coast at world `(x, y)`: the floor its reefs give, the open
- * sea's `envDepth` where they give none, and 0 on an island's land under an islands coast.
+ * The reefs a coast's ships and sea feel near world `(x, y)`: the ring under a home-reef coast,
+ * the islands' reefs under an islands coast. The sunk home seamount is scenery only: drawn under
+ * `none` and `islands`, never felt.
+ */
+function feltReefs(
+  x: number,
+  y: number,
+  coast: 'homeReef' | 'islands',
+  draft: number,
+): ReefSource[] {
+  if (coast === 'islands') return islandReefs(x, y);
+  const ring = homeReefNear(x, y, coast, draft);
+  return ring ? [ring] : [];
+}
+
+/**
+ * Seabed depth [m, positive down] of a coast at world `(x, y)`. Under `none` it is the scenery's
+ * floor. Under a coast it is the felt seabed: exactly `envDepth` on open water (no shelf relief,
+ * so a shallow experiment's open sea is untouched), a reef's depth with its relief where the reef
+ * rises above that, and 0 on an island's land under an islands coast.
  */
 export function coastDepthAt(
   x: number,
@@ -68,11 +89,20 @@ export function coastDepthAt(
   envDepth: number,
   draft: number,
 ): number {
+  if (coast === 'none') {
+    return floorDepthAt(x, y, envDepth, coastReefs(x, y, coast, draft)) ?? envDepth;
+  }
   if (coast === 'islands') {
     for (const i of islandsNear(x, y, 0)) {
       const d = Math.hypot(x - i.x, y - i.y);
       if (d <= islandShoreRadius(i, Math.atan2(y - i.y, x - i.x))) return 0;
     }
   }
-  return floorDepthAt(x, y, envDepth, coastReefs(x, y, coast, draft)) ?? envDepth;
+  let reef = Infinity;
+  for (const r of feltReefs(x, y, coast, draft)) {
+    const d = reefDepthAt(x, y, r);
+    if (d !== null && d < reef) reef = d;
+  }
+  if (reef >= envDepth) return envDepth;
+  return Math.min(envDepth, reef + reliefAt(reef) * reliefNoise(x, y));
 }

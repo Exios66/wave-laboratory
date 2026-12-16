@@ -188,7 +188,7 @@ export function reefDepthAt(x: number, y: number, reef: ReefSource): number | nu
 }
 
 /** Half the vertical relief at a floor of this depth [m]. */
-function reliefAt(depth: number): number {
+export function reliefAt(depth: number): number {
   return Math.max(0.15, Math.min(2.5, 0.1 * depth));
 }
 

@@ -51,6 +51,16 @@ describe('the drawn coastal sea', () => {
     expect(frag.indexOf('vCoastBreak));')).toBeLessThan(frag.indexOf('float coverage ='));
   });
 
+  it('thins the foam maps’ whitecap trails where the coast shelters their band', () => {
+    const lines = on(OCEAN_FRAG).split('\n');
+    const maps = ['uF0', 'uF1', 'uF2'];
+    maps.forEach((map, n) => {
+      const at = lines.findIndex((l) => l.includes(`foamSample(${map},`));
+      expect(at).toBeGreaterThan(-1);
+      expect(lines[at + 1]!.trim().startsWith(`f *= min(vCoast.${'xyz'[n]}, 1.0);`)).toBe(true);
+    });
+  });
+
   it('gives the hull waterline the same coastal sea', () => {
     const water = new CoastWater();
     for (const name of Object.keys(water.uniforms)) expect(HULL_OCEAN_UNIFORMS).toContain(name);

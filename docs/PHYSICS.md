@@ -305,6 +305,11 @@ their period. `OceanField` multiplies each cascade term and each analytic wave b
 factor at the wave's label point (the Stokes second harmonic by its square), so ships, gauges
 and the view read the same sea. Only heights change: wavelengths and directions do not.
 
+The felt seabed (`src/world/coastSeabed.ts`) is exactly the experiment's depth on open water,
+with no shelf relief, so a shallow experiment's own sea is never shoaled or broken by it. Relief
+is added only where a coast's reef rises above that floor: the ring under `homeReef`, the
+islands' reefs and land under `islands`. The sunk home seamount is scenery only.
+
 For a band the factor is f = S · K_s · c, bilinear between cell centres, exactly 1 where the
 seabed is the open sea's and nothing is upwave within 2 km:
 
@@ -328,7 +333,8 @@ seabed is the open sea's and nothing is upwave within 2 km:
 **The drawn sea** (`src/render/ocean/coastWater.ts`). The worker posts an 8 × 8-tile window
 (2 km) round the camera; the ocean shaders read it under a `COAST` define, scale the cascades,
 the analytic waves and the cascade slopes by their bands' factors and lay surf foam where the
-breaking strength passes 0.05 (full at 0.4). The factors ease to 1 over the window's outer
+breaking strength passes 0.05 (full at 0.4). The foam maps grow from the open sea's waves, so
+each map's whitecap trails are thinned by its band's factor (never raised). The factors ease to 1 over the window's outer
 128 m. With no coast the define is absent and the programs are the open sea's byte for byte.
 
 **The home reef ring.** Rim crest 4 m deep at 250 m from the start, walls of 1:2 into the
@@ -339,11 +345,13 @@ as the lagoon. Under `none` and `islands` the home reef is the sinking scenery i
 **Grounding** (`src/vessel/grounding.ts`). With a coast, five stations along the keel line are
 checked against the seabed under them after each step. When one is below it the ship stops dead
 for the rest of the run (velocities and thrust zeroed, position held) and its telemetry reads
-`grounded` (the inspector shows "Aground").
+`grounded` (the inspector shows "Aground"). A submarine never sticks: her depth order is held
+10 m above the seabed under her, and if her keel still meets it she is lifted clear and stops
+sinking, aground only while she touches, and free to rise.
 
 **Limits.** No refraction (directions never turn toward the shore), no wavelength change in
 shallow water (the drawn and felt waves keep their deep-water lengths), no set-up, run-up or
-currents from breaking, and no refloating or damage when aground.
+currents from breaking, and no refloating or damage when a surface ship is aground.
 
 ## Wind loads and sails (`src/vessel/windLoads.ts`)
 
