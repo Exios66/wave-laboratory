@@ -54,6 +54,11 @@ export const SpectrumSystemSchema = z.object({
   gamma: finite().min(1).max(10).default(3.3),
   /** Apply the TMA (Kitaigorodskii) finite-depth correction. H_s is then re-normalised. */
   depthLimited: z.boolean().default(true),
+  /**
+   * A swell from a distant storm rather than a local wind sea. Its short waves have died away on
+   * the way, so the spectrum is tapered above about twice its peak frequency.
+   */
+  swell: z.boolean().default(false),
   spreading: SpreadingSchema,
   seed: z.number().int().min(0).max(0xffffffff),
 });

@@ -22,6 +22,7 @@ export function newWaveSystem(kind: WaveSystem['kind'], count: number): WaveSyst
         tp: 8,
         gamma: 3.3,
         depthLimited: true,
+        swell: false,
         spreading: { model: 'mitsuyasu', s: 10 },
         seed: randomSeed(),
       };

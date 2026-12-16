@@ -108,6 +108,7 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           gamma: w.gamma,
           gravity: env.gravity,
           ...(w.depthLimited && tmaDepth !== undefined ? { tmaDepth } : {}),
+          ...(w.swell ? { swell: true } : {}),
         });
         spectral.push({
           id: w.id,

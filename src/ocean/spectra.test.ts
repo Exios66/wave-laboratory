@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { simpson } from '../core/mathUtil';
-import { capWindSeaHeight, HS_MAX, makeSpectrum, windSeaParameters, zerothMoment } from './spectra';
+import {
+  capWindSeaHeight,
+  HS_MAX,
+  makeSpectrum,
+  swellTaper,
+  windSeaParameters,
+  zerothMoment,
+} from './spectra';
 import { cos2s, donelanBanner, donelanBannerBeta } from './spreading';
 
 const g = 9.80665;
@@ -176,5 +183,37 @@ describe('wind-sea growth across wind and fetch', () => {
     const big = capWindSeaHeight(38, 20);
     expect(big.hs).toBeLessThan(20);
     expect(big.tp).toBe(20);
+  });
+});
+
+describe('swell', () => {
+  const wp = (2 * Math.PI) / 12;
+  const opts = { shape: 'jonswap' as const, hs: 3, tp: 12, gamma: 3.3, gravity: g };
+
+  it('tapers from full strength at 1.5 ωp to nothing at 2.5 ωp', () => {
+    expect(swellTaper(1.5 * wp, wp)).toBe(1);
+    expect(swellTaper(wp, wp)).toBe(1);
+    expect(swellTaper(2.5 * wp, wp)).toBe(0);
+    expect(swellTaper(4 * wp, wp)).toBe(0);
+    let prev = 1;
+    for (let r = 1.5; r <= 2.5; r += 0.01) {
+      const v = swellTaper(r * wp, wp);
+      expect(v).toBeLessThanOrEqual(prev + 1e-12);
+      prev = v;
+    }
+  });
+
+  it('has no short waves, and keeps its height', () => {
+    const swell = makeSpectrum({ ...opts, swell: true });
+    expect(swell.density(3 * wp)).toBe(0);
+    const hs = 4 * Math.sqrt(zerothMoment(swell.density, swell.omegaPeak));
+    expect(Math.abs(hs / 3 - 1)).toBeLessThan(0.005);
+  });
+
+  it('leaves a sea that is not a swell exactly as it was', () => {
+    const plain = makeSpectrum(opts);
+    const notSwell = makeSpectrum({ ...opts, swell: false });
+    for (const r of [0.8, 1, 1.6, 2, 3]) expect(notSwell.density(r * wp)).toBe(plain.density(r * wp));
+    expect(plain.density(3 * wp)).toBeGreaterThan(0);
   });
 });

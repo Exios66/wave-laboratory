@@ -52,6 +52,26 @@ export interface ShapeOptions {
   gravity: number;
   /** Apply TMA depth limitation with this depth (undefined = deep water). */
   tmaDepth?: number;
+  /** A travelled swell: taper away its wind-sea tail ({@link swellTaper}). */
+  swell?: boolean;
+}
+
+/** A swell keeps its full spectrum up to this multiple of the peak frequency… */
+export const SWELL_TAPER_START = 1.5;
+/** …and has nothing left above this one. */
+export const SWELL_TAPER_END = 2.5;
+
+/**
+ * Share of the spectrum a swell keeps at frequency `omega` [rad/s]: 1 up to 1.5 ω_p, falling on
+ * a raised cosine to 0 at 2.5 ω_p. A swell that has travelled from a distant storm has lost the
+ * short waves its wind once raised.
+ */
+export function swellTaper(omega: number, omegaPeak: number): number {
+  const r = omega / omegaPeak;
+  if (r <= SWELL_TAPER_START) return 1;
+  if (r >= SWELL_TAPER_END) return 0;
+  const t = (r - SWELL_TAPER_START) / (SWELL_TAPER_END - SWELL_TAPER_START);
+  return 0.5 * (1 + Math.cos(Math.PI * t));
 }
 
 /**
@@ -63,9 +83,11 @@ export function makeSpectrum(opts: ShapeOptions): FrequencySpectrum {
   const g = opts.gravity;
   const gamma = opts.shape === 'jonswap' ? opts.gamma : 1;
   const depth = opts.tmaDepth;
+  const swell = opts.swell === true;
   const raw = (w: number): number =>
     jonswapShape(w, omegaPeak, gamma, g) *
-    (depth !== undefined ? kitaigorodskiiFactor(w, depth, g) : 1);
+    (depth !== undefined ? kitaigorodskiiFactor(w, depth, g) : 1) *
+    (swell ? swellTaper(w, omegaPeak) : 1);
   const m0 = zerothMoment(raw, omegaPeak);
   const alpha = m0 > 0 ? (opts.hs * opts.hs) / 16 / m0 : 0;
   return { density: (w) => alpha * raw(w), omegaPeak, hs: opts.hs };

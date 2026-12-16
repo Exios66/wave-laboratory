@@ -16,6 +16,27 @@ describe('experiment schema', () => {
     expect(r.ok && r.experiment).toEqual(exp);
   });
 
+  it('older files whose spectrum seas have no swell flag parse as wind seas, keeping the flag when set', () => {
+    const exp = presetExperiment('moderate-sea');
+    const old = {
+      ...exp,
+      waves: exp.waves.map((w) => {
+        if (w.kind !== 'spectrum') return w;
+        const { swell: _drop, ...rest } = w as typeof w & { swell?: boolean };
+        return rest;
+      }),
+    };
+    const r = parseExperiment(old);
+    const sea = r.ok ? r.experiment.waves.find((w) => w.kind === 'spectrum') : undefined;
+    expect(sea && sea.kind === 'spectrum' && sea.swell).toBe(false);
+    const flagged = parseExperiment({
+      ...old,
+      waves: old.waves.map((w) => (w.kind === 'spectrum' ? { ...w, swell: true } : w)),
+    });
+    const kept = flagged.ok ? flagged.experiment.waves.find((w) => w.kind === 'spectrum') : undefined;
+    expect(kept && kept.kind === 'spectrum' && kept.swell).toBe(true);
+  });
+
   it('older files without the damage setting parse with damage on', () => {
     const { damage, ...old } = presetExperiment();
     expect(damage).toBe(true);

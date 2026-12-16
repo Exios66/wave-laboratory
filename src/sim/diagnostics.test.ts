@@ -31,6 +31,7 @@ const spectrum = (hs: number, tp: number): WaveSystem => ({
   gamma: 3.3,
   directionDeg: 0,
   depthLimited: true,
+  swell: false,
   spreading: { model: 'mitsuyasu', s: 10 },
   seed: 1,
 });
