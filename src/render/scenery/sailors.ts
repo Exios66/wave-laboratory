@@ -1647,7 +1647,7 @@ export class SailorLayer implements SceneryLayer {
     } else if ((r -= wLook) < 0) {
       s.mode = Mode.Look;
       s.timer = 1.8 + 2.5 * Math.random();
-    } else if ((r -= wIdle) < 0) {
+    } else if (r < wIdle) {
       s.mode = Mode.Idle;
       s.timer = 1.2 + 3 * Math.random();
     } else {

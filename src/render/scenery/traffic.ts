@@ -394,7 +394,7 @@ export function evaluateTrafficShip(
   let x: number;
   let y: number;
   let heading: number;
-  let turnRate = 0;
+  let turnRate: number;
 
   if (spec.pattern === 'orbit') {
     const r = Math.max(40, spec.span);
