@@ -6,6 +6,8 @@
  * than grey; and sunlit shallows turn turquoise.
  */
 
+import type { OceanQuality } from '../../schema/experiment';
+
 export interface VividGrade {
   /** Per-channel gain on near objects, ≥ 1 (the white balance), red, green, blue. */
   gain: [number, number, number];
@@ -72,6 +74,17 @@ export function vividGrade(
     shallowMix: 0.35 * Math.exp(-d / 12) * clamp(daylight, 0, 1),
     glow,
   };
+}
+
+/** The heightened grade on High and Ultra; null on Low and Medium, which keep the base grade. */
+export function vividGradeFor(
+  quality: OceanQuality,
+  kd: readonly [number, number, number],
+  depth: number,
+  daylight: number,
+  glow: number,
+): VividGrade | null {
+  return quality === 'high' || quality === 'ultra' ? vividGrade(kd, depth, daylight, glow) : null;
 }
 
 // --- Sand, shallows and kelp (Task 5) -------------------------------------------------------

@@ -12,6 +12,7 @@ import {
   shallowCaustic,
   sunlitLevel,
   vividGrade,
+  vividGradeFor,
 } from './reefLook';
 import RENDERER_SOURCE from '../LabRenderer.ts?raw';
 import { mulberry32 } from '../../core/rng';
@@ -252,10 +253,24 @@ describe('sunlitLevel', () => {
   });
 
   it('is what the renderer grades the water with, not the light level and its moonlight floor', () => {
-    const call = /vividGrade\(\s*optics\.attenuation,\s*this\.stats\.cameraDepth,\s*([\w.]+),/.exec(
-      RENDERER_SOURCE,
-    );
+    const call =
+      /vividGradeFor\(\s*this\.quality,\s*optics\.attenuation,\s*this\.stats\.cameraDepth,\s*([\w.]+),/.exec(
+        RENDERER_SOURCE,
+      );
     expect(call?.[1]).toBe('this.sunlit');
     expect(RENDERER_SOURCE).toMatch(/this\.sunlit = sunlitLevel\(/);
+  });
+});
+
+describe('vividGradeFor', () => {
+  it('grades the water on High and Ultra only; Low and Medium keep the base grade', () => {
+    for (const q of ['low', 'medium'] as const)
+      expect(vividGradeFor(q, OCEANIC, 6, 1, 1), q).toBeNull();
+    for (const q of ['high', 'ultra'] as const)
+      expect(vividGradeFor(q, OCEANIC, 6, 1, 1), q).toEqual(vividGrade(OCEANIC, 6, 1, 1));
+  });
+
+  it('is what the renderer grades the water with', () => {
+    expect(RENDERER_SOURCE).toMatch(/vivid: vividGradeFor\(\s*this\.quality,/);
   });
 });
