@@ -16,6 +16,8 @@ export interface MeteorInput {
   /** Clock hour (0–24), for the rate. */
   hours: number;
   sunElevationDeg: number;
+  /** Star visibility 0–1 (the sky's uStars): no meteor crosses a sky that shows no stars. */
+  stars: number;
   /** Cloud cover 0–1. */
   cloud: number;
   /** Visibility [km]. */
@@ -139,7 +141,7 @@ export class MeteorLayer {
   update(input: MeteorInput): void {
     this.warming = false;
     this.object.visible = false;
-    if (input.tier === 'lite') return;
+    if (input.tier === 'lite' || !(input.stars > 0)) return;
     const allowed = meteorsAllowed(input.sunElevationDeg, input.cloud, input.visibilityKm);
     if (allowed <= 0) return;
     // Each slot is judged at the hour it was first seen: a clock change mid-flight (the rate

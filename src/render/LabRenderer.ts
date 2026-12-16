@@ -1321,6 +1321,8 @@ export class LabRenderer implements LabRendererApi {
       wallT: this.wallT,
       hours: this.lightState?.timeOfDay ?? 12,
       sunElevationDeg: THREE.MathUtils.radToDeg(Math.asin(Math.min(1, Math.max(-1, sunY)))),
+      // A fixed sun draws a starless sky even below the horizon: no meteors on it.
+      stars: this.lightState?.stars ?? 0,
       cloud,
       visibilityKm: visibility / 1000,
       tier,
