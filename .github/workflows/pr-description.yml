@@ -12,14 +12,18 @@ permissions:
 
 jobs:
   description:
+    # Dependabot writes its own description (release notes, no screenshots), so its pull requests
+    # skip this check; a skipped job still satisfies a required check. The Check workflow still
+    # runs the full test suite on them.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: scripts
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Check the description
         # The body travels as an environment variable, never spliced into the script.
         env:

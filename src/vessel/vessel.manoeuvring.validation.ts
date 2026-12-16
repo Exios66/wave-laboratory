@@ -46,7 +46,6 @@ describe('propulsion and steering', () => {
       run(v, 5);
       v.command({ headingDeg: 120 });
       let overshoot = 0;
-      let settled = Infinity;
       let lastOutside = 0;
       const window = 300 * Math.sqrt(def.length / 120);
       run(v, window, (t) => {
@@ -54,7 +53,7 @@ describe('propulsion and steering', () => {
         overshoot = Math.max(overshoot, hdg - 120);
         if (Math.abs(hdg - 120) > 2) lastOutside = t;
       });
-      settled = lastOutside;
+      const settled = lastOutside;
       const tm = v.telemetry();
       report(
         type,
