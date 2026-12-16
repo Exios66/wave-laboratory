@@ -110,6 +110,57 @@ export class CoastField {
     this.openTile = { factors, aux };
   }
 
+  /** The bands the field was baked for. */
+  get bands(): readonly CoastBand[] {
+    return this.o.bands;
+  }
+
+  /** Every band's height factor at world (x, y) into `out[0…3]`, one bilinear read. */
+  factorsAt(x: number, y: number, out: Float64Array): void {
+    const fx = x / COAST_CELL - 0.5;
+    const fy = y / COAST_CELL - 0.5;
+    const gx = Math.floor(fx);
+    const gy = Math.floor(fy);
+    const tx = fx - gx;
+    const ty = fy - gy;
+    const t00 = this.cellOf(gx, gy);
+    const c00 = this.cell;
+    const t10 = tx > 0 ? this.cellOf(gx + 1, gy) : t00;
+    const c10 = tx > 0 ? this.cell : c00;
+    const t01 = ty > 0 ? this.cellOf(gx, gy + 1) : t00;
+    const c01 = ty > 0 ? this.cell : c00;
+    const both = tx > 0 && ty > 0;
+    const t11 = both ? this.cellOf(gx + 1, gy + 1) : ty > 0 ? t01 : t10;
+    const c11 = both ? this.cell : ty > 0 ? c01 : c10;
+    for (let b = 0; b < COAST_BANDS; b++) {
+      const v00 = t00.factors[c00 * COAST_BANDS + b]!;
+      const v10 = t10.factors[c10 * COAST_BANDS + b]!;
+      const v01 = t01.factors[c01 * COAST_BANDS + b]!;
+      const v11 = t11.factors[c11 * COAST_BANDS + b]!;
+      const top = v00 + (v10 - v00) * tx;
+      const bot = v01 + (v11 - v01) * tx;
+      out[b] = top + (bot - top) * ty;
+    }
+  }
+
+  /** The cell index within the tile `cellOf` last returned. */
+  private cell = 0;
+  private lastKey = Number.NaN;
+  private lastTile: CoastTile | null = null;
+
+  /** The tile holding global cell (gx, gy); its index in the tile goes to `cell`. */
+  private cellOf(gx: number, gy: number): CoastTile {
+    const i = Math.floor(gx / PER);
+    const j = Math.floor(gy / PER);
+    this.cell = (gy - j * PER) * PER + (gx - i * PER);
+    const k = key(i, j);
+    if (k === this.lastKey) return this.lastTile!;
+    const t = this.tile(i, j);
+    this.lastKey = k;
+    this.lastTile = t;
+    return t;
+  }
+
   /** Height factor of band `band` at world (x, y), bilinear between cell centres. */
   factor(x: number, y: number, band: number): number {
     return this.sample(x, y, (t, c) => t.factors[c * COAST_BANDS + band]!);

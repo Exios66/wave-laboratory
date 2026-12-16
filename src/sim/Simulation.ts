@@ -6,7 +6,9 @@
 import { FixedStepClock } from '../core/clock';
 import { compassFrom } from '../core/mathUtil';
 import { buildGpuOceanData, type GpuOceanData } from '../ocean/gpuData';
+import { coastFieldFor } from '../ocean/coast/coastField';
 import { OceanField } from '../ocean/oceanField';
+import { deepestDraft } from '../render/underwater/seafloor';
 import type { Experiment, OceanQuality, VesselConfig } from '../schema/experiment';
 import type {
   DamageCause,
@@ -87,6 +89,13 @@ export class Simulation {
       this.vessels.push(
         options.createVessel(v, this.field, this.weather, { damage: experiment.damage }),
       );
+    // The coast is in place before the first step, so every hull and gauge feels it from t = 0.
+    const coast = experiment.environment.coast;
+    if (coast.kind !== 'none') {
+      const { bands, hsOpen } = this.field.openSeaBands();
+      const draft = deepestDraft(this.vessels.map((v) => v.definition.draft));
+      this.field.setCoast(coastFieldFor(coast, experiment.environment, bands, hsOpen, draft));
+    }
     this.field.prepare(0);
     this.recordIfDue();
   }

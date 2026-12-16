@@ -4,6 +4,8 @@ import { buildCascadeSpectrum, cascadeSpecs, CASCADE_SIZES } from './cascades';
 import { pressureAttenuation, stokesSecondAmplitude, wavenumberOf } from './dispersion';
 import { OceanField } from './oceanField';
 import { resolveSea } from './systems';
+import { CoastField, coastFieldFor } from './coast/coastField';
+import { islandsNear } from '../world/islandLayout';
 
 describe('cascades', () => {
   it('cover disjoint, contiguous wavenumber bands', () => {
@@ -195,5 +197,69 @@ describe('OceanField.column', () => {
       expect(p.u).toBeCloseTo(col.u[j]!, 9);
       expect(p.w).toBeCloseTo(col.w[j]!, 9);
     }
+  });
+});
+
+describe('the sea near a coast', () => {
+  const gale = () => [jonswap(5.55, 9.7, { directionDeg: 225 })];
+  const e = env({ windSpeed: 20 });
+  const points = Array.from({ length: 20 }, (_, i) => [37 * i - 300, 53 * ((i * 7) % 20) - 400]);
+
+  it('is bit-equal to the open sea where the coast changes nothing', () => {
+    const open = new OceanField(gale(), e);
+    const same = new OceanField(gale(), e);
+    const { bands, hsOpen } = same.openSeaBands();
+    same.setCoast(
+      new CoastField({
+        depthAt: () => e.depth,
+        envDepth: e.depth,
+        g: e.gravity,
+        bands,
+        hsOpen,
+        wind: 20,
+      }),
+    );
+    const zetas = [-0.5, -3, -9];
+    for (const t of [0, 3.3, 7.05]) {
+      for (const [x, y] of points) {
+        expect(same.surface(x!, y!, t)).toEqual(open.surface(x!, y!, t));
+        expect(same.fluid(x!, y!, -2, t)).toEqual(open.fluid(x!, y!, -2, t));
+        const col = () => ({
+          eta: 0,
+          slopeX: 0,
+          slopeY: 0,
+          etaT: 0,
+          head: new Float64Array(3),
+          u: new Float64Array(3),
+          v: new Float64Array(3),
+          w: new Float64Array(3),
+        });
+        expect(same.column(x!, y!, t, zetas, col())).toEqual(open.column(x!, y!, t, zetas, col()));
+      }
+    }
+  });
+
+  it('is calmer in the home reef’s lagoon than in the open sea', () => {
+    const f = new OceanField(gale(), e, { snapshotInterval: 1 });
+    const { bands, hsOpen } = f.openSeaBands();
+    f.setCoast(coastFieldFor({ kind: 'homeReef', version: 1 }, e, bands, hsOpen, 7));
+    let lagoon = 0;
+    let open = 0;
+    for (let t = 0; t < 300; t += 1) {
+      lagoon += f.surface(0, 0, t).eta ** 2;
+      open += f.surface(3000, 3000, t).eta ** 2;
+    }
+    expect(lagoon).toBeLessThan(0.8 * open);
+    expect(f.seabedDepth(0, 0)).toBeGreaterThanOrEqual(21);
+    expect(f.seabedDepth(3000, 3000)).toBe(e.depth);
+  });
+
+  it('is flat on an island', () => {
+    const f = new OceanField(gale(), e);
+    const { bands, hsOpen } = f.openSeaBands();
+    f.setCoast(coastFieldFor({ kind: 'islands', version: 1 }, e, bands, hsOpen, 7));
+    const first = islandsNear(0, 0, 6000)[0]!;
+    for (const t of [0, 2.5, 9]) expect(f.surface(first.x, first.y, t).eta).toBe(0);
+    expect(f.seabedDepth(first.x, first.y)).toBe(0);
   });
 });

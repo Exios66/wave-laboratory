@@ -4,6 +4,7 @@ import { presetExperiment } from '../schema/presets';
 import type { VesselDefinition, VesselTelemetry } from '../vessel/api';
 import { Recorder } from './recorder';
 import { Simulation, type SimVessel } from './Simulation';
+import { islandsNear } from '../world/islandLayout';
 
 function stubVessel(id: string): SimVessel & { steps: number } {
   const def = { type: 'box-barge', displayName: 'Stub' } as unknown as VesselDefinition;
@@ -211,4 +212,44 @@ describe('collision damage contact propagation', () => {
         );
     },
   );
+});
+
+describe('Simulation on a coast', () => {
+  const stub = { createVessel: (c: { id: string }) => stubVessel(c.id) };
+  function withCoast(
+    kind: 'none' | 'homeReef' | 'islands',
+    probes: { id: string; x: number; y: number }[] = [],
+  ) {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.environment.coast = { kind, version: 1 };
+    e.probes = probes.map((p) => ({ ...p, name: p.id }) as (typeof e.probes)[number]);
+    return new Simulation(e, stub);
+  }
+
+  it('builds no coast for the open sea', () => {
+    expect(withCoast('none').field.coast).toBeNull();
+  });
+
+  it('feels the home reef from the first step', () => {
+    const reef = withCoast('homeReef');
+    const open = withCoast('none');
+    expect(reef.field.coastBands).not.toBeNull();
+    expect(reef.field.surface(0, 0, 0).eta).not.toBe(open.field.surface(0, 0, 0).eta);
+    expect(reef.field.seabedDepth(0, 0)).toBeGreaterThanOrEqual(21);
+  });
+
+  it('shelters a gauge far from the start in an island’s lee', () => {
+    const far = islandsNear(0, 0, 9000).find((i) => Math.hypot(i.x, i.y) > 5000 && i.radius > 40)!;
+    const e = presetExperiment('moderate-sea');
+    const sea = e.waves.find((w) => w.enabled)!;
+    // Downwave: the sea comes from `directionDeg`, so it travels toward the opposite bearing.
+    const to = ((('directionDeg' in sea ? sea.directionDeg : 270) + 180) * Math.PI) / 180;
+    const r = far.radius * 1.5;
+    const probe = { id: 'lee', x: far.x + r * Math.sin(to), y: far.y + r * Math.cos(to) };
+    const islands = withCoast('islands', [probe]);
+    const open = withCoast('none', [probe]);
+    islands.step(10);
+    open.step(10);
+    expect(islands.probeReadings()[0]!.eta).not.toBe(open.probeReadings()[0]!.eta);
+  });
 });
