@@ -9,9 +9,9 @@
  * Shader uniforms added here (shared by the sky dome and the ocean, all 0 = plain daytime):
  *   uNight   0 day … 1 night (night sky gradient, moonlight floor, moon, moon glint)
  *   uDusk    0 … 1 golden-hour tint around sunrise and sunset
- *   uStars   0 … 1 star visibility (sky dome only)
+ *   uStars   0 … 1 star visibility (the sky dome, and the ocean's view of the sky from below)
  *   uMoonDir unit vector toward the moon, Three.js axes
- * and, on the sky dome only, the turning star frame for the stars and the Milky Way:
+ * and, on the sky dome and the ocean, the turning star frame for the stars and the Milky Way:
  *   uCelestial  sky direction → star frame (see celestial.ts)
  *   uGalPole, uGalCentre  the galactic plane's normal and core, star frame
  */

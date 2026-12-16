@@ -394,10 +394,10 @@ function oceanTextureType(caps: CapabilityDecision): THREE.TextureDataType {
 
 const QUALITY_ORDER: readonly OceanQuality[] = ['low', 'medium', 'high', 'ultra'];
 
-/** Underwater camera: eye depth [m] and limits, how far it floats from the vessel, gaze. */
 /** Seed of the glow-night draw (one per night). */
 const GLOW_NIGHT_SEED = 0x6106;
 
+/** Underwater camera: eye depth [m] and limits, how far it floats from the vessel, gaze. */
 const UNDERWATER_VIEW = {
   depth: 4,
   minDepth: 1.5,

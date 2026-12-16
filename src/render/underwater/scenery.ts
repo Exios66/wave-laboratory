@@ -52,13 +52,7 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
-import {
-  buildLifeGeometry,
-  LIFE_CAP,
-  LIFE_GLSL,
-  LIFE_RANGE,
-  seabedLifeNear,
-} from './seabedLife';
+import { buildLifeGeometry, LIFE_CAP, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
@@ -543,7 +537,6 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.plantMesh.count;
   }
 
-  /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
   /** Specks of marine snow and plankton drawn this frame. */
   get speckCount(): number {
     return this.particleCountNow;
@@ -569,6 +562,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.lifeGlowUniform.value;
   }
 
+  /** Seabed life pieces (creatures and reef) drawn this frame (0 when surfaced, off the full tier or in blue water). */
   get lifeCount(): number {
     return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
   }

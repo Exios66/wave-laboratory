@@ -524,7 +524,6 @@ export class MarineLifeLayer implements SceneryLayer {
     }
   }
 
-  /** Dispose the meshes, materials and geometries and remove the meshes from the group. */
   /**
    * The four schools nearest the camera (Three.js world, nearest first; unused slots far away):
    * where fish stir a glow night's bloom to flare (uwParticles `uFlarePts`).
@@ -546,6 +545,7 @@ export class MarineLifeLayer implements SceneryLayer {
     return Math.min(4, filled + 1);
   }
 
+  /** Dispose the meshes, materials and geometries and remove the meshes from the group. */
   dispose(): void {
     for (const m of this.meshes) {
       m.mesh.dispose();
