@@ -16,6 +16,7 @@ const glf = (v: number): string => v.toFixed(4);
  */
 
 import { BREAKING_JACOBIAN } from '../../ocean/overlays';
+import { RIPPLE_ROUGHNESS_GLSL, SUBGRID_SLOPE_VARIANCE_GLSL } from './calmWater';
 
 export const FFT_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -1326,7 +1327,7 @@ void main() {
   vec2 world = label + uDrift;
   float gust = uGustCount > 0.5 ? gustAt(world) : 0.0;
   float squall = squallAt(world);
-  float rough = clamp(0.35 + uWind * 0.05, 0.2, 2.5) * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
+  float rough = ${RIPPLE_ROUGHNESS_GLSL} * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
 
   // Close-range ripples: two octaves of the tileable slope texture, aligned with and drifting
   // down the wind. Their mip chains low-pass them with distance; what is filtered away turns
@@ -1374,7 +1375,7 @@ void main() {
 
   // Slope variance the pixel does not resolve [-]: the filtered-away part of every cascade,
   // all of the cascades this quality level skips, the filtered ripples and a capillary floor.
-  float mss = 0.002 + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
+  float mss = ${SUBGRID_SLOPE_VARIANCE_GLSL} + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
   float sizes[4] = float[4](uSize0, uSize1, uSize2, uSize3);
   for (int i = 0; i < 4; i++) {
     if (float(i) + 0.5 > uCount) break;
