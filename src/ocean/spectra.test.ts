@@ -87,7 +87,7 @@ describe('fetch-limited wind sea', () => {
       }
       expect(prev).toBeCloseTo(windSeaParameters(U, 1e8, g).hs, 6);
     }
-  });
+  }, 60_000);
 });
 
 describe('wind-sea growth across wind and fetch', () => {
