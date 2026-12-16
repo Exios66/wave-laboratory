@@ -106,7 +106,7 @@ export class RainCurtainLayer {
   private readonly geometry: THREE.PlaneGeometry;
   private readonly material: THREE.ShaderMaterial;
   private readonly mesh: THREE.InstancedMesh;
-  /** Per-curtain opacity: 1 for the storm's curtains, the bow's strength for the bow's two. */
+  /** Per-curtain opacity: 1 for the storm's curtains, the bow's strength for the bow's one. */
   private readonly fade: THREE.InstancedBufferAttribute;
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpQ = new THREE.Quaternion();

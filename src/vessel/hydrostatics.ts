@@ -322,7 +322,6 @@ export function vanishingStabilityAngle(
   heelsDeg: readonly number[],
   gz: readonly number[],
 ): number {
-  let avs = 0;
   let positive = false;
   for (let i = 1; i < gz.length; i++) {
     const a = gz[i - 1]!;
@@ -331,8 +330,7 @@ export function vanishingStabilityAngle(
     if (positive && a > 0 && b <= 0) {
       const h0 = heelsDeg[i - 1]!;
       const h1 = heelsDeg[i]!;
-      avs = h0 + ((h1 - h0) * a) / (a - b);
-      return avs;
+      return h0 + ((h1 - h0) * a) / (a - b);
     }
   }
   return positive ? heelsDeg[heelsDeg.length - 1]! : 0;

@@ -1,0 +1,29 @@
+name: Check
+
+# Runs the same check as `pnpm run check` locally: formatting, lint, types, unit tests, the
+# production build, the bundle budget and the model budget.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # version from "packageManager" in package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # the oldest Node in "engines"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
