@@ -79,10 +79,12 @@ The rest of this document builds option 1.
   are pinned by tests that hash a grid of `floorDepthAt` values, and the coast setting carries a
   `version` (1), so a later seabed change can keep old files reproducible.
 - **Field granularity (Q7):** one height factor per cell for each FFT cascade, at that cascade's
-  representative period, plus one per analytic component at its own period and direction.
-- **Lee reach (Q8):** the field covers each coast out to 2 km downwave (beyond that the
-  diffraction shadow is within 5% of the open sea) and 600 m elsewhere, at 4 m cells near the
-  coast and coarser beyond.
+  energy-weighted period and direction. An analytic wave takes the factor of the cascade band
+  nearest its period, which keeps the field to two textures; a crossing swell is sheltered as its
+  band's mean direction is (revised in the plan from one factor per analytic wave).
+- **Lee reach (Q8):** the field covers each coast out to 2 km downwave and 600 m elsewhere, at
+  8 m cells. A diffraction shadow fills in only as 1/√distance, so the shelter is tapered to
+  nothing between 1.5 and 2 km rather than left to end abruptly.
 
 ## Goals
 
