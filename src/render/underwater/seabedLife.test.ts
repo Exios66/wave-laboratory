@@ -4,6 +4,7 @@ import {
   buildLifeGeometry,
   CRAB_HOVER,
   crabOffset,
+  drawnFloorDepth,
   LIFE_CAP,
   LIFE_CELL,
   LIFE_CODE,
@@ -514,6 +515,27 @@ describe('crabs on a slope', () => {
         worst = Math.max(worst, Math.abs(slope * ox * reach));
       }
       expect(worst, `slope ${slope}`).toBeLessThanOrEqual(CRAB_HOVER + 1e-6);
+    }
+  });
+
+  it('keeps within a few centimetres of the floor as drawn, across a facet edge it scuttles over', () => {
+    // Flat where the crab stands, then 1:2 deeper past the grid line at x = 15: both slope
+    // samples 0.75 m either side of the crab read flat, but its 1.5 m scuttle reaches the slope.
+    const depthAt = (x: number) => 20 + 0.5 * Math.max(0, x - 3 * SEABED_STEP);
+    for (const x of [13.6, 13.9, 14.3]) {
+      const at: LifeSpec = { ...crab, x };
+      const geo = buildLifeGeometry([at], depthAt, new LifeShapeCache());
+      const a = geo.getAttribute('aAnim') as THREE.BufferAttribute;
+      const reach = (a.getX(0) - LIFE_CODE.crab) / 0.9;
+      geo.dispose();
+      const home = drawnFloorDepth(at.x, at.y, depthAt);
+      let worst = 0;
+      for (let t = 0; t < 600; t += 0.25) {
+        const [ox, oz] = crabOffset(at.phase, t);
+        const off = drawnFloorDepth(at.x + ox * reach, at.y - oz * reach, depthAt) - home;
+        worst = Math.max(worst, Math.abs(off));
+      }
+      expect(worst, `crab at x ${x}`).toBeLessThanOrEqual(CRAB_HOVER + 1e-6);
     }
   });
 

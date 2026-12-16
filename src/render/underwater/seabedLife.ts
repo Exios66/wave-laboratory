@@ -213,8 +213,34 @@ const CRAB_MOVE = 0.35;
 const CRAB_REACH = 1.5;
 /** How far a scuttling crab may stray above or below a sloping floor [m]. */
 export const CRAB_HOVER = 0.03;
-/** Half the span [m] over which the floor's slope under a crab is measured. */
-const CRAB_SLOPE_SPAN = 0.75;
+/** Directions and distances (shares of {@link CRAB_REACH}) at which the floor around a crab is read. */
+const CRAB_PROBE_DIRS = 16;
+const CRAB_PROBE_RADII = [0.05, 0.2, 0.4, 0.6, 0.8, 1];
+
+/**
+ * The steepest rise or fall (rise over run) from a crab's home to the floor as drawn anywhere it
+ * might scuttle: read along each direction out to its full reach, so a facet edge it would cross
+ * counts, not only the slope of the facet it stands on.
+ */
+export function crabFloorSlope(
+  x: number,
+  y: number,
+  depthAt: (x: number, y: number) => number,
+): number {
+  const home = drawnFloorDepth(x, y, depthAt);
+  let steepest = 0;
+  for (let i = 0; i < CRAB_PROBE_DIRS; i++) {
+    const a = (2 * Math.PI * i) / CRAB_PROBE_DIRS;
+    const dx = Math.cos(a);
+    const dy = Math.sin(a);
+    for (const k of CRAB_PROBE_RADII) {
+      const r = k * CRAB_REACH;
+      const rise = Math.abs(drawnFloorDepth(x + dx * r, y + dy * r, depthAt) - home) / r;
+      if (!(rise <= steepest)) steepest = rise;
+    }
+  }
+  return steepest;
+}
 
 /**
  * The share of {@link CRAB_REACH} a crab scuttles on a floor of this slope (rise over run): all
@@ -982,18 +1008,7 @@ export function buildLifeGeometry(
     const lit = glowOf(spec.kind, spec.phase);
     // Crabs carry their reach in the sway weight's place: shorter on a slope (see crabReach).
     let reach = 0;
-    if (spec.kind === 'crab') {
-      const h = CRAB_SLOPE_SPAN;
-      const gx =
-        (drawnFloorDepth(spec.x + h, spec.y, depthAt) -
-          drawnFloorDepth(spec.x - h, spec.y, depthAt)) /
-        (2 * h);
-      const gy =
-        (drawnFloorDepth(spec.x, spec.y + h, depthAt) -
-          drawnFloorDepth(spec.x, spec.y - h, depthAt)) /
-        (2 * h);
-      reach = crabReach(Math.hypot(gx, gy));
-    }
+    if (spec.kind === 'crab') reach = crabReach(crabFloorSlope(spec.x, spec.y, depthAt));
     col.set(shape.col, v * 3);
     const n = shape.pos.length / 3;
     for (let j = 0; j < n; j++, v++) {
