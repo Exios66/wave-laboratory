@@ -3,7 +3,7 @@ import { micheLimit } from '../ocean/dispersion';
 import { resolveSea } from '../ocean/systems';
 import type { WaveSystem } from '../schema/experiment';
 import { presetExperiment } from '../schema/presets';
-import { env } from '../test/fixtures';
+import { env, jonswap } from '../test/fixtures';
 import { seaDiagnostics } from './diagnostics';
 
 const focused = (crestHeight: number, tp: number): WaveSystem => ({
@@ -72,5 +72,16 @@ describe('focused-group model validity', () => {
     const d = seaDiagnostics(sea, 6);
     expect(d.warnings.some((w) => /Hs/.test(w))).toBe(true);
     expect(d.warnings.some((w) => /Miche|breaking/.test(w))).toBe(false);
+  });
+});
+
+describe('long swells in the inspector', () => {
+  it('lists a long swell once, as its system, not as its analytic components', () => {
+    const swell = jonswap(3, 20, { id: 'swell', swell: true });
+    const diag = seaDiagnostics(resolveSea([swell], env()), 3);
+    expect(diag.systems.map((s) => s.id)).toEqual(['swell']);
+    expect(diag.systems[0]?.hs).toBe(3);
+    expect(diag.systems[0]?.tp).toBe(20);
+    expect(diag.systems[0]?.note).toMatch(/analytic waves/);
   });
 });

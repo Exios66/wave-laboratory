@@ -13,7 +13,7 @@ export function seaDiagnostics(
   const depth = disp.depth;
   const systems: SeaDiagnostics['systems'] = [];
 
-  for (const s of sea.spectral) {
+  for (const s of [...sea.spectral, ...sea.longSwells]) {
     const kp = wavenumberOf(s.spectrum.omegaPeak, disp);
     const wavelength = (2 * Math.PI) / kp;
     systems.push({
@@ -72,7 +72,7 @@ export function seaDiagnostics(
     checkShallow(f.id, 2 * f.crestHeight, f.wavelength, kp);
   }
   for (const r of sea.regular) {
-    if (r.group) continue;
+    if (r.group || r.swellOf) continue;
     const wavelength = (2 * Math.PI) / r.k;
     systems.push({ id: r.id, hs: 2 * r.amplitude, tp: (2 * Math.PI) / r.omega, wavelength });
     const steep = (2 * r.amplitude) / wavelength;

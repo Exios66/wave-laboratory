@@ -94,3 +94,24 @@ describe('V4 — wind-sea growth', () => {
     }
   });
 });
+
+describe('V5 — a long swell drawn as analytic waves', () => {
+  it('a Tp 20 s, Hs 3 m swell reads Hs within 5% at a gauge over 30 minutes', () => {
+    const f = new OceanField(
+      [jonswap(3, 20, { swell: true, seed: 11 })],
+      env({ choppiness: 0 }),
+      { physicsGrid: 64, snapshotInterval: 1 / FS },
+    );
+    const n = 1800 * FS;
+    let sum = 0;
+    let sum2 = 0;
+    for (let i = 0; i < n; i++) {
+      const eta = f.surface(0, 0, i / FS).eta;
+      sum += eta;
+      sum2 += eta * eta;
+    }
+    const mean = sum / n;
+    const hs = 4 * Math.sqrt(sum2 / n - mean * mean);
+    expect(Math.abs(hs / 3 - 1)).toBeLessThan(0.05);
+  });
+});
