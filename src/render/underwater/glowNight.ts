@@ -24,6 +24,20 @@ const smooth = (e0: number, e1: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/**
+ * Day count after the shown clock (0–24 h) moves from `lastHour` to `hour`. The clock runs
+ * forward in small steps, so only a step over midnight (more than 20 h back) starts the next day,
+ * and one more than 20 h forward the day before; setting the clock to another hour of the day
+ * (06:00 to 20:00, say) keeps the day, as running there would.
+ */
+export function countClockDays(day: number, lastHour: number, hour: number): number {
+  if (!Number.isFinite(lastHour) || !Number.isFinite(hour)) return day;
+  const step = hour - lastHour;
+  if (step < -20) return day + 1;
+  if (step > 20) return day - 1;
+  return day;
+}
+
 /** The night a clock time belongs to: nights run noon to noon, night 0 from clock hour 12. */
 export function nightNumber(clockHours: number): number {
   return Math.floor((clockHours - 12) / 24);

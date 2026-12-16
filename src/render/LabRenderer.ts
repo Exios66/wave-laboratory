@@ -74,7 +74,7 @@ import { SurfRingLayer } from './scenery/surfRings';
 import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
 import { spoutGate } from './sky/waterspout';
-import { GlowNightState } from './underwater/glowNight';
+import { countClockDays, GlowNightState } from './underwater/glowNight';
 import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
@@ -2256,10 +2256,7 @@ export class LabRenderer implements LabRendererApi {
   private updateGlowNight(cloud: number, wind: number, squall: number): void {
     const g = this.glowClock;
     const h = this.timeOfDay ?? this.lightState?.timeOfDay ?? 12;
-    if (Number.isFinite(g.last)) {
-      if (h - g.last < -12) g.day++;
-      else if (h - g.last > 12) g.day--;
-    }
+    g.day = countClockDays(g.day, g.last, h);
     g.last = h;
     const clock = g.day * 24 + h;
     if (Math.abs(clock - g.sampledAt) >= 1 / 6) {
