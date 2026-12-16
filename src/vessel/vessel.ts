@@ -80,6 +80,7 @@ import {
   type SailAero,
 } from './sails';
 import { emptyLoad, reefedSet, sailLoad, windageLoad } from './windLoads';
+import { KEEL_STATIONS, keelClearance } from './grounding';
 
 /** Source of the 10 m wind at a point (world frame, air velocity toward). */
 export interface WindProvider {
@@ -171,6 +172,12 @@ export class Vessel {
   /** Health lost to the slam in progress (a breach opens past a threshold). */
   private slamAccum = 0;
   private foundered = false;
+  /** The sea and its seabed: a coast's shallows ground the keel (grounding.ts). */
+  private readonly field: OceanField;
+  /** Aground on a coast's seabed: stopped dead for the rest of the run. */
+  private grounded = false;
+  private readonly keelZ: number[] = KEEL_STATIONS.map(() => 0);
+  private readonly keelSeabed: number[] = KEEL_STATIONS.map(() => 0);
   /** Anchor line at the hawse pipe (see `mooring.ts`). */
   readonly mooring: Mooring;
   private readonly mooringForce: MooringForce = { fx: 0, fy: 0, fz: 0 };
@@ -281,6 +288,7 @@ export class Vessel {
     this.flooding = new FloodingState(buildCompartments(definition, options.compartments), rho, g);
     this.hullVolume = meshVolume(definition.physicsHull).volume;
     this.seaDepth = field.env.depth;
+    this.field = field;
     // Calm-water resistance parameters (the wetted area is the design value; the actual
     // instantaneous wetted area scales the force in `evaluate`).
     this.resistance = {
@@ -695,6 +703,10 @@ export class Vessel {
    */
   step(dt: number, t: number): void {
     if (!(dt > 0)) return;
+    if (this.grounded) {
+      this.holdAground(t + dt);
+      return;
+    }
     const def = this.definition;
     const prop = def.propulsion;
     const s = this.s;
@@ -823,6 +835,12 @@ export class Vessel {
     this.time = t + dt;
     this.slamming = slam;
     this.greenWater = green;
+    // ---- a coast's seabed under the keel (the open sea has none to meet)
+    if (this.field.coast && this.keelInSeabed()) {
+      this.grounded = true;
+      this.holdAground(t + dt);
+      return;
+    }
 
     // ---- point accelerations (kinematic, gravity excluded)
     const bowVz = this.pointVerticalVelocity(def.points.bow);
@@ -893,6 +911,35 @@ export class Vessel {
       this.damage.damage(this.damage.health, 'flooding');
     }
     if (this.foundered) this.settleOnSeabed();
+  }
+
+  /** Whether a keel station is below the seabed under it (grounding.ts). */
+  private keelInSeabed(): boolean {
+    const s = this.s;
+    const R = s.rot;
+    const b = this.bodyBox;
+    for (let i = 0; i < KEEL_STATIONS.length; i++) {
+      const x = b.min.x + KEEL_STATIONS[i]! * (b.max.x - b.min.x);
+      const z = b.min.z;
+      this.keelZ[i] = s.pz + R[6]! * x + R[8]! * z;
+      this.keelSeabed[i] = this.field.seabedDepth(
+        s.px + R[0]! * x + R[2]! * z,
+        s.py + R[3]! * x + R[5]! * z,
+      );
+    }
+    return keelClearance(this.keelZ, this.keelSeabed) < 0;
+  }
+
+  /** Stopped dead on the seabed: no motion, no thrust, nothing happening this step. */
+  private holdAground(time: number): void {
+    const s = this.s;
+    s.u = s.v = s.w = s.p = s.q = s.r = 0;
+    this.time = time;
+    this.thrust = 0;
+    this.slamming = false;
+    this.greenWater = false;
+    this.bowAccel = 0;
+    this.bridgeAccel = 0;
   }
 
   /** Lift a hull penetrating the seabed until its bounds clear it and remove downward velocity. */
@@ -1316,6 +1363,7 @@ export class Vessel {
       slamming: this.slamming,
       greenWater: this.greenWater,
       capsized: this.capsized,
+      grounded: this.grounded,
       windSpeed: Math.hypot(this.windU, this.windV),
       windFromDeg: compassFrom(this.windU, this.windV),
       apparentWind: Math.hypot(this.apparentX, this.apparentY),

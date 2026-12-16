@@ -398,6 +398,8 @@ export interface VesselTelemetry extends VesselKinematics {
   greenWater: boolean;
   /** Heel beyond the angle of vanishing stability or inverted. */
   capsized: boolean;
+  /** Aground on a coast's seabed (the keel met the bottom): stopped dead for the rest of the run. */
+  grounded: boolean;
   /** True wind at the vessel (10 m), speed [m/s] and compass bearing it comes FROM [deg]. */
   windSpeed: number;
   windFromDeg: number;
