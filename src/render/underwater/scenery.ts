@@ -12,12 +12,15 @@
  *  - Light: animated world-space caustics (fragment shader, shared by every material, fading with
  *    depth by the Jerlov K_d), and — through the absorption pass — volumetric god rays and a depth
  *    colour grade;
+ *  - Seabed life: starfish, urchins, sea cucumbers, swaying anemones and scuttling crabs
+ *    (`seabedLife.ts`), one merged mesh on the full tier;
  *  - Marine snow & night bioluminescent plankton: one world-wrapped `Points` draw.
  *
  * Draw calls per tier when submerged (`UNDERWATER_BUDGET`, picked by `underwaterDraws`):
  *  - `lite`: ≤ 1 (seabed; or particles in blue water);
  *  - `mid`:  ≤ 3 (seabed, plants, coral/rock heads; particles in blue water);
- *  - `full`: ≤ 6 (seabed, plants, coral/rock heads, wrecks, particles; no floor layers in blue water).
+ *  - `full`: ≤ 7 (seabed, plants, coral/rock heads, wrecks, seabed life, particles, and the shafts
+ *    drawn by the absorption pass; no floor layers in blue water).
  * Above the surface (`!frame.underwater`), `object.visible = false` → 0 draw calls and no updates.
  */
 import * as THREE from 'three';
@@ -47,6 +50,7 @@ import {
   SEABED_STEP,
 } from './uwGeometry';
 import { sandRipple } from './ripples';
+import { buildLifeGeometry, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
 import {
   createUwUniforms,
   patchUnderwaterMaterial,
@@ -385,6 +389,14 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly seabedMat: THREE.MeshStandardMaterial;
   private readonly plantMat: THREE.MeshStandardMaterial;
   private readonly hardMat: THREE.MeshStandardMaterial;
+  private readonly lifeMat: THREE.MeshStandardMaterial;
+  /** Screen pixels a metre spans 1 m from the camera, for the tentacle fade (huge: no fade). */
+  private readonly lifePxUniform = { value: 1e6 };
+  private readonly lifeMesh: THREE.Mesh;
+  private lifeX = Number.NaN;
+  private lifeY = Number.NaN;
+  private lifeKey = '';
+  private lifeSpecs = 0;
   private readonly plantMesh: THREE.InstancedMesh;
   private readonly hardMesh: THREE.InstancedMesh;
   private readonly wreckMesh: THREE.InstancedMesh;
@@ -439,6 +451,15 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     patchUnderwaterMaterial(this.seabedMat, this.uniforms, { surface: 'seabed' });
     patchUnderwaterMaterial(this.plantMat, this.uniforms, { sway: true, surface: 'plant' });
     patchUnderwaterMaterial(this.hardMat, this.uniforms, { surface: 'hard' });
+    this.lifeMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      flatShading: true,
+      roughness: 0.75,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+    patchUnderwaterMaterial(this.lifeMat, this.uniforms);
+    patchSeabedLife(this.lifeMat, this.lifePxUniform);
 
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
@@ -454,6 +475,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       'wrecks',
       false,
     );
+    this.lifeMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.lifeMat);
+    this.lifeMesh.name = 'underwater-life';
+    this.lifeMesh.frustumCulled = false;
+    this.lifeMesh.visible = false;
+    this.object.add(this.lifeMesh);
     this.object.add(this.particles.points);
   }
 
@@ -482,7 +508,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       this.uniforms.uUwShadow.value = shadow.texture;
       this.uniforms.uUwShadowMatrix.value.copy(shadow.matrix);
     }
-    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) {
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat, this.lifeMat]) {
       setUnderwaterShadow(m, shadow !== null);
     }
     this.particles.setShadow(shadow);
@@ -498,6 +524,11 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return this.plantMesh.count;
   }
 
+  /** Seabed creatures drawn this frame (0 when surfaced, off the full tier or in blue water). */
+  get lifeCount(): number {
+    return this.object.visible && this.lifeMesh.visible ? this.lifeSpecs : 0;
+  }
+
   /** Number of active draw calls in the current frame (0 when surfaced). */
   get activeDrawCalls(): number {
     if (!this.object.visible) return 0;
@@ -505,6 +536,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     for (const m of [this.plantMesh, this.hardMesh, this.wreckMesh]) {
       if (m.visible && m.count > 0) calls++;
     }
+    if (this.lifeMesh.visible && this.lifeSpecs > 0) calls++;
     if (this.particles.points.visible && this.particleCountNow > 0) calls++;
     return calls;
   }
@@ -517,6 +549,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       return;
     }
     this.object.visible = true;
+    // Pixels per metre at 1 m: half the screen height over tan(half the vertical field of view).
+    const proj = frame.camera.projectionMatrix.elements[5]!;
+    const px = 0.5 * (frame.heightPx ?? Number.NaN) * proj;
+    this.lifePxUniform.value = Number.isFinite(px) && px > 0 ? px : 1e6;
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const camX = frame.camera.position.x;
@@ -551,7 +587,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     u.uUwSway.value = kelpSwayAmplitude(frame.hs) * 3.2;
     // Material detail (sand ripples, rock and plant detail) on the full tier only.
     const detail = tier === 'full';
-    for (const m of [this.seabedMat, this.plantMat, this.hardMat]) setUnderwaterDetail(m, detail);
+    for (const m of [this.seabedMat, this.plantMat, this.hardMat, this.lifeMat]) {
+      setUnderwaterDetail(m, detail);
+    }
     this.particles.setDetail(detail);
     if (detail) {
       const rip = sandRipple(frame.windDirectionDeg, frame.wavePeriod);
@@ -580,7 +618,26 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       }
     }
 
-    // 3. Marine snow / bioluminescence (blue water on every tier, shelf on full).
+    // 3. Seabed life (full tier, shelf only), rebuilt as the camera moves.
+    this.lifeMesh.visible = draws.life;
+    if (draws.life) {
+      const moved = Math.hypot(worldX - this.lifeX, worldY - this.lifeY) > 10;
+      const key = `${envDepth}:${this.reefVersion}`;
+      if (moved || key !== this.lifeKey || Number.isNaN(this.lifeX)) {
+        this.lifeX = worldX;
+        this.lifeY = worldY;
+        this.lifeKey = key;
+        const specs = seabedLifeNear(worldX, worldY, LIFE_RANGE, envDepth, reefs);
+        this.lifeMesh.geometry.dispose();
+        this.lifeMesh.geometry = buildLifeGeometry(specs, (x, y) =>
+          seabedDepthAt(x, y, envDepth, reefs),
+        );
+        this.lifeSpecs = specs.length;
+      }
+      this.lifeMesh.visible = this.lifeSpecs > 0;
+    }
+
+    // 4. Marine snow / bioluminescence (blue water on every tier, shelf on full).
     const count = draws.particles ? particleCount(tier, mode === 'blue') : 0;
     this.particleCountNow = count;
     this.particles.points.visible = count > 0;
@@ -731,6 +788,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
 
   dispose(): void {
     this.seabedMesh.geometry.dispose();
+    this.lifeMesh.geometry.dispose();
+    this.lifeMat.dispose();
     for (const m of [this.plantMesh, this.hardMesh, this.wreckMesh]) {
       m.geometry.dispose();
       m.dispose();
@@ -741,4 +800,50 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     this.particles.dispose();
     this.object.clear();
   }
+}
+
+/**
+ * Add the seabed life's motion to a material already patched by `patchUnderwaterMaterial`:
+ * anemone tentacles sway and crabs scuttle, from the `aAnim` attribute and the shared wall-time
+ * uniform. Its own program (define and cache key), so no other underwater material changes.
+ */
+function patchSeabedLife(
+  material: THREE.MeshStandardMaterial,
+  pxPerMetre: { value: number },
+): void {
+  material.defines = { ...material.defines, SEABED_LIFE: '' };
+  const previous = material.onBeforeCompile;
+  const previousKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
+    shader.uniforms.uLifePx = pxPerMetre;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nattribute vec4 aAnim;\nvarying float vLifeFade;\nuniform float uLifePx;\n${LIFE_GLSL}`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        [
+          '#include <begin_vertex>',
+          'transformed += lifeMotion(aAnim, uUwTime);',
+          // Anemone tentacles (the swaying vertices of kind 3) fade below a pixel.
+          'float lifeKind = floor(aAnim.x + 0.001);',
+          'vLifeFade = abs(lifeKind - 3.0) < 0.5 && aAnim.x - lifeKind > 0.05',
+          '  ? tentacleFade(distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition), uLifePx)',
+          '  : 1.0;',
+        ].join('\n'),
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vLifeFade;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        [
+          '#include <clipping_planes_fragment>',
+          // Interleaved-gradient dither: an opaque fade with no sorting.
+          'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vLifeFade) discard;',
+        ].join('\n'),
+      );
+  };
+  material.customProgramCacheKey = () => `${previousKey.call(material)}|seabed-life`;
 }

@@ -75,14 +75,18 @@ describe('underwater draw budget', () => {
         expect(n).toBeLessThanOrEqual(UNDERWATER_BUDGET[tier]);
       }
     }
-    expect(UNDERWATER_BUDGET).toEqual({ full: 6, mid: 3, lite: 1 });
+    expect(UNDERWATER_BUDGET).toEqual({ full: 7, mid: 3, lite: 1 });
   });
 
   it('drops the floor layers in blue water and keeps particulate', () => {
     const d = underwaterDraws('full', 'blue');
-    expect(d.seabed || d.plants || d.hard || d.wrecks).toBe(false);
+    expect(d.seabed || d.plants || d.hard || d.wrecks || d.life).toBe(false);
     expect(d.particles).toBe(true);
     expect(underwaterDraws('lite', 'shelf')).toMatchObject({ seabed: true, particles: false });
+    // Seabed life: the full tier's shelf only.
+    expect(underwaterDraws('full', 'shelf').life).toBe(true);
+    expect(underwaterDraws('mid', 'shelf').life).toBe(false);
+    expect(underwaterDraws('lite', 'shelf').life).toBe(false);
   });
 });
 

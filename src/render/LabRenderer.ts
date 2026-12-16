@@ -70,7 +70,10 @@ import {
 } from './rideCamera';
 import { SailorLayer } from './scenery/sailors';
 import { SurfRingLayer } from './scenery/surfRings';
+import { MeteorLayer } from './sky/meteorLayer';
 import { RainCurtainLayer } from './sky/rainCurtainLayer';
+import { spoutGate } from './sky/waterspout';
+import { WaterspoutLayer } from './sky/waterspoutLayer';
 import {
   lensDropletRate,
   lensSprayRate,
@@ -155,6 +158,7 @@ import { maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/s
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
 import { boxMeshes, HULL_COLORS, type BoxMeshDeps } from './vessel/boxMeshes';
 import { CargoDress, cargoRoles, type CargoRoles } from './vessel/cargoDress';
+import { wallStep } from './wallClock';
 
 export { mergeBoxes } from './vessel/boxMeshes';
 
@@ -437,6 +441,8 @@ export class LabRenderer implements LabRendererApi {
     frames: 0,
     water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
+    events: { rainbow: 0, meteor: false, spout: false },
+    seabedLife: 0,
   };
 
   private readonly renderer: THREE.WebGLRenderer;
@@ -485,6 +491,8 @@ export class LabRenderer implements LabRendererApi {
   /** Foam around the rocks and buoys the two layers above put in the sea; updated after them. */
   private readonly surf = new SurfRingLayer([this.islands, this.traffic]);
   private readonly curtains = new RainCurtainLayer();
+  private readonly meteors = new MeteorLayer();
+  private readonly spout = new WaterspoutLayer();
   /** Drops on the camera lens in rain and spray (see `stepDroplets`). */
   private readonly lensState: { drops: Droplet[]; carry: number } = { drops: [], carry: 0 };
   private readonly layers: SceneryLayer[] = [
@@ -599,6 +607,8 @@ export class LabRenderer implements LabRendererApi {
   private chaseOffset: THREE.Vector3 | null = null;
   private readonly telemetryPose: PlanePose = { x: 0, y: 0, z: 0, heading: 0, bank: 0 };
   private wallDt = 0;
+  /** Real seconds since the last frame, uncapped (see wallStep). */
+  private wallGap = 0;
   private userMoved = false;
   private dragging = false;
   private dragged = false;
@@ -824,6 +834,8 @@ export class LabRenderer implements LabRendererApi {
     });
     for (const layer of this.layers) this.scene.add(layer.object);
     this.scene.add(this.curtains.object);
+    this.scene.add(this.meteors.object);
+    this.scene.add(this.spout.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -1259,7 +1271,42 @@ export class LabRenderer implements LabRendererApi {
       windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
       camera: this.camera,
       light,
+      // A bow needs the sun itself; moonlight is too faint to draw one here.
+      sunDir: this.lightState && !this.lightState.lightIsMoon ? this.lightState.sunDir : null,
+      cloud,
     });
+    // Shooting stars on a clear night (Medium and up), in wall-clock time like the lens drops.
+    const sunY = this.lightState?.sunDir.y ?? 1;
+    this.meteors.update({
+      wallT: this.wallT,
+      hours: this.lightState?.timeOfDay ?? 12,
+      sunElevationDeg: THREE.MathUtils.radToDeg(Math.asin(Math.min(1, Math.max(-1, sunY)))),
+      cloud,
+      visibilityKm: visibility / 1000,
+      tier,
+      camera: this.camera,
+      heightPx: size.y,
+    });
+    // Seen from under the water the sky is a bright window, not a starfield.
+    if (this.underwater) this.meteors.object.visible = false;
+    // A waterspout under a squall (High and up), gated by the weather where it stands: the
+    // camera sees it from clear air, not from inside the downpour that would hide it.
+    this.spout.update({
+      t,
+      dt,
+      // Weather without squalls (Calm, say) dissolves a standing spout in seconds, paused or not,
+      // and in real seconds however slowly frames come.
+      squalls: wf?.weather.squalls.enabled === true,
+      wallDt: this.wallGap,
+      gateAt: (x, z) =>
+        wf ? spoutGate(wf.squall(x, -z, t), wf.rainAt(x, -z, t), wf.cloudAt(x, -z, t)) : 0,
+      windFromRad: THREE.MathUtils.degToRad(this.env?.windDirectionDeg ?? 0),
+      windSpeed: wind,
+      camera: this.camera,
+      tier,
+      light,
+    });
+    if (this.underwater) this.spout.object.visible = false;
     // Spindrift blown off the crests reaches a camera near the sea in a gale.
     const spray = lensSprayRate(wind, cam.y - this.surfaceNow);
     const rate = this.underwater || tier === 'lite' ? 0 : lensDropletRate(rain, spray, this.mode);
@@ -1834,6 +1881,10 @@ export class LabRenderer implements LabRendererApi {
     this.stats.taa = this.post.taaRunning;
     this.stats.lens = this.post.lensRunning;
     this.stats.shafts = this.post.shaftsRunning;
+    this.stats.events.rainbow = this.curtains.bowStrength;
+    this.stats.events.meteor = this.meteors.active;
+    this.stats.events.spout = this.spout.active;
+    this.stats.seabedLife = this.underwaterScenery.lifeCount;
     this.gpuTimer.end();
     this.stats.gpuMs = this.gpuTimer.ms;
     this.stats.gpuPasses = this.gpuTimer.passes;
@@ -2147,11 +2198,11 @@ export class LabRenderer implements LabRendererApi {
 
   /** Advance the wall clock the scenery runs on (before the camera, which may ride a plane). */
   private tickWall(now: number): void {
-    const dt =
-      this.lastRenderAt > 0 ? Math.min(0.1, Math.max(0, (now - this.lastRenderAt) / 1000)) : 0;
+    const { dt, gap } = wallStep(this.lastRenderAt, now);
     this.lastRenderAt = now;
     this.wallT += dt;
     this.wallDt = dt;
+    this.wallGap = gap;
   }
 
   private updateScenery(t: number): void {
@@ -2178,6 +2229,7 @@ export class LabRenderer implements LabRendererApi {
       dt,
       wallT: this.wallT,
       camera: this.camera,
+      heightPx: this.renderer.getDrawingBufferSize(this.bufferSize).y,
       bridgeView: this.mode === 'bridge',
       calm: this.calm,
       daylight: light?.daylight ?? 1,
@@ -2347,6 +2399,10 @@ export class LabRenderer implements LabRendererApi {
     }
     this.scene.remove(this.curtains.object);
     this.curtains.dispose();
+    this.scene.remove(this.meteors.object);
+    this.meteors.dispose();
+    this.scene.remove(this.spout.object);
+    this.spout.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
