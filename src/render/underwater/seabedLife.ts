@@ -95,7 +95,8 @@ function cellSeed(ix: number, iy: number): number {
 function onReef(x: number, y: number, reefs: readonly ReefSource[]): boolean {
   for (const r of reefs) {
     const d = Math.hypot(x - r.x, y - r.y);
-    const reach = r.kind === 'seamount' ? r.radius : r.radius * REEF_LAGOON * 1.15;
+    const reach =
+      r.kind === 'seamount' || r.kind === 'ring' ? r.radius : r.radius * REEF_LAGOON * 1.15;
     if (d <= reach) return true;
   }
   return false;
