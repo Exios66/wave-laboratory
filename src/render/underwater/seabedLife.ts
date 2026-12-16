@@ -944,22 +944,26 @@ const SHARED_SHAPES = new LifeShapeCache();
  * Merge every creature into one geometry in world space (Three axes), each standing on the drawn
  * seabed over the floor `depthAt(x, y)` [m, positive down] (see {@link drawnFloorDepth}). Attributes: position, normal (flat), color and `aAnim` =
  * (kind code + 0.9 × sway weight, or for a crab its reach, phase, anchor x, anchor z), and `aGlow` (the night glow colour, 0 where
- * a vertex does not glow).
+ * a vertex does not glow). `userData.pieces` is how many of `specs` it holds (the nearest, up to
+ * {@link LIFE_VERTEX_BUDGET}) and `userData.reefPieces` how many of those are reef kinds.
  */
 export function buildLifeGeometry(
   specs: readonly LifeSpec[],
   depthAt: (x: number, y: number) => number,
   cache: LifeShapeCache = SHARED_SHAPES,
 ): THREE.BufferGeometry {
-  // Nearest first: past the vertex budget the farthest pieces are left out.
+  // Nearest first: from the first piece past the vertex budget on, the rest are left out, so
+  // the pieces kept reach a clean distance (their fade ends there) rather than leaving holes.
   const kept: { spec: LifeSpec; shape: BuiltShape }[] = [];
   let verts = 0;
+  let reefPieces = 0;
   for (const spec of specs) {
     const shape = cache.get(spec.kind, spec.phase);
     const n = shape.pos.length / 3;
-    if (verts + n > LIFE_VERTEX_BUDGET) continue;
+    if (verts + n > LIFE_VERTEX_BUDGET) break;
     kept.push({ spec, shape });
     verts += n;
+    if (REEF_KINDS.includes(spec.kind)) reefPieces++;
   }
   const pos = new Float32Array(verts * 3);
   const nrm = new Float32Array(verts * 3);
@@ -1025,5 +1029,8 @@ export function buildLifeGeometry(
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   geo.setAttribute('aAnim', new THREE.BufferAttribute(anim, 4));
   geo.setAttribute('aGlow', new THREE.BufferAttribute(glow, 3));
+  // How many of `specs` (the nearest) it holds, and how many of those are reef pieces.
+  geo.userData.pieces = kept.length;
+  geo.userData.reefPieces = reefPieces;
   return geo;
 }

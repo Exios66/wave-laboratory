@@ -57,7 +57,6 @@ import {
   LIFE_CAP,
   LIFE_GLSL,
   LIFE_RANGE,
-  REEF_KINDS,
   seabedLifeNear,
 } from './seabedLife';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
@@ -690,13 +689,16 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         this.lifeMesh.geometry = buildLifeGeometry(specs, (x, y) =>
           seabedDepthAt(x, y, envDepth, reefs),
         );
-        this.lifeSpecs = specs.length;
-        // Nearest first: when the cap cut the list short, the last piece kept marks the reach.
-        const last = specs.length >= LIFE_CAP ? specs[specs.length - 1] : undefined;
+        const pieces = this.lifeMesh.geometry.userData.pieces as number;
+        this.lifeSpecs = pieces;
+        // Nearest first: when the cap or the vertex budget cut the list short, the last piece
+        // kept marks the reach.
+        const last =
+          specs.length >= LIFE_CAP || pieces < specs.length ? specs[pieces - 1] : undefined;
         this.lifeFarUniform.value = last
           ? Math.min(LIFE_RANGE, Math.hypot(last.x - worldX, last.y - worldY))
           : LIFE_RANGE;
-        this.reefSpecs = specs.filter((sp) => REEF_KINDS.includes(sp.kind)).length;
+        this.reefSpecs = this.lifeMesh.geometry.userData.reefPieces as number;
       }
       this.lifeMesh.visible = this.lifeSpecs > 0;
     }

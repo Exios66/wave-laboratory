@@ -521,3 +521,36 @@ describe('crabs on a slope', () => {
     expect(LIFE_GLSL).toContain('crabOffset(anim.y, t) * (w / 0.9)');
   });
 });
+
+describe('life mesh over its vertex budget', () => {
+  it('keeps the nearest pieces that fit, in order, and says how many it kept', () => {
+    const cache = new LifeShapeCache();
+    const archVerts = cache.get('arch', 0).pos.length / 3;
+    const starVerts = cache.get('starfish', 0).pos.length / 3;
+    const arches = Math.floor(LIFE_VERTEX_BUDGET / archVerts);
+    // Nearest first: arches up to the budget, one more arch that does not fit, then a starfish
+    // that would: it lies beyond the arch left out, so it is left out too.
+    const specs: LifeSpec[] = [];
+    for (let i = 0; i <= arches; i++)
+      specs.push({ kind: 'arch', x: i, y: 0, yaw: 0, scale: 1, phase: 0 });
+    specs.push({ kind: 'starfish', x: arches + 2, y: 0, yaw: 0, scale: 1, phase: 0 });
+    expect(arches * archVerts + starVerts).toBeLessThanOrEqual(LIFE_VERTEX_BUDGET);
+    const geo = buildLifeGeometry(specs, () => 20, cache);
+    expect(geo.userData.pieces).toBe(arches);
+    expect(geo.userData.reefPieces).toBe(arches);
+    expect(geo.getAttribute('position').count).toBe(arches * archVerts);
+    geo.dispose();
+  });
+
+  it('counts every piece and the reef pieces among them when all fit', () => {
+    const specs: LifeSpec[] = [
+      { kind: 'crab', x: 0, y: 0, yaw: 0, scale: 1, phase: 0 },
+      { kind: 'fan', x: 3, y: 0, yaw: 0, scale: 1, phase: 0.2 },
+      { kind: 'brain', x: 6, y: 0, yaw: 0, scale: 1, phase: 0.4 },
+    ];
+    const geo = buildLifeGeometry(specs, () => 20, new LifeShapeCache());
+    expect(geo.userData.pieces).toBe(3);
+    expect(geo.userData.reefPieces).toBe(2);
+    geo.dispose();
+  });
+});
