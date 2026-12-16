@@ -1,3 +1,4 @@
+import { COAST_GLSL } from './coastWater';
 import {
   FINE_NEAR,
   FINE_TILE_C,
@@ -578,6 +579,9 @@ uniform float uHasMips;
 uniform vec4 uRegA[48];
 uniform vec4 uRegB[48];
 uniform float uRegularCount;
+#ifdef COAST
+${COAST_GLSL}
+#endif
 // Displacement of one cascade, low-passed to the local vertex spacing h: the mip level whose
 // texels are about as large as the mesh cells (or a fade when mips are unavailable).
 vec3 cascadeSample(sampler2D tex, float size, vec2 worldXY, float h) {
@@ -598,6 +602,9 @@ vec3 regularSample(vec2 worldXY, float h, out vec4 slope) {
     float wavelength = 6.2831853 / max(a.z, 1.0e-6);
     float fade = smoothstep(2.0 * h, 4.0 * h, wavelength);
     float amp = a.x * fade;
+#ifdef COAST
+    amp *= coastRegFactor(i);
+#endif
     float theta = a.z * dot(b.xy, worldXY) - a.y * uTime + a.w;
     float s = sin(theta);
     float c = cos(theta);
@@ -620,11 +627,22 @@ vec3 regularSample(vec2 worldXY, float h, out vec4 slope) {
 
 /** Total displacement (x, y, z-up) at a water-frame point; h is the local mesh spacing [m]. */
 vec3 seaDisplacement(vec2 waterXY, float h, out vec4 regSlope) {
+#ifdef COAST
+  // The coast's shelter, shoaling and breaking where this water is now (coastWater.ts).
+  coastF = coastFactors(waterXY + uCoastDrift);
+#endif
   vec3 d = regularSample(waterXY, h, regSlope);
+#ifdef COAST
+  if (uCount > 0.5) d += coastBand(0) * cascadeSample(uC0, uSize0, waterXY, h);
+  if (uCount > 1.5) d += coastBand(1) * cascadeSample(uC1, uSize1, waterXY, h);
+  if (uCount > 2.5) d += coastBand(2) * cascadeSample(uC2, uSize2, waterXY, h);
+  if (uCount > 3.5) d += coastBand(3) * cascadeSample(uC3, uSize3, waterXY, h);
+#else
   if (uCount > 0.5) d += cascadeSample(uC0, uSize0, waterXY, h);
   if (uCount > 1.5) d += cascadeSample(uC1, uSize1, waterXY, h);
   if (uCount > 2.5) d += cascadeSample(uC2, uSize2, waterXY, h);
   if (uCount > 3.5) d += cascadeSample(uC3, uSize3, waterXY, h);
+#endif
   return d;
 }
 `;
@@ -697,6 +715,10 @@ varying float vEta;
 varying vec4 vRegSlope;
 varying float vCell;
 varying vec4 vOrbital;
+#ifdef COAST
+varying vec4 vCoast;
+varying float vCoastBreak;
+#endif
 ${OCEAN_DISPLACEMENT_GLSL}
 ${OCEAN_OVERLAY_GLSL}
 
@@ -709,6 +731,10 @@ void main() {
   float h = max(aCell * uMeshScale, 0.02);
   vec4 regSlope;
   vec3 d = seaDisplacement(waterXY, h, regSlope);
+#ifdef COAST
+  vCoast = coastF;
+  vCoastBreak = coastBreaking(worldXY);
+#endif
   vec3 p = vec3(worldXY.x + d.x, d.z, -(worldXY.y + d.y));
   vThreePos = p;
   vLabel = waterXY;
@@ -881,6 +907,11 @@ varying float vEta;
 varying vec4 vRegSlope;
 varying float vCell;
 varying vec4 vOrbital;
+#ifdef COAST
+// The coast's band factors and breaking strength at this point (OCEAN_VERT, coastWater.ts).
+varying vec4 vCoast;
+varying float vCoastBreak;
+#endif
 // (depth under the mean surface [m], water depth [m], elevation scale [m], speed scale [m/s])
 uniform vec4 uOverlayP;
 
@@ -1304,6 +1335,12 @@ void main() {
   if (uCount > 1.5) s1 = slopeSample(uS1, uSize1, label);
   if (uCount > 2.5 && uDetailCascades > 2.5) s2 = slopeSample(uS2, uSize2, label);
   if (uCount > 3.5 && uDetailCascades > 3.5) s3 = slopeSample(uS3, uSize3, label);
+#ifdef COAST
+  s0 *= vCoast.x;
+  s1 *= vCoast.y;
+  s2 *= vCoast.z;
+  s3 *= vCoast.w;
+#endif
   vec4 sl = vRegSlope + s0 + s1 + s2 + s3;
   float jx = 1.0 + sl.z;
   float jy = 1.0 + sl.w;
@@ -1607,6 +1644,10 @@ void main() {
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);
+#ifdef COAST
+  // Surf: the coast breaks the sea here (coastField.ts breaking strength).
+  foamAcc = max(foamAcc, smoothstep(0.05, 0.4, vCoastBreak));
+#endif
   float coverage = clamp(foamAcc + streaks * (0.6 + 0.4 * fa1.a) + wake + contact * 0.55, 0.0, 1.0);
   // As foam ages its sheet breaks up into lace: erode the texture by the coverage. Where the
   // texture is filtered away (distance), the coverage itself is the mean.

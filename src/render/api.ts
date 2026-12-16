@@ -3,6 +3,7 @@
  * `LabRenderer.ts`; nothing outside `src/render` may import Three.js directly.
  */
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
 import type { CameraSurface, SimFrame } from '../sim/types';
 import type { VesselDefinition } from '../vessel/api';
@@ -153,6 +154,8 @@ export interface WaterStats {
   defines: string[];
   /** Hero defines compiled into the program the sea was last drawn with; null before a draw. */
   program: string[] | null;
+  /** Whether that program reads the coast window (the `COAST` define); false before a draw. */
+  coast: boolean;
   /** Edge of the surface detail (ripple and foam) texture [texels]. */
   detailSize: number;
   /** Spray and mist pool capacities [particles]; mist is 0 without a mist pool. */
@@ -177,6 +180,8 @@ export interface RideTelemetry {
 export interface LabRendererApi {
   /** Upload a new spectral sea (called after every experiment load). */
   setOcean(data: GpuOceanData): void;
+  /** The coast window round the camera (sim worker), or null for the open sea. */
+  setCoast(window: CoastWindow | null): void;
   setEnvironment(env: Environment): void;
   /** Viewer preferences: day:night cycle, islands, sea life, sailors. */
   setAmbience(settings: AmbienceSettings): void;

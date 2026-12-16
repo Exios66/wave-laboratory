@@ -13,6 +13,7 @@ import { shaftStrength, sunScreen, type SunOnScreen } from './post/sunShafts';
 import { smoothstep } from '../core/mathUtil';
 import { rotate, type Quat, type Vec3 } from '../core/vec';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { CoastWindow } from '../ocean/coast/coastField';
 import { currentVelocity } from '../ocean/oceanField';
 import { overlayScale } from '../ocean/overlays';
 import { waterOptics } from '../ocean/waterTypes';
@@ -449,7 +450,7 @@ export class LabRenderer implements LabRendererApi {
     geometries: 0,
     textures: 0,
     frames: 0,
-    water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
+    water: { defines: [], program: null, coast: false, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
     events: { rainbow: 0, meteor: false, spout: false, glowNight: 0 },
     seabedLife: 0,
@@ -961,6 +962,13 @@ export class LabRenderer implements LabRendererApi {
     this.hasOcean = true;
   }
 
+  /** The coast window round the camera from the sim worker, or null for the open sea. */
+  setCoast(window: CoastWindow | null): void {
+    this.ocean.setCoast(window);
+    this.applyOceanDefines();
+    for (const view of this.vessels.values()) view.wetting.handle.setCoast(this.ocean.coastOn);
+  }
+
   setEnvironment(env: Environment): void {
     this.env = env;
     this.applyOverlay();
@@ -1135,6 +1143,7 @@ export class LabRenderer implements LabRendererApi {
       this.waterStatsProgram = program;
       w.defines = heroDefinesInProgram(Object.keys(mat.defines ?? {}).join());
       w.program = program ? heroDefinesInProgram(program.cacheKey) : null;
+      w.coast = program ? program.cacheKey.split(',').includes('COAST') : false;
     }
     w.detailSize = this.ocean.surfaceDetailSize;
     w.spray = this.spray.capacity;
@@ -1147,6 +1156,7 @@ export class LabRenderer implements LabRendererApi {
   private applyOceanDefines(): void {
     const mat = this.oceanMesh.material as THREE.ShaderMaterial;
     const next = oceanDefines(this.quality, this.cinematic);
+    if (this.ocean.coastOn) next.COAST = '';
     if (sameDefines(mat.defines ?? {}, next)) return;
     mat.defines = next;
     mat.needsUpdate = true;
@@ -2571,6 +2581,7 @@ export class LabRenderer implements LabRendererApi {
       definition.points.propeller.x,
       definition.points.bow.x,
     );
+    wetHandle.setCoast(this.ocean.coastOn);
     materials.push(hullMat);
     group.add(
       this.meshFromHull(

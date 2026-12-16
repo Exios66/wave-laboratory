@@ -11,6 +11,8 @@ import { surfaceDetailTexture } from '../scene/textures';
 import { evolveSpectra, evolveVelocitySpectra } from './evolve';
 import { FOAM_MARGIN, FoamSim, foamShares, MAX_FOAM_CASCADES } from './foamSim';
 import { gpuVerifyWanted } from './gpuVerify';
+import { CoastWater } from './coastWater';
+import type { CoastWindow } from '../../ocean/coast/coastField';
 import {
   COMBINE_FRAG,
   COMBINE_VEL_FRAG,
@@ -117,6 +119,8 @@ export class GpuOcean {
   /** Ripple slopes and foam pattern (scene/textures.ts). */
   private surfaceTex = surfaceDetailTexture();
   private surfaceSize = 256;
+  /** The coast window round the camera (coastWater.ts); its uniforms join `uniforms`. */
+  private readonly coast: CoastWater;
 
   constructor(renderer: THREE.WebGLRenderer, texType: THREE.TextureDataType = THREE.FloatType) {
     this.renderer = renderer;
@@ -130,6 +134,10 @@ export class GpuOcean {
     this.mipmapped = Boolean(linear);
 
     const regA = Array.from({ length: MAX_REGULAR }, () => new THREE.Vector4());
+    // The coast is read where the water is now: the same drift vector, under its own name
+    // because the hull-wetting hook declares uDrift after the displacement chunk.
+    const drift = new THREE.Vector2();
+    this.coast = new CoastWater(drift);
     const regB = Array.from({ length: MAX_REGULAR }, () => new THREE.Vector4(1, 0, 1, 0));
     this.uniforms = {
       uC0: { value: this.black },
@@ -148,7 +156,7 @@ export class GpuOcean {
       uCount: { value: 0 },
       uN: { value: 1 },
       uTime: { value: 0 },
-      uDrift: { value: new THREE.Vector2() },
+      uDrift: { value: drift },
       uLambda: { value: 1 },
       uRegularCount: { value: 0 },
       uRegA: { value: regA },
@@ -185,6 +193,7 @@ export class GpuOcean {
       uFoamMargin: { value: new THREE.Vector4().fromArray([...FOAM_MARGIN, 0]) },
       uSlopeVar: { value: new THREE.Vector4() },
       uSurfaceTex: { value: this.surfaceTex },
+      ...this.coast.uniforms,
     };
     this.foam = new FoamSim((material, target) => this.blit(material, target));
 
@@ -265,6 +274,7 @@ export class GpuOcean {
       regB[i]!.set(r?.dirX ?? 1, r?.dirY ?? 0, r?.cothKh ?? 1, r?.stokes ? 1 : 0);
     }
     this.uniforms.uRegularCount!.value = drawn.length;
+    this.coast.setRegularBands(data.regularBand);
     const mss = Array.from(
       { length: MAX_CASCADES },
       (_, i) => data.cascades[i]?.slopeVariance ?? 0,
@@ -469,6 +479,17 @@ export class GpuOcean {
     this.combineVelMat.dispose();
     this.gradientMat.dispose();
     this.quad.geometry.dispose();
+    this.coast.dispose();
+  }
+
+  /** Whether a coast window is loaded: programs reading the sea want the `COAST` define. */
+  get coastOn(): boolean {
+    return this.coast.on;
+  }
+
+  /** Show the coast window round the camera, or the open sea for null. */
+  setCoast(window: CoastWindow | null): void {
+    this.coast.setWindow(window);
   }
 
   private synthesize(

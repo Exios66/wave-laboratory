@@ -6,6 +6,7 @@
  * The renderer always draws the ocean at the time of the latest physics frame, so the vessels
  * and the waves you see are the same state.
  */
+import type { CoastWindow } from '../ocean/coast/coastField';
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { LabRendererApi } from '../render/api';
 import { SimClient } from '../sim/SimClient';
@@ -68,6 +69,8 @@ export class LabRuntime {
   private clockStamp = 0;
   /** Where the sea surface was last asked for (to re-ask while paused when the camera moves). */
   private surfaceProbe: { x: number; y: number } | null = null;
+  /** The latest coast window from the worker (null: the open sea). */
+  private coast: CoastWindow | null = null;
 
   constructor() {
     this.client = new SimClient();
@@ -82,6 +85,10 @@ export class LabRuntime {
       if (this.lastLoaded) this.lastLoaded = { ...this.lastLoaded, ocean };
       useLab.getState().setOceanHs(ocean.hs);
       this.renderer?.setOcean(ocean);
+    });
+    this.client.on('coast', (window) => {
+      this.coast = window;
+      this.renderer?.setCoast(window);
     });
     this.client.on('frame', (frame) => {
       if (frame.samples) telemetry.append(frame.samples);
@@ -425,6 +432,7 @@ export class LabRuntime {
     if (!r || !loaded) return;
     const exp = useLab.getState().experiment;
     r.setOcean(loaded.ocean);
+    r.setCoast(this.coast);
     r.setWeather(exp.weather);
     r.setEnvironment(exp.environment);
     r.setVessels(loaded.vessels);

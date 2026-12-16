@@ -5,6 +5,7 @@
  */
 import { Emitter } from '../core/emitter';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
 import type { VesselCommand } from '../vessel/api';
 import type { CameraProbe, FromWorker, SimFrame, ToWorker } from './types';
@@ -14,6 +15,8 @@ type LoadedMessage = Extract<FromWorker, { type: 'loaded' }>;
 export interface SimClientEvents extends Record<string, unknown> {
   loaded: LoadedMessage;
   ocean: GpuOceanData;
+  /** The coast window round the camera, or null for the open sea (none or a new load). */
+  coast: CoastWindow | null;
   frame: SimFrame;
   error: string;
 }
@@ -50,6 +53,9 @@ export class SimClient extends Emitter<SimClientEvents> {
         break;
       case 'ocean':
         this.emit('ocean', msg.ocean);
+        break;
+      case 'coast':
+        this.emit('coast', msg.window);
         break;
       case 'frame':
         this.inFlight = false;

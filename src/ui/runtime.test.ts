@@ -291,6 +291,23 @@ describe('LabRuntime.attach with an async renderer', () => {
     expect(runtime!.rendererApi).toBe(fake);
   });
 
+  it('hands the coast window to the renderer, also to one that attaches later', async () => {
+    const window = {
+      originX: -1024,
+      originY: -1024,
+      cells: 2,
+      factors: new Float32Array(16),
+      aux: new Float32Array(8),
+    };
+    loadReply();
+    worker.dispatch({ type: 'coast', window });
+    const fake = fakeRenderer();
+    await runtime!.attach(fakeCanvas(), () => fake);
+    expect(fake.setCoast).toHaveBeenLastCalledWith(window);
+    worker.dispatch({ type: 'coast', window: null });
+    expect(fake.setCoast).toHaveBeenLastCalledWith(null);
+  });
+
   it('disposes a renderer that resolves after detach', async () => {
     const fake = fakeRenderer();
     let resolve!: (r: LabRendererApi) => void;
