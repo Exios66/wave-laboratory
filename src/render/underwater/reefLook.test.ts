@@ -10,8 +10,10 @@ import {
   reefGlow,
   sandPatch,
   shallowCaustic,
+  sunlitLevel,
   vividGrade,
 } from './reefLook';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
 import { mulberry32 } from '../../core/rng';
 import { UnderwaterPass, type UnderwaterParams } from './UnderwaterPass';
 import { createUwUniforms, patchUnderwaterMaterial } from './uwMaterials';
@@ -233,5 +235,27 @@ describe('the glow-night water on screen', () => {
     }
     expect(nebulaCloud(0.5, 1, 0)).toEqual([0, 0, 0]);
     expect(nebulaCloud(0.5, 0, 1)).toEqual([0, 0, 0]);
+  });
+});
+
+describe('sunlitLevel', () => {
+  it('is the sun on the water, dimmed by cloud, with no moonlight floor', () => {
+    expect(sunlitLevel(1, 0)).toBe(1);
+    expect(sunlitLevel(1, 1)).toBeCloseTo(0.45, 6);
+    expect(sunlitLevel(0, 0)).toBe(0);
+    expect(sunlitLevel(Number.NaN, 0)).toBe(0);
+  });
+
+  it('leaves the shallows untinted at night', () => {
+    expect(vividGrade(OCEANIC, 3, sunlitLevel(0, 0.1), 0).shallowMix).toBe(0);
+    expect(vividGrade(OCEANIC, 3, sunlitLevel(1, 0.1), 0).shallowMix).toBeGreaterThan(0.2);
+  });
+
+  it('is what the renderer grades the water with, not the light level and its moonlight floor', () => {
+    const call = /vividGrade\(\s*optics\.attenuation,\s*this\.stats\.cameraDepth,\s*([\w.]+),/.exec(
+      RENDERER_SOURCE,
+    );
+    expect(call?.[1]).toBe('this.sunlit');
+    expect(RENDERER_SOURCE).toMatch(/this\.sunlit = sunlitLevel\(/);
   });
 });

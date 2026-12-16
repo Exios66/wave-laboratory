@@ -93,7 +93,7 @@ import {
 } from './scenery/types';
 import { DEFAULT_WILDLIFE_SEED, WildlifeLayer } from './scenery/wildlife';
 import { MarineLifeLayer } from './underwater/marineLife';
-import { vividGrade } from './underwater/reefLook';
+import { sunlitLevel, vividGrade } from './underwater/reefLook';
 import {
   detailKit,
   detailTextures,
@@ -554,6 +554,8 @@ export class LabRenderer implements LabRendererApi {
   private surface = { eta: 0, etaT: 0, t: 0 };
   private surfaceNow = 0;
   private lightLevel = 1;
+  /** Sunlight on the water 0–1, without the light level's moonlight floor (`sunlitLevel`). */
+  private sunlit = 1;
   private daylight = 1;
   /** Vessels that slammed or shipped green water since the last drawn frame. */
   private readonly sprayBursts = new Set<string>();
@@ -1240,6 +1242,7 @@ export class LabRenderer implements LabRendererApi {
     this.fog.density = density;
     const light = this.daylight * (1 - 0.55 * cloud);
     this.lightLevel = light;
+    this.sunlit = sunlitLevel(this.lightState?.daylight ?? this.daylight, cloud);
     this.localWind = wind;
     this.updateGlowNight(cloud, wind, wf ? this.windSample.squall : 0);
     this.weatherStorm = Math.max(
@@ -3107,12 +3110,7 @@ export class LabRenderer implements LabRendererApi {
         // The heightened reef grade on High and Ultra (Low and Medium keep the base grade).
         vivid:
           this.quality === 'high' || this.quality === 'ultra'
-            ? vividGrade(
-                optics.attenuation,
-                this.stats.cameraDepth,
-                this.lightLevel,
-                this.glowNight,
-              )
+            ? vividGrade(optics.attenuation, this.stats.cameraDepth, this.sunlit, this.glowNight)
             : null,
       });
     } else {

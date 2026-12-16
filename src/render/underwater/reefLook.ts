@@ -43,6 +43,16 @@ export function reefGlow(daylight: number, bloom: number): number {
   return smoothstep(0.6, 0.1, daylight) * (0.6 + 1.6 * clamp(bloom, 0, 1));
 }
 
+/**
+ * Sunlight on the water 0–1: the sky's daylight (0 once the sun is 9° down) dimmed by cloud as
+ * the light level is, but without its moonlight floor, so the sunlit turquoise of the shallows
+ * goes with the sun.
+ */
+export function sunlitLevel(skyDaylight: number, cloud: number): number {
+  const d = Number.isFinite(skyDaylight) ? clamp(skyDaylight, 0, 1) : 0;
+  return d * (1 - 0.55 * clamp(cloud, 0, 1));
+}
+
 /** The heightened grade at an eye depth [m], daylight 0–1 and glow-night strength 0–1. */
 export function vividGrade(
   kd: readonly [number, number, number],
