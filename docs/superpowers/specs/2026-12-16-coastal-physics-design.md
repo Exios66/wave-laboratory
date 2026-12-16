@@ -1,9 +1,9 @@
 # Coastal interaction physics — design
 
-Status: **draft for the owner's approval.** Nothing here is built. It follows the open-sea
-physics design (`2026-12-15-open-sea-physics-design.md`), which is also awaiting approval and
-comes first. One question below changes what gets built, and only the owner can answer it
-(see "For the owner").
+Status: **direction approved by the owner** (2026-12-16): option 1, the coast saved in the
+experiment. Nothing here is built. It follows the open-sea physics design
+(`2026-12-15-open-sea-physics-design.md`), which comes first. A builder check is still to run
+before the plan.
 
 ## Intent
 
@@ -32,11 +32,12 @@ The aim: near any coast a person can see, waves look and behave as a seafarer wo
 are sheltered in the lee, they steepen and shorten over the shelf, and they break where the water
 is too shallow to carry them, with surf foam on the reef edge and not in deep water.
 
-## For the owner
+## Decided by the owner
 
-**Should the coast change what ships and gauges feel, or only what is drawn?**
+**Should the coast change what ships and gauges feel, or only what is drawn?** The owner chose
+option 1, the coast saved in the experiment.
 
-1. **Drawn and felt, with the coast saved in the experiment (my recommendation).** A new
+1. **Drawn and felt, with the coast saved in the experiment (chosen).** A new
    environment setting, `coast`, says which coast the experiment has: none, the home reef, or the
    procedural islands. The ships, gauges and drawn sea all read the same coastal sea.
    - Old files load with `coast: none`, so their results reproduce exactly.
@@ -51,8 +52,7 @@ is too shallow to carry them, with surf foam on the reef edge and not in deep wa
    sinking with the draft and becomes a fixed, saved shoal that ships can meet. It is the smallest
    change, but islands stay unphysical.
 
-The rest of this document assumes option 1. Under option 2, goals 5 and 6 drop out. Under option
-3, every goal applies to the home reef alone.
+The rest of this document builds option 1.
 
 ## Goals
 

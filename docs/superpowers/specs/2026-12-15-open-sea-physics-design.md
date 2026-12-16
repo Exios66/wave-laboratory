@@ -1,6 +1,7 @@
 # Open-sea water physics alignment — design
 
-Status: draft for the owner's approval. Branch `claude/open-sea-physics`, from `main`.
+Status: **approved by the owner as written** (2026-12-16). Branch `claude/open-sea-physics`, from
+`main`.
 
 ## Intent
 
@@ -150,7 +151,7 @@ gt/U = 68.8 (gx/U²)^⅔), not as a time-stepped sea.
 ## Decided so far
 
 - Scope: open sea first; coastal physics next (owner).
-- Approach 1 (my call; for the owner to confirm with this document).
+- Approach 1 (my call; confirmed by the owner with this document).
 - Applying a weather preset with no weather-following sea adds one (my call; the inspector
   already offers it as a button).
 - Long swells go analytic rather than adding a fifth cascade (my call; a fifth 4 km cascade costs
