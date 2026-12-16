@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three';
 import { FFT } from '../../ocean/fft';
-import type { GpuOceanData } from '../../ocean/gpuData';
+import { gpuRegular, MAX_REGULAR, type GpuOceanData } from '../../ocean/gpuData';
 import { surfaceDetailTexture } from '../scene/textures';
 import { evolveSpectra, evolveVelocitySpectra } from './evolve';
 import { FOAM_MARGIN, FoamSim, foamShares, MAX_FOAM_CASCADES } from './foamSim';
@@ -22,7 +22,7 @@ import {
 
 const MAX_CASCADES = 4;
 /** Regular waves plus the components of focused (rogue) wave groups. */
-export const MAX_REGULAR = 48;
+export { MAX_REGULAR };
 
 function floatTarget(
   n: number,
@@ -258,12 +258,13 @@ export class GpuOcean {
     for (let i = 0; i < MAX_CASCADES; i++) sizes[i]!.value = data.cascades[i]?.size ?? 1;
     const regA = this.uniforms.uRegA!.value as THREE.Vector4[];
     const regB = this.uniforms.uRegB!.value as THREE.Vector4[];
+    const drawn = gpuRegular(data.regular, MAX_REGULAR);
     for (let i = 0; i < MAX_REGULAR; i++) {
-      const r = data.regular[i];
+      const r = drawn[i];
       regA[i]!.set(r?.amplitude ?? 0, r?.omega ?? 0, r?.k ?? 0, r?.phase ?? 0);
       regB[i]!.set(r?.dirX ?? 1, r?.dirY ?? 0, r?.cothKh ?? 1, r?.stokes ? 1 : 0);
     }
-    this.uniforms.uRegularCount!.value = Math.min(data.regular.length, MAX_REGULAR);
+    this.uniforms.uRegularCount!.value = drawn.length;
     const mss = Array.from(
       { length: MAX_CASCADES },
       (_, i) => data.cascades[i]?.slopeVariance ?? 0,

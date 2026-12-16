@@ -85,3 +85,23 @@ describe('long swells in the inspector', () => {
     expect(diag.systems[0]?.note).toMatch(/analytic waves/);
   });
 });
+
+describe('analytic waves beyond what the view draws', () => {
+  const message = (n: number) =>
+    `The view draws the 48 largest of ${n} analytic waves; ships feel all of them.`;
+
+  it('warns when there are more than 48 analytic waves', () => {
+    // A focused group (up to 40 components) plus a long swell (12).
+    const sea = resolveSea(
+      [focused(6, 10), jonswap(3, 20, { id: 'swell', swell: true })],
+      env(),
+    );
+    expect(sea.regular.length).toBeGreaterThan(48);
+    expect(seaDiagnostics(sea, 3).warnings).toContain(message(sea.regular.length));
+  });
+
+  it('says nothing when the view draws them all', () => {
+    const sea = resolveSea([jonswap(3, 20, { id: 'swell', swell: true })], env());
+    expect(seaDiagnostics(sea, 3).warnings.some((w) => w.includes('analytic waves'))).toBe(false);
+  });
+});
