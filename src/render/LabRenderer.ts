@@ -157,12 +157,7 @@ import {
   nextUnderwaterState,
   underwaterInscatter,
 } from './underwater/optics';
-import {
-  deepestDraft,
-  maxCameraDepth,
-  maxCameraDepthAt,
-  underwaterRays,
-} from './underwater/seafloor';
+import { realDraft, maxCameraDepth, maxCameraDepthAt, underwaterRays } from './underwater/seafloor';
 import { flightDeckTexture, jollyRogerTexture } from './scene/textures';
 import { boxMeshes, HULL_COLORS, type BoxMeshDeps } from './vessel/boxMeshes';
 import { CargoDress, cargoRoles, type CargoRoles } from './vessel/cargoDress';
@@ -2345,9 +2340,11 @@ export class LabRenderer implements LabRendererApi {
 
   /** Draft [m] of the deepest hull afloat in the experiment (0 with none): the home reef keeps clear. */
   private deepestDraft(): number {
-    const drafts: number[] = [];
-    for (const view of this.vessels.values()) drafts.push(view.definition.draft);
-    return deepestDraft(drafts);
+    let deepest = 0;
+    for (const view of this.vessels.values()) {
+      deepest = Math.max(deepest, realDraft(view.definition.draft));
+    }
+    return deepest;
   }
 
   /** Ship wakes along each hull's track (visual only; see scene/wakes.ts). */

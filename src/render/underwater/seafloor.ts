@@ -82,8 +82,13 @@ export const HOME_REEF_DEEPEST_TOP = SHELF_MAX_DEPTH - 6 - HOME_REEF_CREST_SPAN;
  */
 export function deepestDraft(drafts: Iterable<number>): number {
   let deepest = 0;
-  for (const d of drafts) if (Number.isFinite(d) && d > deepest) deepest = d;
+  for (const d of drafts) deepest = Math.max(deepest, realDraft(d));
   return deepest;
+}
+
+/** One hull's draft [m] as a real depth: anything that is not (NaN, infinite or negative) reads 0. */
+export function realDraft(draft: number): number {
+  return Number.isFinite(draft) && draft > 0 ? draft : 0;
 }
 
 /**
