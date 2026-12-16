@@ -4,7 +4,7 @@ import { COAST_CELL, COAST_TILE, CoastField } from '../../ocean/coast/coastField
 import { resolveIfdefs } from './glslPreprocess';
 import { OCEAN_FRAG, OCEAN_VERT } from './shaders';
 import { HULL_OCEAN_UNIFORMS, applyHullWetting } from '../vessel/hullWettingMaterial';
-import { CoastWater, sampleCoastWindow, setCoastDefine } from './coastWater';
+import { COAST_GLSL, CoastWater, sampleCoastWindow, setCoastDefine } from './coastWater';
 
 const NAMES = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST', 'COAST']);
 const on = (src: string) => resolveIfdefs(src, new Set(['COAST']), NAMES);
@@ -59,6 +59,18 @@ describe('the drawn coastal sea', () => {
       expect(at).toBeGreaterThan(-1);
       expect(lines[at + 1]!.trim().startsWith(`f *= min(vCoast.${'xyz'[n]}, 1.0);`)).toBe(true);
     });
+  });
+
+  it('skips the window’s texture reads where the window has faded out', () => {
+    for (const fn of ['vec4 coastFactors(', 'float coastBreaking(']) {
+      const body = COAST_GLSL.slice(
+        COAST_GLSL.indexOf(fn),
+        COAST_GLSL.indexOf('\n}', COAST_GLSL.indexOf(fn)),
+      );
+      const early = body.search(/if \(e <= 0\.0\) return/);
+      expect(early).toBeGreaterThan(-1);
+      expect(early).toBeLessThan(body.indexOf('coastTexel('));
+    }
   });
 
   it('gives the hull waterline the same coastal sea', () => {

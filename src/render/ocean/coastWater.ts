@@ -48,14 +48,19 @@ vec4 coastTexel(sampler2D tex, vec2 world) {
   vec4 bot = mix(texelFetch(tex, ivec2(a.x, b.y), 0), texelFetch(tex, b, 0), t.x);
   return mix(top, bot, t.y);
 }
+// Outside the window (most of a far view) the factors are 1: skip the four texel reads.
 vec4 coastFactors(vec2 world) {
-  return mix(vec4(1.0), coastTexel(uCoastA, world), coastEdge(world));
+  float e = coastEdge(world);
+  if (e <= 0.0) return vec4(1.0);
+  return mix(vec4(1.0), coastTexel(uCoastA, world), e);
 }
 float coastFactor(vec2 world, int band) {
   return coastFactors(world)[band];
 }
 float coastBreaking(vec2 world) {
-  return coastTexel(uCoastB, world).r * coastEdge(world);
+  float e = coastEdge(world);
+  if (e <= 0.0) return 0.0;
+  return coastTexel(uCoastB, world).r * e;
 }
 float coastBand(int band) {
   return coastF[band];
