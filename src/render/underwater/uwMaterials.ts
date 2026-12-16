@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { HULL_SHADOW_GLSL } from './hullShadow';
 import { UW_BLADE_H } from './uwGeometry';
+import { SAND_GLSL } from './reefLook';
 
 export interface UwUniforms {
   uUwTime: { value: number };
@@ -138,6 +139,11 @@ const SEABED_COLOR_GLSL = /* glsl */ `
   // Darker, finer silt in the hollows of the relief noise.
   float uwSilt = smoothstep(0.55, 0.85, uwNoise(uwP * 0.07 + 11.0));
   diffuseColor.rgb *= uwShade * mix(1.0, 0.8, uwSilt);
+#ifdef UW_DETAIL
+  // Patches of pale-pink coral sand, green algal film and darker rubble (reefLook.ts sandPatch).
+  // A guard of its own keeps the pinned base text of this block unchanged (reefPins.test.ts).
+  diffuseColor.rgb *= uwSandPatch(uwP);
+#endif
 #endif
 #if defined(UW_DETAIL) && defined(UW_PLANT)
   // Each blade its own green: up to 8% toward yellow or blue-green, and a little brighter or darker.
@@ -234,7 +240,11 @@ varying vec3 vUwPlant;
 #endif`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${CAUSTIC_GLSL}`)
+      .replace(
+        '#include <common>',
+        // The sand helpers stay out of CAUSTIC_GLSL, which the hull's pinned fouling program shares.
+        `#include <common>\n${CAUSTIC_GLSL}\n#ifdef UW_DETAIL\n${SAND_GLSL}\n#endif`,
+      )
       .replace('#include <color_fragment>', `#include <color_fragment>\n${SEABED_COLOR_GLSL}`)
       .replace(
         '#include <normal_fragment_maps>',
@@ -253,6 +263,10 @@ varying vec3 vUwPlant;
 #ifdef UW_SHADOW
   // Caustics are the direct sun: none in the hull's shadow.
   uwC *= 1.0 - uwHullShadow(vUwWorld);
+#endif
+#ifdef UW_DETAIL
+  // Brighter caustics on shallow floors (reefLook.ts shallowCaustic).
+  uwC *= uwShallowCaustic(uwDepth);
 #endif
   totalEmissiveRadiance += diffuseColor.rgb * uwC * uUwCaustic * uwFade * uwUp * 0.9;
 #if defined(UW_DETAIL) && defined(UW_PLANT)

@@ -438,7 +438,7 @@ const RINGS = [
 const SEGMENTS = 56;
 
 function buildTerrain(b: MeshBuilder, sh: IslandShape): number {
-  let maxH = 0;
+  let maxH: number;
   const colorAt = (s: number, h: number, x: number, z: number, out: THREE.Color) => {
     const n = valueNoise(x / 9 + 11, z / 9 - 4, sh.seed + 7);
     const edge = sh.sb - 0.03 + 0.05 * (n - 0.5);

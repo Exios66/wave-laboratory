@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { WATER_TYPES } from '../../ocean/waterTypes';
+import RENDERER_SOURCE from '../LabRenderer.ts?raw';
+import MARINE_SOURCE from './marineLife.ts?raw';
+import SCENERY_SOURCE from './scenery.ts?raw';
 import {
   CAMERA_MAX_DEPTH,
   CAMERA_MIN_DEPTH,
   countDraws,
+  deepestDraft,
+  realDraft,
   depthGrade,
   floorDepthAt,
   floorModeAt,
   HOME_REEF,
   HOME_REEF_CREST,
   HOME_REEF_SLOPE,
+  HOME_REEF_TOP,
+  homeReefCrest,
   maxCameraDepth,
   FLOOR_CLEARANCE,
   maxCameraDepthAt,
@@ -75,14 +82,18 @@ describe('underwater draw budget', () => {
         expect(n).toBeLessThanOrEqual(UNDERWATER_BUDGET[tier]);
       }
     }
-    expect(UNDERWATER_BUDGET).toEqual({ full: 6, mid: 3, lite: 1 });
+    expect(UNDERWATER_BUDGET).toEqual({ full: 7, mid: 3, lite: 1 });
   });
 
   it('drops the floor layers in blue water and keeps particulate', () => {
     const d = underwaterDraws('full', 'blue');
-    expect(d.seabed || d.plants || d.hard || d.wrecks).toBe(false);
+    expect(d.seabed || d.plants || d.hard || d.wrecks || d.life).toBe(false);
     expect(d.particles).toBe(true);
     expect(underwaterDraws('lite', 'shelf')).toMatchObject({ seabed: true, particles: false });
+    // Seabed life: the full tier's shelf only.
+    expect(underwaterDraws('full', 'shelf').life).toBe(true);
+    expect(underwaterDraws('mid', 'shelf').life).toBe(false);
+    expect(underwaterDraws('lite', 'shelf').life).toBe(false);
   });
 });
 
@@ -166,7 +177,7 @@ describe('island reefs in deep water', () => {
 });
 
 describe('home reef (submerged seamount at the origin)', () => {
-  it('gives a floor at the origin in the default 4000 m sea, with a crest of 8 to 14 m', () => {
+  it('gives a floor at the origin in the default 4000 m sea, with a crest of 21 to 27 m', () => {
     const centre = floorDepthAt(0, 0, 4000, [HOME_REEF])!;
     expect(centre).toBeGreaterThanOrEqual(HOME_REEF_CREST[0] - 1);
     expect(centre).toBeLessThanOrEqual(HOME_REEF_CREST[0] + 1);
@@ -200,5 +211,71 @@ describe('home reef (submerged seamount at the origin)', () => {
     expect(cam).toBeLessThan(floorDepthAt(0, 0, 4000, [HOME_REEF])!);
     expect(cam).toBeGreaterThanOrEqual(CAMERA_MIN_DEPTH);
     expect(cam).toBeLessThan(HOME_REEF_CREST[0]);
+  });
+});
+
+describe('room under the keel', () => {
+  /** The shallowest floor over the home reef's crest for a deepest draft [m]. */
+  const shallowest = (draft: number) => {
+    const reef = { ...HOME_REEF, crest: homeReefCrest(draft) };
+    let min = Infinity;
+    for (let a = 0; a < 360; a += 3)
+      for (let r = 0; r <= HOME_REEF.radius; r += 10)
+        min = Math.min(min, floorDepthAt(r * Math.cos(a), r * Math.sin(a), 4000, [reef])!);
+    return min;
+  };
+
+  it('keeps the default feeder container ship (7 m draft) well clear of the reef', () => {
+    expect(HOME_REEF_TOP).toBeGreaterThanOrEqual(20);
+    expect(HOME_REEF_CREST[0]).toBe(HOME_REEF_TOP);
+    // Twice the draft or more of clear water under the keel, wherever the crest's relief peaks.
+    expect(shallowest(7)).toBeGreaterThanOrEqual(7 + 1.5 * 7);
+  });
+
+  it('sinks the crest under a deeper ship, keeping at least 1.5 drafts of water under the keel', () => {
+    for (const draft of [0, 3, 7, 11.3]) {
+      const [top, rim] = homeReefCrest(draft);
+      expect(top).toBeGreaterThanOrEqual(3 * draft);
+      expect(rim - top).toBe(HOME_REEF_CREST[1] - HOME_REEF_CREST[0]);
+      expect(shallowest(draft)).toBeGreaterThanOrEqual(2.5 * draft);
+    }
+    expect(homeReefCrest(0)).toEqual(HOME_REEF_CREST);
+    expect(homeReefCrest(Number.NaN)).toEqual(HOME_REEF_CREST);
+  });
+
+  it('stops sinking where the reef would leave the shelf: a VLCC (21 m) keeps a draft clear', () => {
+    const [top, rim] = homeReefCrest(21);
+    expect(rim).toBeLessThanOrEqual(SHELF_MAX_DEPTH - 6);
+    expect(top).toBeGreaterThanOrEqual(2 * 21);
+    expect(shallowest(21)).toBeGreaterThanOrEqual(2 * 21);
+    expect(homeReefCrest(40)).toEqual(homeReefCrest(21));
+  });
+});
+
+describe('deepestDraft', () => {
+  it('takes the deepest real draft and ignores drafts that are not a depth', () => {
+    expect(deepestDraft([5, 12, 7])).toBe(12);
+    expect(deepestDraft([5, Number.NaN, 12, Number.POSITIVE_INFINITY, -3])).toBe(12);
+    expect(deepestDraft([Number.NaN])).toBe(0);
+    expect(deepestDraft([])).toBe(0);
+  });
+});
+
+describe('realDraft', () => {
+  it('keeps a real draft and reads anything that is not a depth as no draft', () => {
+    expect(realDraft(12)).toBe(12);
+    expect(realDraft(0)).toBe(0);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -3]) {
+      expect(realDraft(bad)).toBe(0);
+    }
+  });
+
+  it('is read every frame without building an array of drafts', () => {
+    for (const source of [SCENERY_SOURCE, MARINE_SOURCE]) {
+      expect(source).not.toMatch(/deepestDraft\(\[/);
+      expect(source).toMatch(/realDraft\(frame\.deepestDraft \?\? 0\)/);
+    }
+    const renderer = RENDERER_SOURCE.slice(RENDERER_SOURCE.indexOf('private deepestDraft()'));
+    expect(renderer.slice(0, renderer.indexOf('\n  }'))).not.toMatch(/\[\]|push\(/);
   });
 });

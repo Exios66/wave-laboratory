@@ -108,7 +108,7 @@ const GradeShader = {
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       vec2 d = vUv - 0.5;
-      float v = smoothstep(0.82, 0.18, length(d * vec2(1.0, 0.9)));
+      float v = 1.0 - smoothstep(0.18, 0.82, length(d * vec2(1.0, 0.9)));
       c.rgb *= mix(1.0, v, uVignette);
       // Grain is multiplicative so it follows the image and stays in the linear HDR range.
       float n = hash(gl_FragCoord.xy + fract(uTime * 0.37) * 1000.0) - 0.5;

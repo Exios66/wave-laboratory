@@ -722,6 +722,99 @@ void main() {
 }
 `;
 
+/**
+ * Stars and the Milky Way in the star frame (`uCelestial`, `uGalPole`, `uGalCentre`): the sky
+ * dome's, shared with the ocean's view of the night sky from below (High and Ultra).
+ */
+export const STARS_GLSL = /* glsl */ `float hash13(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+float vnoise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  float n000 = hash13(i);
+  float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+  return mix(
+    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+    u.z);
+}
+float fbm3(vec3 p) {
+  float sum = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 4; i++) {
+    sum += amp * vnoise3(p);
+    p = p * 2.03 + vec3(1.7, 9.2, 3.1);
+    amp *= 0.5;
+  }
+  return sum;
+}
+// One layer of procedural stars on a grid of cells over the star frame: one candidate star per
+// cell, kept when its hash beats the threshold. Returns colour-weighted brightness.
+vec3 starLayer(vec3 c, float scale, float keep, float twinkleT) {
+  vec3 p = c * scale;
+  vec3 cell = floor(p);
+  float n = hash13(cell);
+  if (n < keep) return vec3(0.0);
+  vec3 jitter = vec3(hash13(cell + 11.3), hash13(cell + 27.1), hash13(cell + 43.7)) * 0.5 + 0.25;
+  float r = length(fract(p) - jitter);
+  float mag = (n - keep) / (1.0 - keep);
+  float core = (1.0 - smoothstep(0.0, 0.22, r)) * (0.25 + 0.75 * mag * mag);
+  float tw = 0.78 + 0.22 * sin(twinkleT * (2.0 + 5.0 * fract(n * 91.7)) + n * 400.0);
+  // Blue-white to warm orange, most stars near white.
+  float temp = fract(n * 53.1);
+  vec3 tint = temp < 0.2 ? vec3(1.0, 0.78, 0.6) : temp < 0.5 ? vec3(1.0, 0.95, 0.88) : vec3(0.78, 0.86, 1.0);
+  return tint * core * tw;
+}
+// The Milky Way: a band along the galactic plane, broad and bright toward the core, with
+// star clouds, a dark dust rift down the middle and dust lanes breaking it up.
+// Returns linear radiance; 'density' (0-1) says how crowded with stars the band is here.
+vec3 milkyWay(vec3 c, out float density) {
+  vec3 east = normalize(cross(uGalPole, uGalCentre));
+  float lat = asin(clamp(dot(c, uGalPole), -1.0, 1.0));
+  density = 0.0;
+  if (abs(lat) > 0.8) return vec3(0.0);
+  float lon = atan(dot(c, east), dot(c, uGalCentre));
+  float toCore = exp(-lon * lon / (2.0 * 0.75 * 0.75));
+  // Warp the band so it meanders rather than running as a perfect great circle.
+  float warp = (fbm3(c * 2.2) - 0.5) * 0.1;
+  float l = lat + warp;
+  float width = 0.1 + 0.12 * toCore;
+  float band = exp(-l * l / (2.0 * width * width));
+  // The bulge: a fat glow around the core.
+  float bulge = exp(-(l * l * 1.8 + lon * lon * 0.8) / (2.0 * 0.15 * 0.15));
+  // Knotty star clouds at two scales.
+  float clouds = fbm3(c * 8.0);
+  float fine = fbm3(c * 44.0);
+  float knots = smoothstep(0.35, 0.8, clouds) * (0.3 + 0.7 * smoothstep(0.32, 0.72, fine));
+  float glow = band * (0.15 + 0.85 * knots) * (0.45 + 0.9 * toCore);
+  glow += bulge * (0.8 + 0.6 * fine);
+  // The Great Rift: a ragged dark lane just off the plane, widest toward the core.
+  float riftOff = l - 0.02 - 0.03 * sin(lon * 2.3) - (fbm3(c * 14.0) - 0.5) * 0.05;
+  float riftW = 0.022 + 0.03 * toCore;
+  float rift = exp(-riftOff * riftOff / (2.0 * riftW * riftW));
+  rift *= smoothstep(0.3, 0.6, fbm3(c * 5.0 + 4.0)) * (1.0 - smoothstep(0.3, 2.4, abs(lon)));
+  // Filaments of dust across the band.
+  float dust = smoothstep(0.52, 0.72, fbm3(c * 13.0 + 9.0)) * band;
+  glow *= (1.0 - 0.92 * rift) * (1.0 - 0.7 * dust);
+  density = clamp(band * (0.4 + 0.6 * knots) * (1.0 - 0.8 * rift) * (1.0 - 0.5 * dust), 0.0, 1.0);
+  vec3 armCol = vec3(0.66, 0.74, 1.0);
+  vec3 coreCol = vec3(1.0, 0.8, 0.56);
+  vec3 col = mix(armCol, coreCol, clamp(toCore * 0.7 + bulge * 0.8, 0.0, 1.0));
+  // Pink glow of emission nebulae dotted along the plane.
+  float neb = smoothstep(0.66, 0.86, fbm3(c * 10.0 + 21.0)) * band * (1.0 - rift);
+  return col * glow + vec3(0.95, 0.3, 0.45) * neb * 0.3;
+}`;
+
 export const OCEAN_FRAG = /* glsl */ `
 uniform vec2 uDrift;
 uniform float uWind;
@@ -1074,6 +1167,32 @@ vec2 rainRipples(vec2 p, float rate) {
 // Inside Snell's window the ray refracts out and sees the sky, scaled by the Fresnel
 // transmittance, so the window is rippled by the waves; beyond it the ray is totally internally
 // reflected and shows the water's own colour. Foam occludes the sky, so it reads dark.
+#ifdef HERO_WATER
+// Glow nights (heroWater.ts seaGlow): dinoflagellates flash where the water is disturbed.
+uniform float uBloomSea;
+const vec3 SEA_GLOW_CYAN = vec3(0.25, 0.9, 1.0);
+uniform float uStars;
+uniform mat3 uCelestial;
+uniform vec3 uGalPole;
+uniform vec3 uGalCentre;
+${STARS_GLSL}
+// The night sky through Snell's window (High and Ultra): the Milky Way and the brighter stars,
+// as the sky dome draws them; the finest star dust is lost in the ripples.
+vec3 uwNightSky(vec3 dir) {
+  if (uStars < 0.001 || dir.y <= 0.0) return vec3(0.0);
+  float seen = uStars * (1.0 - gSkyCloudA) * (1.0 - overcastAmount());
+  seen *= mix(0.15, 1.0, smoothstep(0.0, 0.25, dir.y));
+  // Under cloud there is nothing to see: skip the star and Milky Way noise.
+  if (seen < 0.001) return vec3(0.0);
+  float moonWash = smoothstep(-0.05, 0.3, uMoonDir.y);
+  vec3 c = uCelestial * dir;
+  float density;
+  vec3 mw = milkyWay(c, density);
+  vec3 st = starLayer(c, 260.0, 0.982, uSkyTime);
+  st += starLayer(c, 520.0, mix(0.993, 0.955, density), uSkyTime * 1.3) * 0.45;
+  return (mw * 0.1 * (1.0 - 0.3 * moonWash) + st * 0.85) * seen;
+}
+#endif
 vec3 underwaterSurface(vec3 V, vec3 N, float foam) {
   const float UNDERWATER_INDEX = 1.333;
   vec3 T = refract(-V, N, UNDERWATER_INDEX);
@@ -1087,6 +1206,9 @@ vec3 underwaterSurface(vec3 V, vec3 N, float foam) {
     gCloudOrigin = vThreePos;
     gCloudOriginSet = 1.0;
     col = mix(skyColorSteps(normalize(T), uSunDir, 1.0, min(uCloudSteps, 1.0)), uUwScatter, refl);
+#ifdef HERO_WATER
+    col += uwNightSky(normalize(T)) * (1.0 - refl);
+#endif
     gCloudOriginSet = 0.0;
   }
   return mix(col, uUwScatter * 0.35, foam * 0.85);
@@ -1553,6 +1675,11 @@ void main() {
   col = mix(col, foamCol, foam * 0.95);
 #endif
 
+#ifdef HERO_WATER
+  // Glow nights: wakes, breaking crests and foam flash cyan-white and the sea body glows faintly
+  // (before the data overlays, which replace the colour).
+  col += uBloomSea * (0.02 * SEA_GLOW_CYAN + 0.6 * foam * mix(SEA_GLOW_CYAN, vec3(1.0), 0.5));
+#endif
   if (uOverlay > 0.5 && uOverlay < 1.5) {
     float u = clamp(vEta / max(0.25, uHs * 0.75) * 0.5 + 0.5, 0.0, 1.0);
     col = ramp5(u,
@@ -1645,94 +1772,7 @@ uniform vec3 uGalPole;
 uniform vec3 uGalCentre;
 varying vec3 vDir;
 ${SKY}
-float hash13(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
-float vnoise3(vec3 p) {
-  vec3 i = floor(p);
-  vec3 f = fract(p);
-  vec3 u = f * f * (3.0 - 2.0 * f);
-  float n000 = hash13(i);
-  float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
-  float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
-  float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
-  float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
-  float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
-  float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
-  float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
-  return mix(
-    mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-    mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-    u.z);
-}
-float fbm3(vec3 p) {
-  float sum = 0.0;
-  float amp = 0.5;
-  for (int i = 0; i < 4; i++) {
-    sum += amp * vnoise3(p);
-    p = p * 2.03 + vec3(1.7, 9.2, 3.1);
-    amp *= 0.5;
-  }
-  return sum;
-}
-// One layer of procedural stars on a grid of cells over the star frame: one candidate star per
-// cell, kept when its hash beats the threshold. Returns colour-weighted brightness.
-vec3 starLayer(vec3 c, float scale, float keep, float twinkleT) {
-  vec3 p = c * scale;
-  vec3 cell = floor(p);
-  float n = hash13(cell);
-  if (n < keep) return vec3(0.0);
-  vec3 jitter = vec3(hash13(cell + 11.3), hash13(cell + 27.1), hash13(cell + 43.7)) * 0.5 + 0.25;
-  float r = length(fract(p) - jitter);
-  float mag = (n - keep) / (1.0 - keep);
-  float core = smoothstep(0.22, 0.0, r) * (0.25 + 0.75 * mag * mag);
-  float tw = 0.78 + 0.22 * sin(twinkleT * (2.0 + 5.0 * fract(n * 91.7)) + n * 400.0);
-  // Blue-white to warm orange, most stars near white.
-  float temp = fract(n * 53.1);
-  vec3 tint = temp < 0.2 ? vec3(1.0, 0.78, 0.6) : temp < 0.5 ? vec3(1.0, 0.95, 0.88) : vec3(0.78, 0.86, 1.0);
-  return tint * core * tw;
-}
-// The Milky Way: a band along the galactic plane, broad and bright toward the core, with
-// star clouds, a dark dust rift down the middle and dust lanes breaking it up.
-// Returns linear radiance; 'density' (0-1) says how crowded with stars the band is here.
-vec3 milkyWay(vec3 c, out float density) {
-  vec3 east = normalize(cross(uGalPole, uGalCentre));
-  float lat = asin(clamp(dot(c, uGalPole), -1.0, 1.0));
-  density = 0.0;
-  if (abs(lat) > 0.8) return vec3(0.0);
-  float lon = atan(dot(c, east), dot(c, uGalCentre));
-  float toCore = exp(-lon * lon / (2.0 * 0.75 * 0.75));
-  // Warp the band so it meanders rather than running as a perfect great circle.
-  float warp = (fbm3(c * 2.2) - 0.5) * 0.1;
-  float l = lat + warp;
-  float width = 0.1 + 0.12 * toCore;
-  float band = exp(-l * l / (2.0 * width * width));
-  // The bulge: a fat glow around the core.
-  float bulge = exp(-(l * l * 1.8 + lon * lon * 0.8) / (2.0 * 0.15 * 0.15));
-  // Knotty star clouds at two scales.
-  float clouds = fbm3(c * 8.0);
-  float fine = fbm3(c * 44.0);
-  float knots = smoothstep(0.35, 0.8, clouds) * (0.3 + 0.7 * smoothstep(0.32, 0.72, fine));
-  float glow = band * (0.15 + 0.85 * knots) * (0.45 + 0.9 * toCore);
-  glow += bulge * (0.8 + 0.6 * fine);
-  // The Great Rift: a ragged dark lane just off the plane, widest toward the core.
-  float riftOff = l - 0.02 - 0.03 * sin(lon * 2.3) - (fbm3(c * 14.0) - 0.5) * 0.05;
-  float riftW = 0.022 + 0.03 * toCore;
-  float rift = exp(-riftOff * riftOff / (2.0 * riftW * riftW));
-  rift *= smoothstep(0.3, 0.6, fbm3(c * 5.0 + 4.0)) * smoothstep(2.4, 0.3, abs(lon));
-  // Filaments of dust across the band.
-  float dust = smoothstep(0.52, 0.72, fbm3(c * 13.0 + 9.0)) * band;
-  glow *= (1.0 - 0.92 * rift) * (1.0 - 0.7 * dust);
-  density = clamp(band * (0.4 + 0.6 * knots) * (1.0 - 0.8 * rift) * (1.0 - 0.5 * dust), 0.0, 1.0);
-  vec3 armCol = vec3(0.66, 0.74, 1.0);
-  vec3 coreCol = vec3(1.0, 0.8, 0.56);
-  vec3 col = mix(armCol, coreCol, clamp(toCore * 0.7 + bulge * 0.8, 0.0, 1.0));
-  // Pink glow of emission nebulae dotted along the plane.
-  float neb = smoothstep(0.66, 0.86, fbm3(c * 10.0 + 21.0)) * band * (1.0 - rift);
-  return col * glow + vec3(0.95, 0.3, 0.45) * neb * 0.3;
-}
+${STARS_GLSL}
 void main() {
   vec3 dir = normalize(vDir);
   vec3 col = skyColor(dir, uSunDir);

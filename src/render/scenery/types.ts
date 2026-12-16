@@ -96,6 +96,8 @@ export interface SceneryFrame {
   /** 10 m wind [m/s] and the compass bearing it blows FROM [deg]. */
   windSpeed: number;
   windDirectionDeg: number;
+  /** Drawing-buffer height [px], for fading thin features as they shrink below a pixel. */
+  heightPx?: number;
   /** Significant wave height of the current sea [m]. */
   hs: number;
   /** Mean wave period Tm01 of the current sea [s]; absent or NaN for a flat sea. */
@@ -109,6 +111,10 @@ export interface SceneryFrame {
   cameraDepth?: number;
   /** Still-water depth of the experiment [m]: sets the seafloor depth (or blue water when deep). */
   waterDepth?: number;
+  /** Draft [m] of the deepest hull in the experiment: the home reef keeps clear of its keel. */
+  deepestDraft?: number;
+  /** Glow-night strength 0–1 (underwater/glowNight.ts); 0 or absent on an ordinary night. */
+  glowNight?: number;
   /** Island scenery is on: islands raise reef shelves out of deep water. */
   islands?: boolean;
   /** Current Jerlov water type, for underwater tinting and bioluminescence. */

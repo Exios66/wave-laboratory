@@ -9,9 +9,9 @@
  * Shader uniforms added here (shared by the sky dome and the ocean, all 0 = plain daytime):
  *   uNight   0 day … 1 night (night sky gradient, moonlight floor, moon, moon glint)
  *   uDusk    0 … 1 golden-hour tint around sunrise and sunset
- *   uStars   0 … 1 star visibility (sky dome only)
+ *   uStars   0 … 1 star visibility (the sky dome, and the ocean's view of the sky from below)
  *   uMoonDir unit vector toward the moon, Three.js axes
- * and, on the sky dome only, the turning star frame for the stars and the Milky Way:
+ * and, on the sky dome and the ocean, the turning star frame for the stars and the Milky Way:
  *   uCelestial  sky direction → star frame (see celestial.ts)
  *   uGalPole, uGalCentre  the galactic plane's normal and core, star frame
  */
@@ -69,6 +69,13 @@ export interface LightingState {
   skyTable: SkyTable;
   /** The directional (shadow-casting) light is the moon, not the sun. */
   lightIsMoon: boolean;
+  /**
+   * The sun's own daylight 0 … 1 (the `skyMood` curve, none once it is 9° down), with no
+   * moonlight floor: under a fixed sun `daylight` is the sky-light level, which keeps one.
+   */
+  sunlight: number;
+  /** Star visibility 0 … 1; same as the uStars uniform (0 under a fixed sun, which has no stars). */
+  stars: number;
 }
 
 /**
@@ -201,6 +208,8 @@ export class SkyLighting {
     dusk: 0,
     exposureScale: 1,
     lightIsMoon: false,
+    sunlight: 1,
+    stars: 0,
     hemiSky: HEMI_SKY_DAY.clone(),
     hemiGround: HEMI_GROUND_DAY.clone(),
   };
@@ -236,13 +245,16 @@ export class SkyLighting {
       uSkyZenith: { value: new THREE.Vector3() },
       uSunTint: { value: new THREE.Vector3(1, 1, 1) },
     };
-    // The ocean ShaderMaterial uses `oceanUniforms` directly, so adding keys here reaches it.
-    Object.assign(parts.oceanUniforms, shared);
-    Object.assign(parts.skyMaterial.uniforms, shared, {
+    // The star frame: the sky dome's stars, and on High and Ultra the ocean's view of them from
+    // below (through Snell's window).
+    const stars: Record<string, THREE.IUniform> = {
       uCelestial: { value: this.celestial },
       uGalPole: { value: GALACTIC_POLE },
       uGalCentre: { value: GALACTIC_CENTRE },
-    });
+    };
+    // The ocean ShaderMaterial uses `oceanUniforms` directly, so adding keys here reaches it.
+    Object.assign(parts.oceanUniforms, shared, stars);
+    Object.assign(parts.skyMaterial.uniforms, shared, stars);
   }
 
   update(input: LightingInput): LightingState {
@@ -263,8 +275,10 @@ export class SkyLighting {
       st.night = 0;
       st.dusk = 0;
       this.u.uStars.value = 0;
+      st.stars = 0;
       st.skyLight = skyLightLevel(sun.y, 0, 0);
       st.daylight = st.skyLight;
+      st.sunlight = skyMood(env.sunElevationDeg).daylight;
       st.timeOfDay = 12;
       st.exposureScale = 1;
       st.hemiSky.copy(HEMI_SKY_DAY);
@@ -279,8 +293,10 @@ export class SkyLighting {
       st.night = mood.night;
       st.dusk = mood.dusk;
       this.u.uStars.value = mood.stars;
+      st.stars = mood.stars;
       st.skyLight = skyLightLevel(sun.y, mood.night, mood.dusk);
       st.daylight = mood.daylight;
+      st.sunlight = mood.daylight;
       st.timeOfDay = hours;
       skyToStars(hours, this.celestial);
 

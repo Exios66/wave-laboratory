@@ -108,6 +108,31 @@ export interface RendererStats {
   water: WaterStats;
   /** Close-up ship detail as of the last frame, for the quality-switch tests. */
   ship: ShipStats;
+  /** Chance events in the sky as of the last frame (render/sky). */
+  events: EventStats;
+  /**
+   * Seabed life drawn: the creatures (starfish, urchins, cucumbers, anemones, crabs) and, on High
+   * and Ultra, the reef pieces counted again in `reefLife`; 0 when surfaced.
+   */
+  seabedLife: number;
+  /** Of `seabedLife`, the reef's fans, sponges, corals and rock (High and Ultra). */
+  reefLife: number;
+  /** Draw calls the underwater scenery makes (at most `UNDERWATER_BUDGET` for its tier). */
+  underwaterDraws: number;
+  /** Shader programs compiled and alive (three's `renderer.info.programs`). */
+  programs: number;
+}
+
+/** The sky's chance events as of the last frame. */
+export interface EventStats {
+  /** Strength of the rainbow on the rain curtains; 0 with no bow. */
+  rainbow: number;
+  /** A shooting star is crossing the sky. */
+  meteor: boolean;
+  /** A waterspout is standing under a squall. */
+  spout: boolean;
+  /** Glow-night strength 0–1: the reef glows and the plankton bloom (High and Ultra show it). */
+  glowNight: number;
 }
 
 /** Close-up ship detail (render/vessel/shipDetail.ts). */

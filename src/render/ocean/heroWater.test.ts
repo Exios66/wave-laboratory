@@ -7,10 +7,13 @@ import {
   heroDefinesInProgram,
   oceanDefines,
   sameDefines,
+  seaGlow,
   sparkleGain,
 } from './heroWater';
 import { resolveIfdefs } from './glslPreprocess';
-import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT } from './shaders';
+import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT, SKY_FRAG } from './shaders';
+import * as THREE from 'three';
+import { SkyLighting } from '../scenery/lighting';
 
 const HERO = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST']);
 
@@ -176,5 +179,76 @@ describe('hero defines in a compiled program', () => {
   it('finds none in a Low or Medium program, nor in names that only contain them', () => {
     expect(heroDefinesInProgram(key(oceanDefines('medium', false)))).toEqual([]);
     expect(heroDefinesInProgram(key({ NOT_HERO_WATER: '', HERO_WATER_X: '1' }))).toEqual([]);
+  });
+});
+
+describe('the night sky from below', () => {
+  it("shows the night sky through Snell's window on High and Ultra", () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const start = hero.indexOf('vec3 underwaterSurface(');
+    const body = hero.slice(start, hero.indexOf('\n}\n', start));
+    expect(body).toContain('uwNightSky(');
+    expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uwNightSky');
+  });
+
+  it('skips the star and Milky Way noise when cloud hides them', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const start = hero.indexOf('vec3 uwNightSky(');
+    const body = hero.slice(start, hero.indexOf('\n}\n', start));
+    const exit = body.search(/if \(seen < [0-9.e-]+\) return vec3\(0\.0\);/);
+    expect(exit).toBeGreaterThan(0);
+    expect(exit).toBeLessThan(body.indexOf('milkyWay('));
+  });
+
+  it('leaves the sky dome program unchanged', async () => {
+    // Pinned before the star chunk was shared with the ocean (reef plan Task 8); re-pinned when
+    // the chunk's two reversed smoothsteps became 1 − smoothstep, the same curves written the way
+    // GLSL defines (glslEdges.test.ts).
+    expect(await sha256(SKY_FRAG)).toBe(
+      '021ef59da03680dbdab2d497afca5399781ba1023f0ccda2ad4757b865c4e2b9',
+    );
+  });
+
+  it('gives the ocean the same star frame as the sky dome', () => {
+    const sky = new THREE.ShaderMaterial({ uniforms: {} });
+    const ocean: Record<string, THREE.IUniform> = {};
+    new SkyLighting({
+      renderer: {} as THREE.WebGLRenderer,
+      scene: new THREE.Scene(),
+      sun: new THREE.DirectionalLight(),
+      hemi: new THREE.HemisphereLight(),
+      skyMaterial: sky,
+      oceanUniforms: ocean,
+    });
+    for (const k of ['uStars', 'uCelestial', 'uGalPole', 'uGalCentre']) {
+      expect(ocean[k], k).toBeDefined();
+      expect(ocean[k]).toBe(sky.uniforms[k]);
+    }
+  });
+});
+
+describe('the glowing sea from above', () => {
+  it('lights the foam and the sea body with uBloomSea on High and Ultra only', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    expect(hero).toContain('uniform float uBloomSea;');
+    expect(hero).toMatch(/col \+= uBloomSea \* \(0\.02 \* SEA_GLOW_CYAN \+ 0\.6 \* foam \* /);
+    expect(resolveIfdefs(OCEAN_FRAG, new Set(), HERO)).not.toContain('uBloomSea');
+  });
+
+  it('adds the glow before the data overlays, which replace the colour and keep their ramps', () => {
+    const hero = resolveIfdefs(OCEAN_FRAG, new Set(['HERO_WATER']), HERO);
+    const glow = hero.indexOf('col += uBloomSea');
+    expect(glow).toBeGreaterThan(0);
+    expect(glow).toBeLessThan(hero.indexOf('if (uOverlay > 0.5 && uOverlay < 1.5)'));
+  });
+
+  it('is zero unless a glow night is on, and below High', () => {
+    expect(seaGlow('ultra', 0)).toBe(0);
+    expect(seaGlow('high', 0)).toBe(0);
+    expect(seaGlow('high', 0.8)).toBeCloseTo(0.8, 6);
+    expect(seaGlow('ultra', 1)).toBe(1);
+    expect(seaGlow('medium', 1)).toBe(0);
+    expect(seaGlow('low', 1)).toBe(0);
+    expect(seaGlow('ultra', NaN)).toBe(0);
   });
 });

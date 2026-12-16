@@ -240,8 +240,46 @@ describe('underwater budget enforced on the real layer', () => {
   const cam = new THREE.PerspectiveCamera();
   cam.position.set(85, -8, 65);
 
-  it('declares the tier table (6 / 3 / 1)', () => {
-    expect(UNDERWATER_BUDGET).toEqual({ full: 6, mid: 3, lite: 1 });
+  it('declares the tier table (7 / 3 / 1)', () => {
+    expect(UNDERWATER_BUDGET).toEqual({ full: 7, mid: 3, lite: 1 });
+  });
+
+  /** Whether the seabed-life mesh is drawn. */
+  const lifeDrawn = (layer: UnderwaterSceneryLayer): boolean => {
+    let drawn = false;
+    layer.object.traverse((o) => {
+      if (o.name === 'underwater-life' && (o as THREE.Mesh).isMesh) {
+        let v: THREE.Object3D | null = o;
+        let visible = true;
+        while (v) {
+          visible &&= v.visible;
+          v = v.parent;
+        }
+        drawn = visible && ((o as THREE.Mesh).geometry.getAttribute('position')?.count ?? 0) > 0;
+      }
+    });
+    return drawn;
+  };
+
+  it('draws the seabed life on the full tier only, never in blue water or surfaced', () => {
+    const layer = new UnderwaterSceneryLayer();
+    const at = { underwater: true, cameraDepth: 8, daylight: 0.9 };
+    layer.update(makeFrame(cam, { ...at, tier: 'full' }));
+    expect(lifeDrawn(layer)).toBe(true);
+    expect(layer.lifeCount).toBeGreaterThan(0);
+    for (const tier of ['mid', 'lite'] as const) {
+      layer.update(makeFrame(cam, { ...at, tier }));
+      expect(lifeDrawn(layer)).toBe(false);
+    }
+    layer.update(makeFrame(cam, { ...at, tier: 'full' }));
+    layer.update(makeFrame(cam, { underwater: false, tier: 'full' }));
+    expect(lifeDrawn(layer)).toBe(false);
+    // Far out in deep water: no floor, so no life.
+    const blue = new THREE.PerspectiveCamera();
+    blue.position.set(5000, -8, -5000);
+    layer.update(makeFrame(blue, { ...at, tier: 'full', waterDepth: 4000 }));
+    expect(lifeDrawn(layer)).toBe(false);
+    layer.dispose();
   });
 
   for (const tier of TIERS) {

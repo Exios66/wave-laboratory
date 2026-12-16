@@ -35,7 +35,7 @@ import {
   type SchoolSpec,
 } from './marineLifeModel';
 import { reefsNear, seabedDepthAt, underwaterFeaturesNear } from './scenery';
-import type { ReefSource } from './seafloor';
+import { realDraft, type ReefSource } from './seafloor';
 
 /** The plan is rebuilt once the camera is this far [m] from where it was last made. */
 const REPLAN_DISTANCE = 20;
@@ -292,6 +292,7 @@ export class MarineLifeLayer implements SceneryLayer {
   /** Water depth and island state the plan was made for (as the underwater scenery sees them). */
   private planDepth = Number.NaN;
   private planIslands = false;
+  private planDraft = 0;
   private reefs: readonly ReefSource[] = [];
   /** Seabed under a fish, from the same depth and reefs as the scenery layer. */
   private readonly seabed = (x: number, y: number): number =>
@@ -404,12 +405,14 @@ export class MarineLifeLayer implements SceneryLayer {
     envDepth: number,
     islands: boolean,
     cinematic: boolean,
+    draft: number,
   ): void {
     const t = tier ?? 'full';
     this.planCinematic = cinematic;
     this.planDepth = envDepth;
     this.planIslands = islands;
-    this.reefs = reefsNear(wx, wy, { islands });
+    this.planDraft = draft;
+    this.reefs = reefsNear(wx, wy, { islands, draft });
     this.gatherSites(wx, wy);
     this.plan = planMarineLife(wx, wy, t, this.sites, cinematic);
     this.planX = wx;
@@ -446,6 +449,8 @@ export class MarineLifeLayer implements SceneryLayer {
    * 20 m horizontally.
    */
   update(frame: SceneryFrame): void {
+    // Cleared every frame: hidden fish stir no bloom, and visible ones refill the points below.
+    for (const p of this.flarePoints) p.set(1e6, 1e6, 1e6);
     if (!this.enabled || !frame.underwater) {
       this.object.visible = false;
       return;
@@ -459,15 +464,17 @@ export class MarineLifeLayer implements SceneryLayer {
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
     const cinematic = frame.cinematic === true;
+    const draft = realDraft(frame.deepestDraft ?? 0);
     if (
       this.plan === null ||
       tier !== this.planTier ||
       cinematic !== this.planCinematic ||
       envDepth !== this.planDepth ||
       islands !== this.planIslands ||
+      draft !== this.planDraft ||
       Math.hypot(wx - this.planX, wy - this.planY) > REPLAN_DISTANCE
     ) {
-      this.replan(wx, wy, tier, envDepth, islands, cinematic);
+      this.replan(wx, wy, tier, envDepth, islands, cinematic, draft);
     }
 
     // Lit fish on the full tier; the lower tiers keep their Lambert programs.
@@ -482,6 +489,7 @@ export class MarineLifeLayer implements SceneryLayer {
 
     const t = frame.t;
     const pose = this.pose;
+    let flares = 0;
     for (const m of this.meshes) {
       if (!m.mesh.visible) continue;
       const arr = m.mesh.instanceMatrix.array as Float32Array;
@@ -509,10 +517,32 @@ export class MarineLifeLayer implements SceneryLayer {
           arr[o + 13] = -pose.depth;
           arr[o + 14] = -pose.y;
           arr[o + 15] = 1;
+          if (i === 0) flares = this.noteFlare(pose.x, -pose.depth, -pose.y, cam, flares);
         }
       }
       m.mesh.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /**
+   * The four schools nearest the camera (Three.js world, nearest first; unused slots far away):
+   * where fish stir a glow night's bloom to flare (uwParticles `uFlarePts`).
+   */
+  readonly flarePoints: THREE.Vector3[] = Array.from(
+    { length: 4 },
+    () => new THREE.Vector3(1e6, 1e6, 1e6),
+  );
+
+  /** Insert a school's lead fish into the nearest-four list; returns how many slots are filled. */
+  private noteFlare(x: number, y: number, z: number, cam: THREE.Vector3, filled: number): number {
+    const pts = this.flarePoints;
+    const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z);
+    let k = filled;
+    while (k > 0 && pts[k - 1]!.distanceTo(cam) > d) k--;
+    if (k >= 4) return filled;
+    for (let j = Math.min(filled, 3); j > k; j--) pts[j]!.copy(pts[j - 1]!);
+    pts[k]!.set(x, y, z);
+    return Math.min(4, filled + 1);
   }
 
   /** Dispose the meshes, materials and geometries and remove the meshes from the group. */

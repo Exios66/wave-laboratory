@@ -252,9 +252,9 @@ export class HullForces {
       const cx0 = acc.cx;
       const cy0 = acc.cy;
       const cz0 = acc.cz;
-      let wu = 0;
-      let wv = 0;
-      let ww = 0;
+      let wu: number;
+      let wv: number;
+      let ww: number;
       if (count === 3) {
         acc.tri(
           BX[i0]!,
