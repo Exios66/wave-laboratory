@@ -17,6 +17,7 @@ import type {
 } from '../vessel/api';
 import { collisionDamage } from '../vessel/damage';
 import { footprintContact, resolveContact, verticallyClear } from './collisions';
+import { CREST_SPOT_SLOT, crestSpots, type CrestSpot } from './crestSpots';
 import { seaDiagnostics } from './diagnostics';
 import { Recorder } from './recorder';
 import { WeatherField } from '../weather/weather';
@@ -73,6 +74,7 @@ export class Simulation {
   readonly recorder: Recorder;
   private lastStepMs = 0;
   private pendingCollisions: CollisionEvent[] = [];
+  private crestCache: { slot: number; x: number; y: number; spots: CrestSpot[] } | null = null;
   private readonly lastPairEvent = new Map<string, number>();
 
   constructor(experiment: Experiment, options: SimulationOptions) {
@@ -169,7 +171,26 @@ export class Simulation {
     if (cameraProbe && Number.isFinite(cameraProbe.x) && Number.isFinite(cameraProbe.y)) {
       frame.cameraSurface = this.cameraSurface(cameraProbe.x, cameraProbe.y);
     }
+    const focus = cameraProbe?.crests;
+    if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.y)) {
+      frame.crests = this.crestsNear(focus.x, focus.y);
+    }
     return frame;
+  }
+
+  /**
+   * Crest spots round a focus at the current time, re-drawn once per time slot (and when the
+   * focus moves far) so the worker samples the surface only a few times a second.
+   */
+  private crestsNear(x: number, y: number): CrestSpot[] {
+    const t = this.clock.time;
+    const slot = Math.floor(t / CREST_SPOT_SLOT);
+    const c = this.crestCache;
+    if (c && c.slot === slot && Math.hypot(c.x - x, c.y - y) < 20) return c.spots;
+    const hs = 4 * Math.sqrt(this.field.representedVariance);
+    const spots = crestSpots((px, py) => this.field.surface(px, py, t), x, y, hs, slot);
+    this.crestCache = { slot, x, y, spots };
+    return spots;
   }
 
   /** Collision events since the last call. */

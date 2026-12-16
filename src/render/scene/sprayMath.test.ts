@@ -7,6 +7,7 @@ import {
   pointVerticalSpeed,
   scheduleCrestBursts,
   slamStrength,
+  spindriftParticles,
   spindriftRate,
   spindriftStrength,
   sprayAlpha,
@@ -135,18 +136,53 @@ describe('emitter schedulers', () => {
     expect(drawCount(1e6, 1, 0, 10)).toEqual([10, 0]);
   });
 
+  const spots = [
+    { x: 40, y: -20, eta: 1.6 },
+    { x: -90, y: 75, eta: 2.1 },
+    { x: 12, y: 150, eta: 1.2 },
+  ];
+
   it('is calm below the whitecap onset and deterministic otherwise', () => {
-    expect(scheduleCrestBursts(4, 1, 1, 0, 1, makeRng(1)).bursts).toHaveLength(0);
-    const a = scheduleCrestBursts(18, 4, 0.5, 0, 1, makeRng(7));
-    const b = scheduleCrestBursts(18, 4, 0.5, 0, 1, makeRng(7));
+    expect(scheduleCrestBursts(4, 1, spots, 1, 0, 1, makeRng(1)).bursts).toHaveLength(0);
+    const a = scheduleCrestBursts(18, 4, spots, 0.5, 0, 1, makeRng(7));
+    const b = scheduleCrestBursts(18, 4, spots, 0.5, 0, 1, makeRng(7));
     expect(a).toEqual(b);
     expect(a.bursts.length).toBeGreaterThan(0);
-    for (const x of a.bursts) {
-      expect(Math.hypot(x.dx, x.dz)).toBeGreaterThanOrEqual(14);
-      expect(x.count).toBeGreaterThanOrEqual(3);
-    }
-    const heavy = scheduleCrestBursts(25, 6, 1, 0, 1, makeRng(3)).bursts.length;
-    const light = scheduleCrestBursts(9, 1, 1, 0, 1, makeRng(3)).bursts.length;
+    for (const x of a.bursts) expect(x.count).toBeGreaterThanOrEqual(3);
+    const heavy = scheduleCrestBursts(25, 6, spots, 1, 0, 1, makeRng(3)).bursts.length;
+    const light = scheduleCrestBursts(9, 1, spots, 1, 0, 1, makeRng(3)).bursts.length;
     expect(heavy).toBeGreaterThan(light);
+  });
+
+  it('throws every burst from a real crest, at its height', () => {
+    const { bursts } = scheduleCrestBursts(20, 4, spots, 1, 0, 1, makeRng(11));
+    expect(bursts.length).toBeGreaterThan(0);
+    for (const b of bursts) {
+      const on = spots.some(
+        (s) =>
+          Math.abs(b.x - s.x) < 1e-9 &&
+          Math.abs(b.y - s.y) < 1e-9 &&
+          Math.abs(b.height - s.eta) < 1e-9,
+      );
+      expect(on, JSON.stringify(b)).toBe(true);
+    }
+  });
+
+  it('throws nothing when no crest is high enough', () => {
+    const r = scheduleCrestBursts(20, 4, [], 1, 0.7, 1, makeRng(11));
+    expect(r.bursts).toEqual([]);
+    expect(Number.isFinite(r.carry)).toBe(true);
+  });
+
+  it('blows spindrift off the crests, downwind', () => {
+    const wind = { u: 18, v: -9 };
+    const drift = spindriftParticles(spots, 40, wind, 0.6, makeRng(5));
+    expect(drift).toHaveLength(40);
+    for (const p of drift) {
+      expect(spots.some((s) => Math.abs(p.height - s.eta) < 1e-9)).toBe(true);
+      expect(p.vx * wind.u + p.vy * wind.v).toBeGreaterThan(0);
+      expect(p.vz).toBeGreaterThan(0);
+    }
+    expect(spindriftParticles([], 40, wind, 0.6, makeRng(5))).toEqual([]);
   });
 });

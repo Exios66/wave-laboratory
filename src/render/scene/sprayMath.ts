@@ -10,6 +10,7 @@
  * which is exactly  x0 + w t + (v0 - w)(1 - e^{-kt})/k + (g/k)(t - (1 - e^{-kt})/k).
  * The shader evaluates this per vertex from the birth state, so nothing is integrated on the CPU.
  */
+import type { CrestSpot } from '../../sim/crestSpots';
 
 export const GRAVITY = 9.81;
 
@@ -125,10 +126,10 @@ export function drawCount(rate: number, dt: number, carry: number, cap: number):
 
 /** A puff of spray torn off a breaking crest near the camera. */
 export interface CrestBurst {
-  /** Offset from the focus point (three.js x/z) [m]. */
-  dx: number;
-  dz: number;
-  /** Height above the mean surface [m]. */
+  /** Where it leaves the crest (world: x east, y north) [m]. */
+  x: number;
+  y: number;
+  /** Height of that crest above the mean surface [m]. */
   height: number;
   /** Particles in the burst. */
   count: number;
@@ -137,18 +138,17 @@ export interface CrestBurst {
 }
 
 /**
- * Cheap deterministic proxy for breaking crests. The render side has no CPU ocean, so instead of
- * sampling the surface for steep, foaming crests the bursts are scattered around the focus point
- * at a rate that follows the whitecap onset (about 7 m/s, Beaufort 4) and the sea state (Hs),
- * with a bias toward the camera. Heights ride on the significant wave height. The shader ocean
- * paints foam where its crests really break; this only adds airborne spray in the same
- * conditions, so nothing is ever tied to a specific crest.
+ * Spray torn off breaking crests near the camera. The bursts come at a rate that follows the
+ * whitecap onset (about 7 m/s, Beaufort 4) and the sea state (Hs), and each one leaves one of
+ * the crest spots the simulation found on the sea the ships ride (src/sim/crestSpots.ts), at
+ * that crest's height. With no crest high enough there is no spray.
  *
  * @param budget particle budget scale (1 at the high tier)
  */
 export function scheduleCrestBursts(
   wind: number,
   hs: number,
+  spots: readonly CrestSpot[],
   dt: number,
   carry: number,
   budget: number,
@@ -159,20 +159,58 @@ export function scheduleCrestBursts(
   const rate = onset * sea * 14 * budget; // bursts per second
   const [n, rest] = drawCount(rate, dt, carry, 24);
   const bursts: CrestBurst[] = [];
+  if (spots.length === 0) return { bursts, carry: rest };
   for (let i = 0; i < n; i++) {
-    // sqrt-biased radius would favour the far field; squaring the draw favours the camera.
-    const u = rng();
-    const r = 14 + 190 * u * u;
-    const a = rng() * Math.PI * 2;
+    const spot = spots[Math.min(spots.length - 1, Math.floor(rng() * spots.length))]!;
     bursts.push({
-      dx: r * Math.cos(a),
-      dz: r * Math.sin(a),
-      height: hs * (0.15 + 0.35 * rng()),
+      x: spot.x,
+      y: spot.y,
+      height: spot.eta,
       count: 3 + Math.floor(rng() * 6),
       up: 1.2 + 2.5 * onset * rng() + 0.25 * hs,
     });
   }
   return { bursts, carry: rest };
+}
+
+/** A spindrift particle at birth (world: x east, y north, z up) [m], [m/s]. */
+export interface SpindriftParticle {
+  x: number;
+  y: number;
+  height: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+/**
+ * `n` spindrift particles torn off the crest spots by a wind (u east, v north) [m/s] of the
+ * given spindrift strength: each is born on a crest at its height and carried downwind.
+ */
+export function spindriftParticles(
+  spots: readonly CrestSpot[],
+  n: number,
+  wind: { u: number; v: number },
+  strength: number,
+  rng: () => number,
+): SpindriftParticle[] {
+  if (spots.length === 0) return [];
+  const out: SpindriftParticle[] = [];
+  for (let i = 0; i < n; i++) {
+    const spot = spots[Math.min(spots.length - 1, Math.floor(rng() * spots.length))]!;
+    // Spread along the crest a little so one spot does not emit a single thread.
+    const jitter = (rng() - 0.5) * (2 + 4 * strength);
+    const speed = Math.hypot(wind.u, wind.v) || 1;
+    out.push({
+      x: spot.x - (wind.v / speed) * jitter,
+      y: spot.y + (wind.u / speed) * jitter,
+      height: spot.eta,
+      vx: wind.u * 0.7,
+      vy: wind.v * 0.7,
+      vz: 0.5 + rng() * 2,
+    });
+  }
+  return out;
 }
 
 /** Particles per second for the spindrift of a given wind speed, before the budget scale. */
