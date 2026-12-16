@@ -76,8 +76,8 @@ describe('foam step', () => {
 
 describe('breaking gate', () => {
   it('reduces to the whole-sea Monahan gate for share 1', () => {
-    expect(whitecapGate(0.04, 0, 1)).toBeCloseTo(0.62 + 0.45 * 0.2, 12);
-    expect(whitecapGate(0.04, 1, 1)).toBeCloseTo(0.62 + 0.45 * 0.2 + 0.15, 12);
+    expect(whitecapGate(0.04, 0, 1)).toBeCloseTo(0.72 + 0.62 * 0.2, 12);
+    expect(whitecapGate(0.04, 1, 1)).toBeCloseTo(0.72 + 0.62 * 0.2 + 0.15, 12);
   });
 
   it('moves toward 1 for a cascade that carries little of the compression', () => {
@@ -157,11 +157,11 @@ describe('whitecap onset', () => {
     expect(WHITECAP_ONSET_WIND).toEqual([3, 4.5]);
     const mid = whitecapGate(whitecapFraction(3.75), 0, 1);
     expect(mid).toBeGreaterThan(-1);
-    expect(mid).toBeLessThan(0.62);
+    expect(mid).toBeLessThan(0.72);
     for (const u of [4.5, 5, 10, 25]) {
       const w = whitecapFraction(u);
       for (const [share, margin] of cases) {
-        const gate = Math.min(0.62 + 0.45 * Math.sqrt(w), 1);
+        const gate = Math.min(0.72 + 0.62 * Math.sqrt(w), 1);
         expect(whitecapGate(w, 0, share, margin)).toBeCloseTo(1 - (1 - gate + margin) * share, 12);
       }
     }
@@ -172,6 +172,6 @@ describe('whitecap onset', () => {
     expect(FOAM_SIM_FRAG).toContain(glslFloat(WHITECAP_GATE_SLOPE));
     expect(FOAM_SIM_FRAG).toContain(glslFloat(whitecapFraction(WHITECAP_ONSET_WIND[0])));
     expect(FOAM_SIM_FRAG).toContain(glslFloat(whitecapFraction(WHITECAP_ONSET_WIND[1])));
-    expect(SHADER_SOURCE).not.toMatch(/0\.62 \+ 0\.45/);
+    expect(SHADER_SOURCE).not.toMatch(/0\.(62 \+ 0\.45|72 \+ 0\.62)/);
   });
 });

@@ -16,7 +16,7 @@ const glf = (v: number): string => v.toFixed(4);
  */
 
 import { BREAKING_JACOBIAN } from '../../ocean/overlays';
-import { FOAM_GATE_GLSL } from './foamGate';
+import { FOAM_GATE_GLSL, FOAM_STRETCH_FLOOR, glslFloat } from './foamGate';
 import { RIPPLE_ROUGHNESS_GLSL, SUBGRID_SLOPE_VARIANCE_GLSL } from './calmWater';
 
 export const FFT_VERT = /* glsl */ `
@@ -1578,7 +1578,7 @@ void main() {
     }
     // Left-behind foam thins where the surface is stretching again and stays dense where the
     // fine waves still compress it, which gives a 4 m foam texel its metre-scale structure.
-    foamAcc *= mix(0.4, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
+    foamAcc *= mix(${glslFloat(FOAM_STRETCH_FLOOR)}, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
     // Crests breaking this instant show at once, before the maps have built up their trails.
     float instAll = foamInject(jacobian, foamGate(uWhitecap, squall, 1.0, 0.0), 1.0, onCrest);
     foamAcc = max(foamAcc, instAll);

@@ -8,11 +8,18 @@ import { whitecapFraction } from '../../weather/weather';
 
 /**
  * Breaking gate J < WHITECAP_GATE_BASE + WHITECAP_GATE_SLOPE √W, calibrated with the cascade
- * margins so the foam a weather sea leaves covers Monahan & O'Muircheartaigh's W(U) within a
- * factor of two from 5 to 25 m/s (src/render/ocean/monahan.test.ts).
+ * margins so the foam the view draws for a weather sea at the default (High) quality covers
+ * Monahan & O'Muircheartaigh's W(U) within a factor of two from 5 to 25 m/s
+ * (src/render/ocean/monahan.test.ts, through the CPU mirror in src/test/foamCoverage.ts).
  */
-export const WHITECAP_GATE_BASE = 0.62;
-export const WHITECAP_GATE_SLOPE = 0.45;
+export const WHITECAP_GATE_BASE = 0.72;
+export const WHITECAP_GATE_SLOPE = 0.62;
+/**
+ * Share of left-behind foam that survives where the whole surface is stretching again (J above
+ * 1.15); it is all kept where the fine waves still compress the water (J below 0.8). This gives a
+ * coarse foam texel its metre-scale structure.
+ */
+export const FOAM_STRETCH_FLOOR = 0.4;
 /** Extra gate inside a squall line, per unit of squall strength. */
 export const WHITECAP_GATE_SQUALL = 0.15;
 /**
