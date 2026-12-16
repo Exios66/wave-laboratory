@@ -211,6 +211,20 @@ const CRAB_CYCLE = 10;
 const CRAB_MOVE = 0.35;
 /** Its spots lie within this distance of home [m]. */
 const CRAB_REACH = 1.5;
+/** How far a scuttling crab may stray above or below a sloping floor [m]. */
+export const CRAB_HOVER = 0.03;
+/** Half the span [m] over which the floor's slope under a crab is measured. */
+const CRAB_SLOPE_SPAN = 0.75;
+
+/**
+ * The share of {@link CRAB_REACH} a crab scuttles on a floor of this slope (rise over run): all
+ * of it on the flat, less on a slope, so it never strays more than {@link CRAB_HOVER} off it.
+ */
+export function crabReach(slope: number): number {
+  if (!Number.isFinite(slope)) return 0;
+  const s = Math.abs(slope);
+  return s * CRAB_REACH <= CRAB_HOVER ? 1 : CRAB_HOVER / (s * CRAB_REACH);
+}
 
 function crabHash(k: number, phase: number): number {
   const s = Math.sin(k * 12.9898 + phase * 78.233) * 43758.5453;
@@ -313,7 +327,8 @@ vec3 lifeMotion(vec4 anim, float t) {
   float kind = floor(anim.x + 0.001);
   float w = anim.x - kind;
   if (kind > 3.5 && kind < 4.5) {
-    vec2 o = crabOffset(anim.y, t);
+    // A crab on a slope scuttles a shorter way (its reach in the sway weight's place).
+    vec2 o = crabOffset(anim.y, t) * (w / 0.9);
     return vec3(o.x, 0.0, o.y);
   }
   if (kind > 2.5) {
@@ -928,7 +943,7 @@ const SHARED_SHAPES = new LifeShapeCache();
 /**
  * Merge every creature into one geometry in world space (Three axes), each standing on the drawn
  * seabed over the floor `depthAt(x, y)` [m, positive down] (see {@link drawnFloorDepth}). Attributes: position, normal (flat), color and `aAnim` =
- * (kind code + sway weight, phase, anchor x, anchor z), and `aGlow` (the night glow colour, 0 where
+ * (kind code + 0.9 × sway weight, or for a crab its reach, phase, anchor x, anchor z), and `aGlow` (the night glow colour, 0 where
  * a vertex does not glow).
  */
 export function buildLifeGeometry(
@@ -961,6 +976,20 @@ export function buildLifeGeometry(
     const k = spec.scale;
     const code = LIFE_CODE[spec.kind];
     const lit = glowOf(spec.kind, spec.phase);
+    // Crabs carry their reach in the sway weight's place: shorter on a slope (see crabReach).
+    let reach = 0;
+    if (spec.kind === 'crab') {
+      const h = CRAB_SLOPE_SPAN;
+      const gx =
+        (drawnFloorDepth(spec.x + h, spec.y, depthAt) -
+          drawnFloorDepth(spec.x - h, spec.y, depthAt)) /
+        (2 * h);
+      const gy =
+        (drawnFloorDepth(spec.x, spec.y + h, depthAt) -
+          drawnFloorDepth(spec.x, spec.y - h, depthAt)) /
+        (2 * h);
+      reach = crabReach(Math.hypot(gx, gy));
+    }
     col.set(shape.col, v * 3);
     const n = shape.pos.length / 3;
     for (let j = 0; j < n; j++, v++) {
@@ -984,7 +1013,7 @@ export function buildLifeGeometry(
       nrm[v * 3] = nx * c - nz * sn;
       nrm[v * 3 + 1] = shape.nrm[j * 3 + 1]!;
       nrm[v * 3 + 2] = nx * sn + nz * c;
-      anim[v * 4] = code + 0.9 * sway;
+      anim[v * 4] = code + 0.9 * (spec.kind === 'crab' ? reach : sway);
       anim[v * 4 + 1] = spec.phase;
       anim[v * 4 + 2] = ax;
       anim[v * 4 + 3] = az;

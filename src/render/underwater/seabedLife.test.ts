@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   buildLifeGeometry,
+  CRAB_HOVER,
   crabOffset,
   LIFE_CAP,
   LIFE_CELL,
@@ -484,5 +485,39 @@ describe('the reef under the deepest hull', () => {
     const specs = seabedLifeNear(0, 0, LIFE_RANGE, 4000, [reef]);
     const corals = specs.filter((sp) => REEF_KINDS.includes(sp.kind));
     expect(corals.length).toBeGreaterThan(50);
+  });
+});
+
+describe('crabs on a slope', () => {
+  const crab: LifeSpec = { kind: 'crab', x: 12, y: 21, yaw: 0.3, scale: 2, phase: 0.42 };
+  /** The share of its full reach the built crab scuttles (aAnim.x past the crab code, / 0.9). */
+  const reachOn = (depthAt: (x: number, y: number) => number) => {
+    const geo = buildLifeGeometry([crab], depthAt, new LifeShapeCache());
+    const a = geo.getAttribute('aAnim') as THREE.BufferAttribute;
+    const reach = (a.getX(0) - LIFE_CODE.crab) / 0.9;
+    geo.dispose();
+    return reach;
+  };
+
+  it('scuttles its full reach on a flat floor', () => {
+    expect(reachOn(() => 20)).toBeCloseTo(1, 6);
+  });
+
+  it('keeps within a few centimetres of a sloping floor wherever it scuttles', () => {
+    for (const slope of [1 / 6, 1 / 2]) {
+      // Deeper to the east: a crab offset by x along Three x is off the floor by slope × x.
+      const reach = reachOn((x) => 20 + slope * x);
+      expect(reach).toBeGreaterThan(0);
+      let worst = 0;
+      for (let t = 0; t < 600; t += 0.25) {
+        const [ox] = crabOffset(crab.phase, t);
+        worst = Math.max(worst, Math.abs(slope * ox * reach));
+      }
+      expect(worst, `slope ${slope}`).toBeLessThanOrEqual(CRAB_HOVER + 1e-6);
+    }
+  });
+
+  it('scales the scuttle by that reach in the shader', () => {
+    expect(LIFE_GLSL).toContain('crabOffset(anim.y, t) * (w / 0.9)');
   });
 });
