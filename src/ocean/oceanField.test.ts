@@ -115,8 +115,10 @@ describe('OceanField', () => {
       const e = env({ depth: 4000, choppiness: lambda });
       const f = new OceanField([regular(4, 10, 270)], e);
       const sea = (f as unknown as { sea: { regular: { stokes: boolean; k: number }[] } }).sea;
-      sea.regular[0].stokes = stokes;
-      const k = sea.regular[0].k;
+      const wave = sea.regular[0];
+      if (!wave) throw new Error('expected one regular wave');
+      wave.stokes = stokes;
+      const k = wave.k;
       const L = (2 * Math.PI) / k;
       let sum = 0;
       for (let i = 0; i < 400; i++) sum += f.surface((i / 400) * L, 0, 0).eta;
