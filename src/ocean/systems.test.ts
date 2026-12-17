@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { env, jonswap } from '../test/fixtures';
+import { weatherFollowingSea } from './seaAgreement';
 import { makeSpectrum, zerothMoment } from './spectra';
 import {
   LONG_SWELL_COMPONENTS,
@@ -74,5 +75,17 @@ describe('long swells drawn analytically', () => {
     const sea = resolveSea([swell(20)], env());
     const dirs = new Set(sea.regular.map((r) => Math.atan2(r.dirY, r.dirX).toFixed(4)));
     expect(dirs.size).toBeGreaterThan(6);
+  });
+});
+
+describe('a wind sea in still air', () => {
+  it('raises nothing, so a glassy calm stays glassy', () => {
+    const follower = weatherFollowingSea();
+    expect(resolveSea([follower], env({ windSpeed: 0 })).spectral).toHaveLength(0);
+    expect(
+      resolveSea([{ ...follower, followWeather: false, windSpeed: 0 }], env()).spectral,
+    ).toHaveLength(0);
+    // Any breath of wind still raises its (tiny) sea.
+    expect(resolveSea([follower], env({ windSpeed: 0.3 })).spectral).toHaveLength(1);
   });
 });

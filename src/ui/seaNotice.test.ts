@@ -16,7 +16,8 @@ describe('the sea-and-wind notice', () => {
     const w = x.waves[0]!;
     const n = seaNotice({ kind: 'wind-too-low', systemId: w.id }, x.waves, 2);
     expect(n.text).toBe(
-      `“${w.name}” is driven by its own wind while the weather is near calm (Bf 2).`,
+      `“${w.name}” is driven by its own wind while the weather is near calm (Bf 2). ` +
+        'Turn on “Follow the weather wind” or lower its wind speed.',
     );
     expect(n.action).toEqual({ kind: 'select', label: 'Show it', systemId: w.id });
   });

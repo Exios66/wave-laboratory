@@ -5,7 +5,7 @@
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
-import type { CameraSurface, SimFrame } from '../sim/types';
+import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
 import type { VesselDefinition } from '../vessel/api';
 import type { AmbienceSettings } from './scenery/types';
 import type { GpuPass } from './gpuTimer';
@@ -214,9 +214,9 @@ export interface LabRendererApi {
   setSelection(id: string | null): void;
   /**
    * Where the sea surface should be sampled for the camera, as a world point (x east, y north)
-   * [m], or null while the camera is too high to matter.
+   * [m], with the point to find spray crests round in a strong wind; null when neither matters.
    */
-  cameraProbePoint(): { x: number; y: number } | null;
+  cameraProbePoint(): CameraProbe | null;
   /** Sea surface under the camera from the worker, at simulation time `t`. */
   setCameraSurface(surface: CameraSurface | null, t: number): void;
   /** The flight the Plane camera is riding, or null (not riding, or not yet aboard). */

@@ -22,7 +22,9 @@ export function seaNotice(
   }
   const name = waves.find((w) => w.id === m.systemId)?.name ?? 'A wind sea';
   return {
-    text: `“${name}” is driven by its own wind while the weather is near calm (Bf ${bf}).`,
+    text:
+      `“${name}” is driven by its own wind while the weather is near calm (Bf ${bf}). ` +
+      'Turn on “Follow the weather wind” or lower its wind speed.',
     action: { kind: 'select', label: 'Show it', systemId: m.systemId },
   };
 }

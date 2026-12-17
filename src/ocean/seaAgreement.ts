@@ -80,14 +80,17 @@ export function seaMismatch(waves: readonly WaveSystem[], env: Environment): Sea
 }
 
 /**
- * Apply a weather preset: its mean wind, sun and weather, plus a weather-following sea when no
- * system follows the weather yet. Existing systems are never changed.
+ * Apply a weather preset: its mean wind, sun and weather, plus a weather-following sea when the
+ * experiment has no wind sea yet (only swell, or nothing). Existing systems are never changed; a
+ * hand-built wind sea that is now too low for the wind is left to the sea notice to offer one.
  */
 export function applyWeatherPreset(draft: Experiment, preset: WeatherPreset): void {
   draft.environment.windSpeed = preset.wind.windSpeed;
   if (preset.wind.sunElevationDeg !== undefined)
     draft.environment.sunElevationDeg = preset.wind.sunElevationDeg;
   draft.weather = structuredClone(preset.weather);
-  const follows = draft.waves.some((w) => w.enabled && w.kind === 'wind' && w.followWeather);
-  if (!follows) draft.waves.push(weatherFollowingSea());
+  const windSea = draft.waves.some(
+    (w) => w.enabled && (w.kind === 'wind' || (w.kind === 'spectrum' && !w.swell)),
+  );
+  if (!windSea) draft.waves.push(weatherFollowingSea());
 }

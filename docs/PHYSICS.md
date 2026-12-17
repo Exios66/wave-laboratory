@@ -228,12 +228,15 @@ the diagnostics say "The view draws the 48 largest of N analytic waves; ships fe
 **Sea and wind agreement** (`src/ocean/seaAgreement.ts`). The scene panel warns when the sea
 cannot be the one the wind would raise:
 
-- wind below 3 m/s and a system on its own wind above 8 m/s: "Show it" opens that system;
+- wind below 3 m/s and a system on its own wind above 8 m/s: "Show it" opens that system, and
+  the notice says to turn on "Follow the weather wind" or lower its wind speed;
 - wind of 8 m/s or more and no wind sea at least half the height the wind would raise over
   200 km (`expectedWindSeaHs`): "Add a weather sea" adds a wind system that follows the weather.
 
 An enabled system that follows the weather always counts as agreeing, whatever its fetch.
-Choosing a weather preset adds such a system when there is none. Every preset and the Draupner
+Choosing a weather preset adds such a system only when the experiment has no wind sea at all
+(a wind system or a spectrum not marked swell); a hand-built wind sea is never doubled, and if it
+is now too low for the wind the notice offers the weather sea. Every preset and the Draupner
 experiment pass the check.
 
 **Whitecaps** (`src/render/ocean/foamSim.ts`, mirrored in `FOAM_GLSL`). Each of the 1024, 256
@@ -289,7 +292,8 @@ start from those spots, so they leave crests and not troughs.
 capillary ripples. The close-range ripple normal fades out as smoothstep(0, 3, U) ·
 clamp(0.35 + 0.05 U, 0.2, 2.5), and the sub-pixel slope variance that widens the sun glint falls
 from 0.002 + 0.0011 U (3 m/s and up) to a floor of 0.0008 in still air. A windless sea
-mirrors the sky with a tight glint; from 3 m/s up both are as before.
+mirrors the sky with a tight glint; from 3 m/s up both are as before. In still air (U = 0) a
+wind sea, weather-following or on its own wind, raises nothing at all.
 
 ## Coast
 
