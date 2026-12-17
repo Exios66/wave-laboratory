@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { beaufortFromWind } from '../../core/units';
 import { seaMismatch, weatherFollowingSea } from '../../ocean/seaAgreement';
 import type { VesselType, WaveSystem, Weather } from '../../schema/experiment';
+import { coastLabel } from '../coast';
 import { newProbe, newVessel, newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
 import { healthPercent, healthTone } from '../health';
 import { seaNotice } from '../seaNotice';
@@ -191,7 +192,12 @@ export function ScenePanel() {
             <TreeItem
               icon="globe"
               label="Water, wind & sun"
-              meta={exp.environment.depth >= 1000 ? 'deep' : `${exp.environment.depth} m`}
+              meta={[
+                exp.environment.depth >= 1000 ? 'deep' : `${exp.environment.depth} m`,
+                coastLabel(exp.environment.coast.kind),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               current={isSelected(selection, 'environment')}
               onSelect={() => lab().select({ kind: 'environment' })}
             />

@@ -295,6 +295,77 @@ from 0.002 + 0.0011 U (3 m/s and up) to a floor of 0.0008 in still air. A windle
 mirrors the sky with a tight glint; from 3 m/s up both are as before. In still air (U = 0) a
 wind sea, weather-following or on its own wind, raises nothing at all.
 
+## Coast
+
+**The setting** (`environment.coast`, saved in the experiment). `none` (the default, and every
+preset) is the open sea: nothing below changes a single number. `homeReef` makes the home reef
+a ring round the start; `islands` makes the islands a coast that the sea and the ships meet.
+
+**The field** (`src/ocean/coast/coastField.ts`). A deterministic transfer field baked in the sim
+worker in 256 m tiles of 8 m cells. Each cell holds the seabed depth h, one height factor per
+FFT cascade band (4) and a breaking strength. A band is described by its energy period, its
+energy-weighted mean direction and its energy (`bands.ts`); analytic waves join the band nearest
+their period. Focused groups are transient and shape the bands only when nothing steady does (a
+sea of groups alone is described by the groups' own waves). `OceanField` multiplies each cascade
+term and each analytic wave by its band's factor at the wave's label point (a regular wave's
+Stokes second harmonic is the scaled wave's own, under the same a/4 cap as on the GPU), so ships,
+gauges and the view read the same sea. Only heights change: wavelengths and directions do not.
+
+The felt seabed (`src/world/coastSeabed.ts`) is exactly the experiment's depth on open water,
+with no shelf relief, so a shallow experiment's own sea is never shoaled or broken by it. Relief
+is added only where a coast's reef rises above that floor: the ring under `homeReef`, the
+islands' reefs and land under `islands`. The sunk home seamount is scenery only.
+
+For a band the factor is f = S · K_s · c, bilinear between cell centres, exactly 1 where the
+seabed is the open sea's and nothing is upwave within 2 km:
+
+- **Shelter S.** March upwave from the cell to 2 km in 16 m steps, with 9 samples across the
+  ray spread over the diffraction width w = √(λ s / 2) at distance s. Each sample reads how
+  blocked the water is (1 on land; over a shoal 1 − the breaking cap there), the samples are
+  averaged with Gaussian weights, and the occlusion O is the largest of those values times a
+  taper that falls from 1 at 1.5 km to 0 at 2 km. The wind regrows short waves behind the
+  obstacle: R = 1 − exp(−s / (20 λ)) when the wind U > 0 and the band's phase speed c < 1.2 U,
+  where s is the distance back to the obstacle. S = max(1 − O, R). Behind an island 200 m across,
+  one radius behind its downwave shore, the peak band is at most 0.5 (validation V6).
+- **Shoaling K_s** = √(c_g(env.depth) / c_g(h)) for the band's period, so it is exactly 1 at the
+  experiment's depth (`coastPhysics.ts`; for a 10 s wave 0.9978, 0.9165, 0.9835 and 1.1626 at
+  100, 30, 10 and 4 m).
+- **Breaking c.** The sea as a whole is held to H_s ≤ 0.55 h + max(0, H_s,open − 0.55 · env.depth),
+  so a shallow experiment's open sea is never cut. Where the shoaled, sheltered H_s
+  (H_s,open · √(Σ e_b (S K_s)² / Σ e_b)) exceeds that limit every band is scaled by
+  c = limit / H_s, and the breaking strength is 1 − c. Individual waves (γ_b = 0.78) are not
+  broken separately: analytic waves share their band's factor. A sea of regular waves alone is
+  held by its H_s = √2 H, so a regular wave is cut at H ≈ 0.39 h, about half the 0.78 h at which
+  a single wave would break.
+
+**The drawn sea** (`src/render/ocean/coastWater.ts`). The worker posts an 8 × 8-tile window
+(2 km) round the camera; the ocean shaders read it under a `COAST` define, scale the cascades,
+the analytic waves and the cascade slopes by their bands' factors and lay surf foam where the
+breaking strength passes 0.05 (full at 0.4). The foam maps grow from the open sea's waves, so
+each map's whitecap trails are thinned by its band's factor (never raised), and the wind's foam
+streaks by the bands' mean factor. The velocity and pressure overlays read the same coastal sea.
+The factors ease to 1 over the window's outer 128 m, so the coast is drawn in full to at least
+640 m from the camera (up to about 900 m) and the open sea beyond; the felt sea has no window. The first window arrives with the sea it belongs to, so a
+reload never draws one experiment's sea with another's coast. With no coast the define is absent
+and the programs are the open sea's byte for byte.
+
+**The home reef ring.** Rim crest 4 m deep at 250 m from the start, walls of 1:2 into the
+lagoon and an outer flank of 1:6; the lagoon is today's sunk crest (at least 21 m and three
+times the deepest draft); one pass 60 m wide at its floor on bearing 225° (south-west), as deep
+as the lagoon. Under `none` and `islands` the home reef is the sinking scenery it always was.
+
+**Grounding** (`src/vessel/grounding.ts`). With a coast, five stations along the keel line are
+checked against the seabed under them after each step. When one is below it the ship stops dead
+for the rest of the run (velocities and thrust zeroed, position held) and its telemetry reads
+`grounded` (the inspector shows "Aground"). A submarine never sticks: her depth order is held
+10 m above the seabed under her, and if her keel still meets it she is lifted clear and stops
+sinking, aground only while she touches, and free to rise. A ship that founders settles on the
+seabed under her (the coast's, not the experiment's depth) as a wreck, not aground.
+
+**Limits.** No refraction (directions never turn toward the shore), no wavelength change in
+shallow water (the drawn and felt waves keep their deep-water lengths), no set-up, run-up or
+currents from breaking, and no refloating or damage when a surface ship is aground.
+
 ## Wind loads and sails (`src/vessel/windLoads.ts`)
 
 Wind acts on every vessel at the air velocity relative to the ship, V_a, in the body frame.

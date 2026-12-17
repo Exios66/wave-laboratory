@@ -487,13 +487,15 @@ function Statistics() {
                 <td>
                   {r.tel?.capsized
                     ? 'Capsized'
-                    : r.tel?.disabled
-                      ? 'Disabled'
-                      : r.tel?.slamming
-                        ? 'Slamming'
-                        : r.tel?.greenWater
-                          ? 'Green water'
-                          : 'Normal'}
+                    : r.tel?.grounded
+                      ? 'Aground'
+                      : r.tel?.disabled
+                        ? 'Disabled'
+                        : r.tel?.slamming
+                          ? 'Slamming'
+                          : r.tel?.greenWater
+                            ? 'Green water'
+                            : 'Normal'}
                 </td>
               </tr>
             ))}

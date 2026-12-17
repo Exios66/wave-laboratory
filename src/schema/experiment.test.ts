@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { decodeExperiment, encodeExperiment, parseExperiment } from './experiment';
+import {
+  decodeExperiment,
+  encodeExperiment,
+  EnvironmentSchema,
+  parseExperiment,
+} from './experiment';
 import { PRESETS, presetExperiment } from './presets';
+import { draupnerExperiment } from './secretPresets';
 
 describe('experiment schema', () => {
   it('accepts every preset', () => {
@@ -179,5 +185,35 @@ describe('mooring schema boundaries', () => {
       vessels: [{ ...exp.vessels[0], type: 'sloop-yacht' }],
     });
     expect(parsed.ok && parsed.experiment.vessels[0]!.type).toBe('sloop-yacht');
+  });
+});
+
+describe('coast setting', () => {
+  it('defaults to no coast', () => {
+    expect(EnvironmentSchema.parse({}).coast).toEqual({ kind: 'none', version: 1 });
+  });
+
+  it('loads a saved file with no coast as none', () => {
+    const doc = JSON.parse(JSON.stringify(PRESETS[0]!.experiment)) as {
+      environment: Record<string, unknown>;
+    };
+    delete doc.environment.coast;
+    const r = parseExperiment(doc);
+    expect(r.ok && r.experiment.environment.coast).toEqual({ kind: 'none', version: 1 });
+  });
+
+  it('accepts the three coasts at version 1 and nothing else', () => {
+    expect(EnvironmentSchema.parse({ coast: { kind: 'islands' } }).coast).toEqual({
+      kind: 'islands',
+      version: 1,
+    });
+    expect(EnvironmentSchema.parse({ coast: { kind: 'homeReef' } }).coast.kind).toBe('homeReef');
+    expect(() => EnvironmentSchema.parse({ coast: { kind: 'reef' } })).toThrow();
+    expect(() => EnvironmentSchema.parse({ coast: { kind: 'islands', version: 2 } })).toThrow();
+  });
+
+  it('leaves every scenario on the open sea', () => {
+    for (const p of PRESETS) expect(p.experiment.environment.coast.kind, p.id).toBe('none');
+    expect(draupnerExperiment().environment.coast.kind).toBe('none');
   });
 });

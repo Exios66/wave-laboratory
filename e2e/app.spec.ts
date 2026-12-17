@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { expect, frames, test, trackErrors } from './fixtures';
 
 async function waitForSimulation(page: Page): Promise<void> {
@@ -217,6 +218,30 @@ test.describe('Wave Laboratory app', () => {
     await expect(water).toHaveValue('oceanic-i');
     await expectClockContinues(time, t2);
     await page.screenshot({ path: 'test-results/water-type-oceanic-i.png' });
+    expect(errors).toEqual([]);
+  });
+
+  test('chooses a coast, and the sea and the ships keep it', async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = trackErrors(page);
+    await page.goto('/');
+    await waitForSimulation(page);
+    const env = page
+      .getByRole('navigation', { name: 'Scene' })
+      .getByRole('button', { name: /Water, wind/ });
+    await env.click();
+    const coast = page.getByLabel('Coast', { exact: true });
+    await expect(coast).toHaveValue('none');
+    await coast.selectOption('homeReef');
+    await expect(coast).toHaveValue('homeReef');
+    await expect(env).toContainText(/Home reef/);
+    await waitForSimulation(page);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save experiment' }).click();
+    const file = await (await download).path();
+    const json = readFileSync(file!, 'utf8');
+    expect(json.replace(/\s/g, '')).toContain('"coast":{"kind":"homeReef","version":1}');
+    await page.screenshot({ path: 'test-results/coast-home-reef.png' });
     expect(errors).toEqual([]);
   });
 

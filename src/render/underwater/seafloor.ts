@@ -43,9 +43,15 @@ export interface ReefSource {
   x: number;
   y: number;
   radius: number;
-  /** 'seamount': a submerged pinnacle reef with no island above it (`radius` is the crest radius). */
-  kind?: 'island' | 'seamount';
-  /** A seamount's crest depth [m], shallowest at the centre and at the rim. Default `HOME_REEF_CREST`. */
+  /**
+   * 'seamount': a submerged pinnacle reef with no island above it (`radius` is the crest radius).
+   * 'ring': the home reef of a home-reef coast, shaped by {@link HOME_RING} (`radius` is the rim's).
+   */
+  kind?: 'island' | 'seamount' | 'ring';
+  /**
+   * A seamount's crest depth [m], shallowest at the centre and at the rim. Default `HOME_REEF_CREST`.
+   * A ring's lagoon and pass never come shallower than `crest[0]`.
+   */
   crest?: readonly [number, number];
 }
 
@@ -105,6 +111,45 @@ export function homeReefCrest(draft: number): readonly [number, number] {
 /** The seamount's flanks shelve at 1:6. */
 export const HOME_REEF_SLOPE = 1 / 6;
 
+/**
+ * The home reef of a home-reef coast: a ring of shallow reef round the start, its rim crest
+ * `crest` [m] deep at `radius` [m], with one pass `passWidth` [m] wide at the bottom on compass
+ * bearing `passBearingDeg` (225°: south-west). The lagoon inside and the pass keep the sunk crest
+ * ({@link homeReefCrest}), so the ships that start over it float clear and can sail out.
+ */
+export const HOME_RING = { radius: 250, crest: 4, passBearingDeg: 225, passWidth: 60 } as const;
+/** The rim's inner wall and the pass's walls drop at 1:2 [m per m]. */
+const RING_WALL_SLOPE = 0.5;
+
+/**
+ * Depth [m] a ring's lagoon and pass are cut to, before relief, so that the relief added on top
+ * ({@link reliefAt}, up to a tenth of the depth or 2.5 m) never brings them above `top`.
+ */
+function ringFloor(top: number): number {
+  return top + Math.min(2.5, top / 9);
+}
+
+function ringDepthAt(x: number, y: number, reef: ReefSource): number | null {
+  const dx = x - reef.x;
+  const dy = y - reef.y;
+  const d = Math.hypot(dx, dy);
+  if (d > reef.radius + REEF_INFLUENCE) return null;
+  const floor = ringFloor((reef.crest ?? HOME_REEF_CREST)[0]);
+  const off = d - reef.radius;
+  // The rim: a steep wall down into the lagoon, the seamount's 1:6 flank out to the sea.
+  const rim = HOME_RING.crest + (off < 0 ? -RING_WALL_SLOPE * off : HOME_REEF_SLOPE * off);
+  let depth = off < 0 ? Math.min(rim, floor) : rim;
+  // The pass: a channel as deep as the lagoon, cut out through the rim along its bearing.
+  const b = (HOME_RING.passBearingDeg * Math.PI) / 180;
+  const along = dx * Math.sin(b) + dy * Math.cos(b);
+  if (along > 0) {
+    const across = Math.abs(dx * Math.cos(b) - dy * Math.sin(b));
+    const pass = floor - RING_WALL_SLOPE * Math.max(0, across - HOME_RING.passWidth / 2);
+    depth = Math.max(depth, pass);
+  }
+  return depth;
+}
+
 /** Outer edge of the lagoon as a multiple of the island radius (matches `ISLAND_FOOTPRINT`). */
 export const REEF_LAGOON = 1.8;
 /** Depth [m] of the lagoon floor at the island's centre and at the lagoon edge. */
@@ -120,6 +165,7 @@ export const REEF_INFLUENCE = 600;
  * {@link REEF_SLOPE}. Relief is added by the caller.
  */
 export function reefDepthAt(x: number, y: number, reef: ReefSource): number | null {
+  if (reef.kind === 'ring') return ringDepthAt(x, y, reef);
   if (reef.kind === 'seamount') {
     const d = Math.hypot(x - reef.x, y - reef.y);
     if (d > reef.radius + REEF_INFLUENCE) return null;
@@ -142,7 +188,7 @@ export function reefDepthAt(x: number, y: number, reef: ReefSource): number | nu
 }
 
 /** Half the vertical relief at a floor of this depth [m]. */
-function reliefAt(depth: number): number {
+export function reliefAt(depth: number): number {
   return Math.max(0.15, Math.min(2.5, 0.1 * depth));
 }
 

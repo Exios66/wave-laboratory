@@ -80,6 +80,7 @@ import {
   type SailAero,
 } from './sails';
 import { emptyLoad, reefedSet, sailLoad, windageLoad } from './windLoads';
+import { KEEL_STATIONS, keelClearance } from './grounding';
 
 /** Source of the 10 m wind at a point (world frame, air velocity toward). */
 export interface WindProvider {
@@ -171,6 +172,14 @@ export class Vessel {
   /** Health lost to the slam in progress (a breach opens past a threshold). */
   private slamAccum = 0;
   private foundered = false;
+  /** The sea and its seabed: a coast's shallows ground the keel (grounding.ts). */
+  private readonly field: OceanField;
+  /** Aground on a coast's seabed: a surface ship for the rest of the run, a submarine while she touches. */
+  private grounded = false;
+  /** Submarines: the ordered CoG depth [m]; a coast's seabed can hold the boat above it. */
+  private depthOrder = 0;
+  private readonly keelZ: number[] = KEEL_STATIONS.map(() => 0);
+  private readonly keelSeabed: number[] = KEEL_STATIONS.map(() => 0);
   /** Anchor line at the hawse pipe (see `mooring.ts`). */
   readonly mooring: Mooring;
   private readonly mooringForce: MooringForce = { fx: 0, fy: 0, fz: 0 };
@@ -281,6 +290,7 @@ export class Vessel {
     this.flooding = new FloodingState(buildCompartments(definition, options.compartments), rho, g);
     this.hullVolume = meshVolume(definition.physicsHull).volume;
     this.seaDepth = field.env.depth;
+    this.field = field;
     // Calm-water resistance parameters (the wetted area is the design value; the actual
     // instantaneous wetted area scales the force in `evaluate`).
     this.resistance = {
@@ -331,6 +341,7 @@ export class Vessel {
           BALLAST_FRACTION * def.mass * g,
         )
       : null;
+    this.depthOrder = this.diver?.depthCmd ?? 0;
 
     // Depth levels of the water patch: stretched towards the surface, down to the deepest a
     // hull point can reach when heeled or pitched.
@@ -523,7 +534,8 @@ export class Vessel {
       const d = this.definition;
       // The constructor rejects water too shallow for any order, so the range exists.
       const r = keelDepthRange(d.draft, this.seaDepth)!;
-      this.diver.depthCmd = Math.max(r.min, Math.min(r.max, cmd.depthM)) - d.kg;
+      this.depthOrder = Math.max(r.min, Math.min(r.max, cmd.depthM)) - d.kg;
+      this.diver.depthCmd = this.depthOrder;
     }
     if (cmd.autopilot !== undefined && cmd.autopilot !== this.autopilotOn) {
       this.autopilotOn = cmd.autopilot;
@@ -695,6 +707,10 @@ export class Vessel {
    */
   step(dt: number, t: number): void {
     if (!(dt > 0)) return;
+    if (this.grounded && !this.diver) {
+      this.holdAground(t + dt);
+      return;
+    }
     const def = this.definition;
     const prop = def.propulsion;
     const s = this.s;
@@ -728,6 +744,7 @@ export class Vessel {
     // Submarine: hydroplanes follow the depth and pitch controller (once per step).
     if (this.diver) {
       const R0 = s.rot;
+      this.diver.depthCmd = this.coastDepthCmd();
       this.diver.update(
         {
           depth: -s.pz,
@@ -823,6 +840,22 @@ export class Vessel {
     this.time = t + dt;
     this.slamming = slam;
     this.greenWater = green;
+    // ---- a coast's seabed under the keel (the open sea has none to meet)
+    if (this.field.coast) {
+      const clearance = this.keelClearanceNow();
+      if (this.diver) {
+        // A submarine rests on the bottom and can always rise off it again.
+        this.grounded = clearance < 0;
+        if (this.grounded) this.restOnSeabed(clearance);
+      } else if (this.foundered) {
+        // A wreck settles on the bottom through the flooding below; she is not aground.
+        this.grounded = false;
+      } else if (clearance < 0) {
+        this.grounded = true;
+        this.holdAground(t + dt);
+        return;
+      }
+    }
 
     // ---- point accelerations (kinematic, gravity excluded)
     const bowVz = this.pointVerticalVelocity(def.points.bow);
@@ -895,6 +928,60 @@ export class Vessel {
     if (this.foundered) this.settleOnSeabed();
   }
 
+  /**
+   * A submarine's depth order for this step: as ordered, but over a coast's seabed no deeper
+   * than {@link BOTTOM_CLEARANCE} above the bottom under her (and never above her shallowest).
+   */
+  private coastDepthCmd(): number {
+    if (!this.field.coast) return this.depthOrder;
+    const d = this.definition;
+    const floor = this.field.seabedDepth(this.s.px, this.s.py);
+    const keel = Math.max(keelDepthRange(d.draft, Infinity)!.min, floor - BOTTOM_CLEARANCE);
+    return Math.min(this.depthOrder, keel - d.kg);
+  }
+
+  /** Lift a submarine whose keel is `clearance` (< 0) into the seabed and stop her sinking. */
+  private restOnSeabed(clearance: number): void {
+    const s = this.s;
+    const R = s.rot;
+    s.pz -= clearance;
+    const rise = R[6]! * s.u + R[7]! * s.v + R[8]! * s.w;
+    if (rise < 0) {
+      s.u -= rise * R[6]!;
+      s.v -= rise * R[7]!;
+      s.w -= rise * R[8]!;
+    }
+  }
+
+  /** Least keel height above the seabed over the keel stations [m] (grounding.ts). */
+  private keelClearanceNow(): number {
+    const s = this.s;
+    const R = s.rot;
+    const b = this.bodyBox;
+    for (let i = 0; i < KEEL_STATIONS.length; i++) {
+      const x = b.min.x + KEEL_STATIONS[i]! * (b.max.x - b.min.x);
+      const z = b.min.z;
+      this.keelZ[i] = s.pz + R[6]! * x + R[8]! * z;
+      this.keelSeabed[i] = this.field.seabedDepth(
+        s.px + R[0]! * x + R[2]! * z,
+        s.py + R[3]! * x + R[5]! * z,
+      );
+    }
+    return keelClearance(this.keelZ, this.keelSeabed);
+  }
+
+  /** Stopped dead on the seabed: no motion, no thrust, nothing happening this step. */
+  private holdAground(time: number): void {
+    const s = this.s;
+    s.u = s.v = s.w = s.p = s.q = s.r = 0;
+    this.time = time;
+    this.thrust = 0;
+    this.slamming = false;
+    this.greenWater = false;
+    this.bowAccel = 0;
+    this.bridgeAccel = 0;
+  }
+
   /** Lift a hull penetrating the seabed until its bounds clear it and remove downward velocity. */
   private settleOnSeabed(): void {
     const s = this.s;
@@ -907,7 +994,7 @@ export class Vessel {
       const z = k & 4 ? b.max.z : b.min.z;
       low = Math.min(low, s.pz + R[6]! * x + R[7]! * y + R[8]! * z);
     }
-    const bottom = -this.seaDepth;
+    const bottom = -this.field.seabedDepth(s.px, s.py);
     if (low >= bottom) return;
     s.pz += bottom - low;
     // Remove the downward velocity into the bottom and spin down.
@@ -1316,6 +1403,7 @@ export class Vessel {
       slamming: this.slamming,
       greenWater: this.greenWater,
       capsized: this.capsized,
+      grounded: this.grounded,
       windSpeed: Math.hypot(this.windU, this.windV),
       windFromDeg: compassFrom(this.windU, this.windV),
       apparentWind: Math.hypot(this.apparentX, this.apparentY),

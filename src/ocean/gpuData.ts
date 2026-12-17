@@ -4,6 +4,7 @@
  */
 import type { Environment, OceanQuality, WaveSystem } from '../schema/experiment';
 import { buildCascadeSpectrum, cascadeSpecs, visualGridSize } from './cascades';
+import { type CoastBand, regularBand } from './coast/bands';
 import { resolveSea, type ResolvedRegularWave } from './systems';
 
 /** Analytic (regular, focused, long-swell) components the renderer's shader has slots for. */
@@ -62,6 +63,11 @@ export interface GpuOceanData {
   hs: number;
   /** Spectral mean period Tm01 = 2π m0 / m1 of everything represented [s]; 0 for a flat sea. */
   meanPeriod: number;
+  /**
+   * Coast band of each analytic wave the view draws (`gpuRegular(regular, MAX_REGULAR)`, in that
+   * order): the band whose height factor scales it. All 0 on the open sea.
+   */
+  regularBand: Uint8Array;
 }
 
 /**
@@ -91,6 +97,7 @@ export function buildGpuOceanData(
   waves: readonly WaveSystem[],
   env: Environment,
   quality: OceanQuality,
+  coastBands: readonly CoastBand[] | null = null,
 ): GpuOceanData {
   const sea = resolveSea(waves, env);
   const n = visualGridSize(quality);
@@ -142,5 +149,8 @@ export function buildGpuOceanData(
     choppiness: env.choppiness,
     hs: 4 * Math.sqrt(variance),
     meanPeriod: m1 > 0 ? (2 * Math.PI * m0) / m1 : 0,
+    regularBand: Uint8Array.from(gpuRegular(sea.regular, MAX_REGULAR), (r) =>
+      coastBands ? regularBand((2 * Math.PI) / r.omega, coastBands) : 0,
+    ),
   };
 }

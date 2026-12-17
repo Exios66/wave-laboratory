@@ -13,6 +13,7 @@
  * The absorption pass fades red first, so the palettes lean blue, green and silver, with a small
  * emissive floor so fish stay readable at depth. Jellyfish glow brighter at night.
  */
+import type { CoastKind } from '../../schema/experiment';
 import * as THREE from 'three';
 import {
   CAUSTIC_GLSL,
@@ -292,6 +293,7 @@ export class MarineLifeLayer implements SceneryLayer {
   /** Water depth and island state the plan was made for (as the underwater scenery sees them). */
   private planDepth = Number.NaN;
   private planIslands = false;
+  private planCoast: CoastKind = 'none';
   private planDraft = 0;
   private reefs: readonly ReefSource[] = [];
   /** Seabed under a fish, from the same depth and reefs as the scenery layer. */
@@ -406,13 +408,15 @@ export class MarineLifeLayer implements SceneryLayer {
     islands: boolean,
     cinematic: boolean,
     draft: number,
+    coast: CoastKind,
   ): void {
     const t = tier ?? 'full';
     this.planCinematic = cinematic;
     this.planDepth = envDepth;
     this.planIslands = islands;
     this.planDraft = draft;
-    this.reefs = reefsNear(wx, wy, { islands, draft });
+    this.planCoast = coast;
+    this.reefs = reefsNear(wx, wy, { islands, draft, coast });
     this.gatherSites(wx, wy);
     this.plan = planMarineLife(wx, wy, t, this.sites, cinematic);
     this.planX = wx;
@@ -463,6 +467,7 @@ export class MarineLifeLayer implements SceneryLayer {
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
+    const coast = frame.coast ?? 'none';
     const cinematic = frame.cinematic === true;
     const draft = realDraft(frame.deepestDraft ?? 0);
     if (
@@ -471,10 +476,11 @@ export class MarineLifeLayer implements SceneryLayer {
       cinematic !== this.planCinematic ||
       envDepth !== this.planDepth ||
       islands !== this.planIslands ||
+      coast !== this.planCoast ||
       draft !== this.planDraft ||
       Math.hypot(wx - this.planX, wy - this.planY) > REPLAN_DISTANCE
     ) {
-      this.replan(wx, wy, tier, envDepth, islands, cinematic, draft);
+      this.replan(wx, wy, tier, envDepth, islands, cinematic, draft, coast);
     }
 
     // Lit fish on the full tier; the lower tiers keep their Lambert programs.

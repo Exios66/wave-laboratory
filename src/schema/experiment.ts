@@ -135,6 +135,19 @@ export const WaterTypeSchema = z.enum([
 ]);
 export type WaterType = z.infer<typeof WaterTypeSchema>;
 
+/** The coast an experiment has: it shelters, shoals and breaks the sea ships feel and see. */
+export const CoastKindSchema = z.enum(['none', 'homeReef', 'islands']);
+export type CoastKind = z.infer<typeof CoastKindSchema>;
+/**
+ * The coast setting. `version` names the seabed and island layout the coast was saved with, so a
+ * later change to them can keep old files reproducible.
+ */
+export const CoastSchema = z.object({
+  kind: CoastKindSchema.default('none'),
+  version: z.literal(1).default(1),
+});
+export type Coast = z.infer<typeof CoastSchema>;
+
 export const EnvironmentSchema = z.object({
   /** Still-water depth [m]. Values ≥ 1000 behave as deep water. */
   depth: finite().min(1).max(11000).default(4000),
@@ -160,6 +173,8 @@ export const EnvironmentSchema = z.object({
   sunAzimuthDeg: finite().min(0).max(360).default(220),
   /** Jerlov optical water type: colour and clarity of the water (rendering only). */
   waterType: WaterTypeSchema.default('oceanic-ib'),
+  /** The coast: none (open sea), the home reef ring round the start, or the islands. */
+  coast: CoastSchema.default({ kind: 'none', version: 1 }),
 });
 export type Environment = z.infer<typeof EnvironmentSchema>;
 
