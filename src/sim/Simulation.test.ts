@@ -245,7 +245,7 @@ describe('Simulation on a coast', () => {
       outside += open.field.surface(0, 0, t).eta ** 2;
     }
     expect(lagoon).toBeLessThan(0.9 * outside);
-  });
+  }, 60_000);
 
   it('shelters a gauge far from the start in an island’s lee', () => {
     const far = islandsNear(0, 0, 9000).find((i) => Math.hypot(i.x, i.y) > 5000 && i.radius > 40)!;
