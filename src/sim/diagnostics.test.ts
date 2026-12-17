@@ -3,7 +3,7 @@ import { micheLimit } from '../ocean/dispersion';
 import { resolveSea } from '../ocean/systems';
 import type { WaveSystem } from '../schema/experiment';
 import { presetExperiment } from '../schema/presets';
-import { env } from '../test/fixtures';
+import { env, jonswap } from '../test/fixtures';
 import { seaDiagnostics } from './diagnostics';
 
 const focused = (crestHeight: number, tp: number): WaveSystem => ({
@@ -31,6 +31,7 @@ const spectrum = (hs: number, tp: number): WaveSystem => ({
   gamma: 3.3,
   directionDeg: 0,
   depthLimited: true,
+  swell: false,
   spreading: { model: 'mitsuyasu', s: 10 },
   seed: 1,
 });
@@ -71,5 +72,33 @@ describe('focused-group model validity', () => {
     const d = seaDiagnostics(sea, 6);
     expect(d.warnings.some((w) => /Hs/.test(w))).toBe(true);
     expect(d.warnings.some((w) => /Miche|breaking/.test(w))).toBe(false);
+  });
+});
+
+describe('long swells in the inspector', () => {
+  it('lists a long swell once, as its system, not as its analytic components', () => {
+    const swell = jonswap(3, 20, { id: 'swell', swell: true });
+    const diag = seaDiagnostics(resolveSea([swell], env()), 3);
+    expect(diag.systems.map((s) => s.id)).toEqual(['swell']);
+    expect(diag.systems[0]?.hs).toBe(3);
+    expect(diag.systems[0]?.tp).toBe(20);
+    expect(diag.systems[0]?.note).toMatch(/analytic waves/);
+  });
+});
+
+describe('analytic waves beyond what the view draws', () => {
+  const message = (n: number) =>
+    `The view draws the 48 largest of ${n} analytic waves; ships feel all of them.`;
+
+  it('warns when there are more than 48 analytic waves', () => {
+    // A focused group (up to 40 components) plus a long swell (12).
+    const sea = resolveSea([focused(6, 10), jonswap(3, 20, { id: 'swell', swell: true })], env());
+    expect(sea.regular.length).toBeGreaterThan(48);
+    expect(seaDiagnostics(sea, 3).warnings).toContain(message(sea.regular.length));
+  });
+
+  it('says nothing when the view draws them all', () => {
+    const sea = resolveSea([jonswap(3, 20, { id: 'swell', swell: true })], env());
+    expect(seaDiagnostics(sea, 3).warnings.some((w) => w.includes('analytic waves'))).toBe(false);
   });
 });

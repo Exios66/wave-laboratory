@@ -65,11 +65,17 @@ grid resolution sees the same sea.
 
 A surface particle with label x₀ is displayed at `x₀ + D(x₀)` with height `η(x₀)`. Point
 queries at a world position invert this by fixed-point iteration `x₀ ← x − D(x₀)`.
-For a single Airy wave this produces the exact Gerstner trochoid; the Eulerian mean level is
-`−k a²/2` (tested).
+For a single Airy wave this produces the exact Gerstner trochoid. Its Eulerian mean level (the
+average of η over fixed world points) is `−λ k a²/2`: −0.0805 m for a = 2 m, T = 10 s at λ = 1
+and −0.0403 m at λ = 0.5, with or without the Stokes harmonic below (both measured in
+`src/ocean/oceanField.test.ts`). The particles are spread evenly in label, so they bunch under
+the crests and thin out under the troughs, and the troughs fill more of the horizontal.
 
-**Jacobian / folding:** `J = (1 + ∂Dₓ/∂x)(1 + ∂D_y/∂y) − (∂Dₓ/∂y)²`. `J < 0` means the surface
-has folded (a breaking crest).
+**Jacobian / folding:** the drawn surface uses `J = (1 + ∂Dₓ/∂x)(1 + ∂D_y/∂y)`, without the
+cross term `(∂Dₓ/∂y)²` of the full determinant (`OCEAN_FRAG` in `src/render/ocean/shaders.ts`;
+the overlays in `src/ocean/overlays.ts` use the same form). For long-crested waves the cross
+term is small, and leaving it out keeps the foam, the overlay and the colour legend on one
+number. `J < 0` means the surface has folded; the Jacobian overlay marks J below 0.3 as breaking.
 
 Vessel forces sample the sea on a moving patch of up to 280 columns (minimum spacing
 max(0.25 m, 0.012 L)), so waves of a few hull-breadths contribute to the pressure integral instead of
@@ -77,20 +83,22 @@ being averaged away.
 
 **What the GPU actually draws.** `render/ocean` inverse-FFTs η and the packed horizontal
 displacement (Dx + i Dy) only. Slope and Jacobian for shading and the scientific overlays are
-finite differences of that displaced surface, not extra spectral FFTs. Foam ramps in as J falls
-through a wind-dependent gate (about 0.45 in calm air to about 0.75 in a strong wind). Pressure,
-orbital velocity and the other rows of the table above stay on the CPU.
+finite differences of that displaced surface, not extra spectral FFTs. Pressure, orbital
+velocity and the other rows of the table above stay on the CPU. Foam is described under
+**Whitecaps** in the Open sea section below.
 
 **Regular (Airy) components** are analytic, not in the FFT, and identical on CPU and GPU:
 
     θ = k (d̂·x₀) − ω t + φ,   η = a cos θ,   D = −λ a coth(kh) sin θ · d̂
 
-When choppiness λ > 0 a second-order Stokes harmonic is added, a₂ cos 2θ, with
+When choppiness λ > 0 a second-order Stokes harmonic is added to single regular waves (not to
+the members of a focused group or a long swell), a₂ cos 2θ, with
 a₂ = (k a² / 4) (3 − σ²) / σ³ and σ = tanh(kh), held at a/4. That raises crests and
 lifts troughs. The cap is where the harmonic would put a second crest in the trough, the
 shallow-water regime (Ursell number ≳ 26) where Stokes theory no longer applies.
-It is omitted for λ = 0 so a pure Airy wave stays linear. The harmonic averages to zero,
-so the Eulerian mean level of the choppy wave is still −k a² / 2.
+It is omitted for λ = 0 so a pure Airy wave stays linear. The harmonic averages to zero over
+world points too (it raises the crest of a 2 m, 10 s wave to 2.08 m), so the Eulerian mean level
+of the choppy wave is still −λ k a²/2.
 
 ## Pressure and kinematics (CPU)
 
@@ -141,9 +149,24 @@ loses freeboard. The boot-top paint stays at the design waterline.
 - **JONSWAP** `S(ω) = α g² ω⁻⁵ exp(−5/4 (ω_p/ω)⁴) γ^r`, σ = 0.07/0.09, normalised so 4√m₀ = H_s.
 - **Pierson–Moskowitz / Bretschneider**: JONSWAP with γ = 1, normalised to H_s.
 - **TMA**: multiplied by the Kitaigorodskii depth factor when depth < 1000 m; H_s re-normalised.
-- **Wind sea**: Hasselmann et al. (1973) fetch-limited growth, capped by the fully developed
-  Pierson–Moskowitz limit (H_s ≈ 0.209 U²/g): when the fetch-limited H_s reaches the
-  fully developed one, the fully developed sea is used, so a longer fetch never gives a smaller sea.
+- **Wind sea** (`windSeaParameters`): Hasselmann et al. (1973) fetch-limited growth,
+  ω_p = 22 (g²/(U F))^⅓ with α = 0.076 (U²/(F g))^0.22 and γ = 3.3, capped by the fully
+  developed Pierson–Moskowitz limit (ω_p = 0.877 g/U, H_s ≈ 0.209 U²/g): a longer fetch never
+  gives a smaller sea. The peak enhancement does not jump from 3.3 to 1 at full development: it
+  blends as γ = 1 + 2.3·smoothstep(1, 1.5, ω_p,fetch / ω_p,PM), so H_s and T_p are continuous and
+  never fall as the wind or the fetch grows.
+- **Growth cap**: H_s is then held below `HS_MAX = 20 m`, about the largest significant height a
+  buoy has measured, by Hs' = Hs / (1 + (Hs/20)⁴)^¼. A 10 m sea loses 1.5 %; the Hurricane
+  weather preset (42 m/s over the 200 km weather fetch) gives 10.97 m (11.23 m before the cap). A
+  real hurricane sea stays below the fixed-wind, fixed-fetch answer because the storm moves; the
+  cap stands in for that. T_p is left as the growth law gives it, so a capped extreme sea keeps a
+  long peak: 42 m/s over 5000 km gives H_s 19.6 m at T_p 30.7 s, a peak wave of about 1470 m,
+  longer than the 1024 m cascade, which then draws about 18.3 m of it.
+- **Swell taper**: a system marked `swell` (the travelled swells in the presets) keeps its
+  spectrum up to 1.5 ω_p and falls on a raised cosine to nothing at 2.5 ω_p, then is
+  re-normalised to its H_s. A swell from a distant storm has lost the short waves its wind once
+  raised; without the taper a JONSWAP swell drew a wind sea's chop on top. The inspector's
+  "Travelled swell" switch sets the mark on any spectrum.
 - **Spreading**: cos-2s, Mitsuyasu (frequency-dependent s), Donelan–Banner sech², all
   normalised to ∫D dθ = 1.
 
@@ -185,6 +208,92 @@ the same weather.
 - **Wind sea following the weather:** a `wind` wave system with `followWeather` takes its U₁₀
   and direction from the environment, so the fetch-limited JONSWAP sea grows and turns with the
   wind you set. Gusts and squalls act on the vessels and the picture, not on the spectrum.
+
+## Open sea
+
+**Long swells** (`src/ocean/systems.ts`). The largest cascade is 1024 m, so it cannot hold a
+swell much longer than about 600 m. A `swell` system with T_p ≥ 18 s (`LONG_SWELL_TP`, a 505 m
+deep-water wave) is drawn as 12 analytic components instead of in the FFT. The band
+0.7 ω_p – 2.5 ω_p of its tapered spectrum is cut into 12 bins of equal energy; each component
+sits at its bin's energy-weighted mean frequency with amplitude √(2 m₀ / 12), m₀ = (H_s/4)².
+Directions are the quantiles of the spreading at the peak frequency, dealt to the bins in a
+seeded order, and phases are random. These components carry no Stokes harmonic. Ships and
+gauges feel them exactly; a 30-minute gauge record gives H_s within 5 % (validation V5), and the
+diagnostics list the system as "Drawn as 12 analytic waves".
+
+**Analytic-wave limit.** The GPU draws at most 48 analytic waves (`MAX_REGULAR`), the 48 largest
+by amplitude, in their original order. Ships and gauges feel all of them; when there are more,
+the diagnostics say "The view draws the 48 largest of N analytic waves; ships feel all of them."
+
+**Sea and wind agreement** (`src/ocean/seaAgreement.ts`). The scene panel warns when the sea
+cannot be the one the wind would raise:
+
+- wind below 3 m/s and a system on its own wind above 8 m/s: "Show it" opens that system, and
+  the notice says to turn on "Follow the weather wind" or lower its wind speed;
+- wind of 8 m/s or more and no wind sea at least half the height the wind would raise over
+  200 km (`expectedWindSeaHs`): "Add a weather sea" adds a wind system that follows the weather.
+
+An enabled system that follows the weather always counts as agreeing, whatever its fetch.
+Choosing a weather preset adds such a system only when the experiment has no wind sea at all
+(a wind system or a spectrum not marked swell); a hand-built wind sea is never doubled, and if it
+is now too low for the wind the notice offers the weather sea. Every preset and the Draupner
+experiment pass the check.
+
+**Whitecaps** (`src/render/ocean/foamSim.ts`, mirrored in `FOAM_GLSL`). Each of the 1024, 256
+and 64 m cascades keeps a foam map in its own label space, so foam rides the water:
+foam' = max(foam·e^{−Δt/τ}, inject), with τ = 5, 3.5, 2 s, and a "fresh" channel on 0.8 s that
+tells active breaking from the residue. A cascade injects where its Jacobian falls below a gate
+taken from Monahan's coverage W:
+
+    gate      = min(0.72 + 0.62 √W + 0.15 · squall, 1) · onset(W)
+    gate_i    = 1 − (1 − gate + m_i) s_i,   m = [0.05, 0.02, 0],  s_i = √(mss_i / Σ mss)
+
+s_i is the cascade's share of the slope variance and m_i an extra margin, so the long waves
+whiten only their steepest groups instead of every crest. W comes from the mean wind, not the
+gust under the camera: `gateWind(mean, local, squall) = mean + (local − mean)·squall`, so only a
+squall's gust front moves the gate. The gate never passes 1, because a surface that is not
+compressed does not break. Below 3 m/s nothing breaks at all, and the gate ramps in up to
+4.5 m/s (`WHITECAP_ONSET_WIND`), so a swell or a steep sea left over from an earlier wind does not
+whiten in near-calm air. The constants live in `src/render/ocean/foamGate.ts` and are spliced into
+both shaders.
+
+What the view draws is more than the maps. OCEAN_FRAG combines the mapped cascades as
+1 − Π(1 − fᵢ); a cascade the quality has no map for breaks instantly by the same rule (the 64 m
+one at ×0.8); left-behind foam thins to 0.4 (`FOAM_STRETCH_FLOOR`) where the whole surface is
+stretching again (J above 1.15); and a crest breaking this instant on the total Jacobian, with the
+whole-sea gate, always shows.
+
+The constants are calibrated so the foam the view draws for a weather sea, at the default High
+quality, covers W within a factor of two. `src/render/ocean/monahan.test.ts` measures it with a CPU
+mirror of that composition (`src/test/foamCoverage.ts`): the share of a 512 m patch drawn with
+foam above ½, averaged over eight instants from 10 to 31 s of a spun-up sea, since a single
+instant varies up to threefold as wave groups pass.
+
+| U₁₀ [m/s]         | 3   | 5    | 10   | 15   | 20   | 25   |
+| ----------------- | --- | ---- | ---- | ---- | ---- | ---- |
+| High: drawn / W   | 0   | 1.60 | 0.71 | 1.56 | 1.31 | 1.32 |
+| Medium: drawn / W | 0   | 0.40 | 0.27 | 0.71 | 0.64 | 0.75 |
+| Ultra: drawn / W  | 0   | 2.22 | 0.99 | 2.40 | 1.99 | 1.78 |
+| Low: drawn / W    | 0   | 0.00 | 0.00 | 0.05 | 0.12 | 0.27 |
+
+Medium keeps one map and has a coarser grid, so it draws about half the whitecaps; Ultra keeps
+three and a finer grid, so it draws up to 2.4 times W; Low has no maps and a 64² grid whose slopes
+are too smooth to break below gale force. Calibrating on the foam maps alone (gate 0.62 + 0.45 √W)
+had left the drawn sea at 0.10 to 0.33 of W.
+
+**Spray and spindrift from real crests** (`src/sim/crestSpots.ts`). When the wind is above
+7 m/s or spindrift is on, the renderer asks the simulation for crests round the camera's focus.
+Every 0.25 s the worker samples 64 seeded points on a ring 14–200 m out (squared-radius draw, so
+nearer points are likelier) and keeps those at least 0.35 H_s above the mean level of the
+surface the ships float on, H_s = 4√(represented variance). Crest spray bursts and spindrift
+start from those spots, so they leave crests and not troughs.
+
+**Glassy calm** (`src/render/ocean/calmWater.ts`). Below 3 m/s there is no wind to raise
+capillary ripples. The close-range ripple normal fades out as smoothstep(0, 3, U) ·
+clamp(0.35 + 0.05 U, 0.2, 2.5), and the sub-pixel slope variance that widens the sun glint falls
+from 0.002 + 0.0011 U (3 m/s and up) to a floor of 0.0008 in still air. A windless sea
+mirrors the sky with a tight glint; from 3 m/s up both are as before. In still air (U = 0) a
+wind sea, weather-following or on its own wind, raises nothing at all.
 
 ## Wind loads and sails (`src/vessel/windLoads.ts`)
 

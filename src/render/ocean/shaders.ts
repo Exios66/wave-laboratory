@@ -16,6 +16,8 @@ const glf = (v: number): string => v.toFixed(4);
  */
 
 import { BREAKING_JACOBIAN } from '../../ocean/overlays';
+import { FOAM_GATE_GLSL, FOAM_STRETCH_FLOOR, glslFloat } from './foamGate';
+import { RIPPLE_ROUGHNESS_GLSL, SUBGRID_SLOPE_VARIANCE_GLSL } from './calmWater';
 
 export const FFT_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -518,10 +520,7 @@ void main() {
  * 'share' is a cascade's share of the surface compression (1 for the whole sea).
  */
 const FOAM_GLSL = /* glsl */ `
-float foamGate(float whitecap, float squall, float share, float margin) {
-  float gate = 0.5 + 0.7 * sqrt(max(whitecap, 0.0)) + 0.15 * squall;
-  return 1.0 - (1.0 - gate + margin) * share;
-}
+${FOAM_GATE_GLSL}
 float foamInject(float jacobian, float gate, float share, float onCrest) {
   float width = max(0.25 * share, 1.0e-3);
   return (1.0 - smoothstep(gate - width, gate, jacobian)) * (0.35 + 0.65 * onCrest);
@@ -1325,7 +1324,7 @@ void main() {
   vec2 world = label + uDrift;
   float gust = uGustCount > 0.5 ? gustAt(world) : 0.0;
   float squall = squallAt(world);
-  float rough = clamp(0.35 + uWind * 0.05, 0.2, 2.5) * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
+  float rough = ${RIPPLE_ROUGHNESS_GLSL} * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
 
   // Close-range ripples: two octaves of the tileable slope texture, aligned with and drifting
   // down the wind. Their mip chains low-pass them with distance; what is filtered away turns
@@ -1373,7 +1372,7 @@ void main() {
 
   // Slope variance the pixel does not resolve [-]: the filtered-away part of every cascade,
   // all of the cascades this quality level skips, the filtered ripples and a capillary floor.
-  float mss = 0.002 + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
+  float mss = ${SUBGRID_SLOPE_VARIANCE_GLSL} + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
   float sizes[4] = float[4](uSize0, uSize1, uSize2, uSize3);
   for (int i = 0; i < 4; i++) {
     if (float(i) + 0.5 > uCount) break;
@@ -1579,7 +1578,7 @@ void main() {
     }
     // Left-behind foam thins where the surface is stretching again and stays dense where the
     // fine waves still compress it, which gives a 4 m foam texel its metre-scale structure.
-    foamAcc *= mix(0.4, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
+    foamAcc *= mix(${glslFloat(FOAM_STRETCH_FLOOR)}, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
     // Crests breaking this instant show at once, before the maps have built up their trails.
     float instAll = foamInject(jacobian, foamGate(uWhitecap, squall, 1.0, 0.0), 1.0, onCrest);
     foamAcc = max(foamAcc, instAll);

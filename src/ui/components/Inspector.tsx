@@ -12,11 +12,12 @@ import type {
   Weather,
 } from '../../schema/experiment';
 import { WATER_TYPE_OPTIONS } from '../../ocean/waterTypes';
+import { applyWeatherPreset, weatherFollowingSea } from '../../ocean/seaAgreement';
 import { WEATHER_PRESETS } from '../../weather/presets';
 import { detectDeviceProfile, effectiveQuality } from '../deviceProfile';
 import { getRuntime } from '../runtime';
 import { findProbe, findVessel, findWave, useLab } from '../store';
-import { newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
+import { VESSEL_TYPE_LABELS } from '../factories';
 import { DAMAGE_CAUSE_LABELS, healthPercent, healthTone } from '../health';
 import { thrustFactor } from '../../vessel/damage';
 import { BOTTOM_CLEARANCE, keelDepthRange, MIN_KEEL_DEPTH } from '../../vessel/depthKeeping';
@@ -357,22 +358,11 @@ function WeatherInspector() {
   const applyPreset = (id: string) => {
     const p = WEATHER_PRESETS.find((x) => x.id === id);
     if (!p) return;
-    lab().updateExperiment((d) => {
-      d.environment.windSpeed = p.wind.windSpeed;
-      if (p.wind.sunElevationDeg !== undefined)
-        d.environment.sunElevationDeg = p.wind.sunElevationDeg;
-      d.weather = structuredClone(p.weather);
-    });
+    lab().updateExperiment((d) => applyWeatherPreset(d, p));
   };
   const addWeatherSea = () =>
     lab().updateExperiment((d) => {
-      const sea = newWaveSystem('wind', d.waves.length);
-      if (sea.kind === 'wind') {
-        sea.name = 'Weather sea';
-        sea.followWeather = true;
-        sea.fetchKm = 200;
-      }
-      d.waves.push(sea);
+      d.waves.push(weatherFollowingSea());
     });
   const sq = weather.squalls;
   return (
@@ -675,6 +665,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             checked={wave.depthLimited}
             onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.depthLimited = c))}
             hint="Applies the Kitaigorodskii depth factor in water shallower than 1000 m."
+          />
+          <Switch
+            label="Travelled swell"
+            checked={wave.swell}
+            onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.swell = c))}
+            hint="A swell from a distant storm: it has lost its short waves, and from an 18 s peak period it is drawn as analytic waves."
           />
         </>
       )}

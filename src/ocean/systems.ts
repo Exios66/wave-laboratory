@@ -3,14 +3,27 @@
  * a frequency spectrum S(ω), a directional spreading and a propagation angle (spectral
  * systems), or an analytic Airy component (regular waves).
  */
-import { deriveSeed } from '../core/rng';
+import { deriveSeed, mulberry32 } from '../core/rng';
 import { DEG } from '../core/units';
 import type { Environment, Spreading, WaveSystem } from '../schema/experiment';
 import { omegaOf, wavenumberOf, type DispersionParams } from './dispersion';
-import { jonswapShape, makeSpectrum, windSeaParameters, type FrequencySpectrum } from './spectra';
+import {
+  jonswapShape,
+  makeSpectrum,
+  SWELL_TAPER_END,
+  windSeaParameters,
+  type FrequencySpectrum,
+} from './spectra';
+import { spreadingDensity } from './spreading';
 
 /** Number of linear components in a focused wave group. */
 export const FOCUSED_COMPONENTS = 40;
+/**
+ * Swells with a peak period at or above this [s] are longer than the largest cascade can draw
+ * well (about 500 m), so they are resolved into {@link LONG_SWELL_COMPONENTS} analytic waves.
+ */
+export const LONG_SWELL_TP = 18;
+export const LONG_SWELL_COMPONENTS = 12;
 
 /** Water deeper than this is treated as infinitely deep for TMA purposes. */
 export const DEEP_WATER_DEPTH = 1000;
@@ -44,6 +57,8 @@ export interface ResolvedRegularWave {
   stokes: boolean;
   /** Focused-group components carry the id of their group; their energy is transient. */
   group?: string;
+  /** Components of a long swell carry the id of the swell system they were drawn from. */
+  swellOf?: string;
 }
 
 export interface ResolvedFocusedGroup {
@@ -58,6 +73,11 @@ export interface ResolvedFocusedGroup {
 
 export interface ResolvedSea {
   spectral: ResolvedSpectralSystem[];
+  /**
+   * Swells too long for the cascades, described as systems for the inspector; their energy is
+   * in {@link regular} as components carrying `swellOf`.
+   */
+  longSwells: ResolvedSpectralSystem[];
   regular: ResolvedRegularWave[];
   focused: ResolvedFocusedGroup[];
   dispersion: DispersionParams;
@@ -90,6 +110,7 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
   const dispersion = dispersionFor(env);
   const tmaDepth = env.depth < DEEP_WATER_DEPTH ? env.depth : undefined;
   const spectral: ResolvedSpectralSystem[] = [];
+  const longSwells: ResolvedSpectralSystem[] = [];
   const regular: ResolvedRegularWave[] = [];
   const focused: ResolvedFocusedGroup[] = [];
   for (const w of waves) {
@@ -108,8 +129,9 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           gamma: w.gamma,
           gravity: env.gravity,
           ...(w.depthLimited && tmaDepth !== undefined ? { tmaDepth } : {}),
+          ...(w.swell ? { swell: true } : {}),
         });
-        spectral.push({
+        const system: ResolvedSpectralSystem = {
           id: w.id,
           theta0,
           spectrum,
@@ -117,11 +139,22 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           seed: w.seed,
           hs: w.hs,
           tp: w.tp,
-        });
+        };
+        if (w.swell && w.tp >= LONG_SWELL_TP) {
+          regular.push(...swellComponents(w, spectrum, theta0, dispersion));
+          longSwells.push({
+            ...system,
+            note: `Drawn as ${LONG_SWELL_COMPONENTS} analytic waves: longer than the largest cascade`,
+          });
+        } else {
+          spectral.push(system);
+        }
         break;
       }
       case 'wind': {
         const u10 = w.followWeather ? env.windSpeed : w.windSpeed;
+        // Still air raises no wind sea (the growth law's 0.5 m/s floor is only for its formulae).
+        if (!(u10 > 0)) break;
         const p = windSeaParameters(u10, w.fetchKm * 1000, env.gravity, tmaDepth);
         if (p.hs <= 0) break;
         const spectrum = makeSpectrum({
@@ -173,7 +206,96 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
       }
     }
   }
-  return { spectral, regular, focused, dispersion };
+  return { spectral, longSwells, regular, focused, dispersion };
+}
+
+/**
+ * A long swell as {@link LONG_SWELL_COMPONENTS} linear waves of equal energy. The tapered
+ * spectrum between 0.7 ω_p and its cut-off is split into bins of equal energy, each drawn at its
+ * energy-weighted mean frequency. Directions are stratified quantiles of the system's spreading
+ * at the peak frequency (a travelled swell's spread hardly varies across its narrow band), dealt
+ * to the bins in a seeded order, so the components fan out like the spectrum while their mean
+ * stays on the swell's heading; phases come from the same stream.
+ */
+export function swellComponents(
+  w: { id: string; hs: number; tp: number; spreading: Spreading; seed: number },
+  spectrum: FrequencySpectrum,
+  theta0: number,
+  dispersion: DispersionParams,
+): ResolvedRegularWave[] {
+  const n = LONG_SWELL_COMPONENTS;
+  const wp = spectrum.omegaPeak;
+  const lo = 0.7 * wp;
+  const hi = SWELL_TAPER_END * wp;
+  const steps = 1200;
+  const dw = (hi - lo) / steps;
+  // Cumulative energy and first moment on a fine grid (trapezoid).
+  const cumE = new Float64Array(steps + 1);
+  const cumW = new Float64Array(steps + 1);
+  let prevS = spectrum.density(lo);
+  for (let i = 1; i <= steps; i++) {
+    const w1 = lo + i * dw;
+    const s1 = spectrum.density(w1);
+    cumE[i] = cumE[i - 1]! + 0.5 * (prevS + s1) * dw;
+    cumW[i] = cumW[i - 1]! + 0.5 * (prevS * (w1 - dw) + s1 * w1) * dw;
+    prevS = s1;
+  }
+  const total = cumE[steps]!;
+  if (!(total > 0)) return [];
+  const rand = mulberry32(deriveSeed(w.seed, 0x5e11));
+  // Seeded order in which the direction quantiles are dealt to the frequency bins.
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  const m0 = (spectrum.hs / 4) ** 2;
+  const amplitude = Math.sqrt((2 * m0) / n);
+  const components: ResolvedRegularWave[] = [];
+  let i0 = 0;
+  for (let b = 0; b < n; b++) {
+    const target = (total * (b + 1)) / n;
+    let i1 = i0;
+    while (i1 < steps && cumE[i1]! < target) i1++;
+    const e = cumE[i1]! - cumE[i0]!;
+    const omega = e > 0 ? (cumW[i1]! - cumW[i0]!) / e : lo + (i0 + i1) * 0.5 * dw;
+    i0 = i1;
+    const theta = theta0 + spreadingQuantile(w.spreading, (order[b]! + 0.5) / n, wp, wp);
+    const k = wavenumberOf(omega, dispersion);
+    const kh = k * dispersion.depth;
+    components.push({
+      id: `${w.id}#${b}`,
+      amplitude,
+      omega,
+      k,
+      dirX: Math.cos(theta),
+      dirY: Math.sin(theta),
+      phase: rand() * 2 * Math.PI,
+      cothKh: kh > 20 ? 1 : 1 / Math.tanh(kh),
+      stokes: false,
+      swellOf: w.id,
+    });
+  }
+  return components;
+}
+
+/** Angle relative to the mean direction below which a share `u` of the spreading lies. */
+function spreadingQuantile(spec: Spreading, u: number, omega: number, omegaPeak: number): number {
+  const m = 720;
+  const dt = (2 * Math.PI) / m;
+  const cdf = new Float64Array(m + 1);
+  let prev = spreadingDensity(spec, -Math.PI, omega, omegaPeak);
+  for (let i = 1; i <= m; i++) {
+    const d = spreadingDensity(spec, -Math.PI + i * dt, omega, omegaPeak);
+    cdf[i] = cdf[i - 1]! + 0.5 * (prev + d) * dt;
+    prev = d;
+  }
+  const target = u * cdf[m]!;
+  let i = 1;
+  while (i < m && cdf[i]! < target) i++;
+  const span = cdf[i]! - cdf[i - 1]!;
+  const f = span > 0 ? (target - cdf[i - 1]!) / span : 0.5;
+  return -Math.PI + (i - 1 + f) * dt;
 }
 
 /**

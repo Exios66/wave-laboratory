@@ -1,4 +1,5 @@
 /** Sea-state diagnostics and model-validity warnings shown in the inspector. */
+import { MAX_REGULAR } from '../ocean/gpuData';
 import { groupVelocity, micheLimit, ursellNumber, wavenumberOf } from '../ocean/dispersion';
 import type { ResolvedSea } from '../ocean/systems';
 import type { SeaDiagnostics } from './types';
@@ -13,7 +14,7 @@ export function seaDiagnostics(
   const depth = disp.depth;
   const systems: SeaDiagnostics['systems'] = [];
 
-  for (const s of sea.spectral) {
+  for (const s of [...sea.spectral, ...sea.longSwells]) {
     const kp = wavenumberOf(s.spectrum.omegaPeak, disp);
     const wavelength = (2 * Math.PI) / kp;
     systems.push({
@@ -72,7 +73,7 @@ export function seaDiagnostics(
     checkShallow(f.id, 2 * f.crestHeight, f.wavelength, kp);
   }
   for (const r of sea.regular) {
-    if (r.group) continue;
+    if (r.group || r.swellOf) continue;
     const wavelength = (2 * Math.PI) / r.k;
     systems.push({ id: r.id, hs: 2 * r.amplitude, tp: (2 * Math.PI) / r.omega, wavelength });
     const steep = (2 * r.amplitude) / wavelength;
@@ -89,6 +90,13 @@ export function seaDiagnostics(
       );
     }
     checkShallow(r.id, 2 * r.amplitude, wavelength, r.k);
+  }
+
+  if (sea.regular.length > MAX_REGULAR) {
+    warnings.push(
+      `The view draws the ${MAX_REGULAR} largest of ${sea.regular.length} analytic waves; ` +
+        'ships feel all of them.',
+    );
   }
 
   /**

@@ -6,6 +6,28 @@ import type { Environment, OceanQuality, WaveSystem } from '../schema/experiment
 import { buildCascadeSpectrum, cascadeSpecs, visualGridSize } from './cascades';
 import { resolveSea, type ResolvedRegularWave } from './systems';
 
+/** Analytic (regular, focused, long-swell) components the renderer's shader has slots for. */
+export const MAX_REGULAR = 48;
+
+/**
+ * The analytic waves the view draws: all of them when they fit, otherwise the `max` with the
+ * largest amplitude, kept in their original order. Ships feel every component either way.
+ */
+export function gpuRegular(
+  regular: readonly ResolvedRegularWave[],
+  max: number,
+): ResolvedRegularWave[] {
+  if (regular.length <= max) return [...regular];
+  const keep = new Set(
+    regular
+      .map((r, i) => ({ a: r.amplitude, i }))
+      .sort((p, q) => q.a - p.a || p.i - q.i)
+      .slice(0, max)
+      .map((e) => e.i),
+  );
+  return regular.filter((_, i) => keep.has(i));
+}
+
 export interface GpuCascade {
   index: number;
   /** Patch size L [m]. */

@@ -126,6 +126,20 @@ describe('Simulation', () => {
     expect(sim.frame({ x: Number.NaN, y: 0 }).cameraSurface).toBeUndefined();
   });
 
+  it('reports crests round the probe’s crest focus only when asked', () => {
+    const sim = new Simulation(exp, { createVessel: (c) => stubVessel(c.id) });
+    sim.advance(2);
+    expect(sim.frame({ x: 0, y: 0 }).crests).toBeUndefined();
+    const f = sim.frame({ x: 0, y: 0, crests: { x: 50, y: 20 } });
+    expect(f.crests!.length).toBeGreaterThan(0);
+    for (const c of f.crests!) {
+      expect(c.eta).toBeCloseTo(sim.field.surface(c.x, c.y, sim.time).eta, 9);
+      expect(Math.hypot(c.x - 50, c.y - 20)).toBeLessThanOrEqual(200);
+    }
+    // Held within a time slot.
+    expect(sim.frame({ x: 0, y: 0, crests: { x: 50, y: 20 } }).crests).toBe(f.crests);
+  });
+
   it('reports diagnostics with the represented Hs', () => {
     const sim = new Simulation(exp, { createVessel: (c) => stubVessel(c.id) });
     const d = sim.diagnostics();

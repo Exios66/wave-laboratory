@@ -23,7 +23,8 @@ import {
   type ProbeConfig,
   type Weather,
 } from '../schema/experiment';
-import type { CameraSurface, SimFrame } from '../sim/types';
+import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
+import type { CrestSpot } from '../sim/crestSpots';
 import type { VesselDefinition, VisualMaterial } from '../vessel/api';
 import {
   GUST_MODES,
@@ -45,6 +46,7 @@ import type {
 } from './api';
 import { buildDuck } from './effects/duck';
 import { GpuOcean } from './ocean/GpuOcean';
+import { gateWind } from './ocean/foamSim';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
 import {
@@ -141,6 +143,7 @@ import {
   pointVerticalSpeed,
   scheduleCrestBursts,
   slamStrength,
+  spindriftParticles,
   spindriftRate,
   spindriftStrength,
 } from './scene/sprayMath';
@@ -167,6 +170,7 @@ export { mergeBoxes } from './vessel/boxMeshes';
 
 /** No boxes left out: the plain set. */
 const NO_SKIP: ReadonlySet<number> = new Set();
+const NO_CRESTS: readonly CrestSpot[] = [];
 
 export interface LabRendererOptions {
   onContextLost?: () => void;
@@ -1212,7 +1216,11 @@ export class LabRenderer implements LabRendererApi {
     u.uFlash!.value = flash;
     u.uRain!.value = rain;
     u.uWind!.value = wind;
-    const whitecap = whitecapFraction(wind);
+    // Breaking follows the mean wind over the sea (the squall's own wind inside one); the gusts
+    // at the camera roughen the water (uWind) but do not whiten the whole sea.
+    const whitecap = whitecapFraction(
+      gateWind(wf ? wf.meanSpeed : wind, wind, wf ? this.windSample.squall : 0),
+    );
     if (whitecap !== u.uWhitecap!.value) {
       u.uWhitecap!.value = whitecap;
       this.whitecapPending = true;
@@ -1379,6 +1387,8 @@ export class LabRenderer implements LabRendererApi {
 
   private readonly tmp2 = new THREE.Vector2();
   private readonly sprayDir = new THREE.Vector3();
+  /** Whether the wind breaks crests, so the next camera probe asks the worker for them. */
+  private crestsWanted = false;
 
   /** Bow spray from the vessels and spindrift off the crests in a gale. */
   private emitSpray(dt: number, wind: number): void {
@@ -1456,21 +1466,23 @@ export class LabRenderer implements LabRendererApi {
       }
     }
     this.sprayBursts.clear();
+    const strength = spindriftStrength(wind);
+    this.crestsWanted = wind > 7 || strength > 0;
     if (!this.frame) return;
     const hs = this.ocean.uniforms.uHs!.value as number;
-    const focus = this.tmp;
+    const spots = this.frame.crests ?? NO_CRESTS;
     const wx = this.windThree.x;
     const wz = this.windThree.z;
-    // Breaking-crest spray. There is no CPU ocean on the render side, so a deterministic proxy
-    // scatters puffs around the camera focus by wind and sea state (see scheduleCrestBursts).
-    const crest = scheduleCrestBursts(wind, hs, dt, this.crestCarry, budget, this.sprayRng);
+    // Breaking-crest spray, thrown from the crests the simulation found round the focus on the
+    // sea the ships ride (see scheduleCrestBursts and src/sim/crestSpots.ts).
+    const crest = scheduleCrestBursts(wind, hs, spots, dt, this.crestCarry, budget, this.sprayRng);
     this.crestCarry = crest.carry;
     for (const b of crest.bursts) {
       this.spray.emit(
         {
-          x: focus.x + b.dx,
+          x: b.x,
           y: b.height,
-          z: focus.z + b.dz,
+          z: -b.y,
           vx: wx * 0.5,
           vy: b.up,
           vz: wz * 0.5,
@@ -1484,21 +1496,19 @@ export class LabRenderer implements LabRendererApi {
       );
     }
     // Spindrift: from Beaufort 8 the wind tears streaks of spray off the crests, rising with wind.
-    const strength = spindriftStrength(wind);
     if (strength > 0) {
       const [n, rest] = drawCount(spindriftRate(wind) * budget, dt, this.driftCarry, 120);
       this.driftCarry = rest;
-      for (let i = 0; i < n; i++) {
-        const r = 30 + this.sprayRng() * 220;
-        const a = this.sprayRng() * Math.PI * 2;
+      const drift = spindriftParticles(spots, n, { u: wx, v: -wz }, strength, this.sprayRng);
+      for (const d of drift) {
         this.spray.emit(
           {
-            x: focus.x + r * Math.cos(a),
-            y: this.sprayRng() * hs * 0.5,
-            z: focus.z + r * Math.sin(a),
-            vx: wx * 0.7,
-            vy: 0.5 + this.sprayRng() * 2,
-            vz: wz * 0.7,
+            x: d.x,
+            y: d.height,
+            z: -d.y,
+            vx: d.vx,
+            vy: d.vz,
+            vz: -d.vy,
             spread: 1.5,
             size: 0.4 + strength * 0.6,
             life: 1.5 + strength,
@@ -1785,13 +1795,17 @@ export class LabRenderer implements LabRendererApi {
     if (targetId !== undefined) this.cameraTarget = targetId ?? null;
   }
 
-  cameraProbePoint(): { x: number; y: number } | null {
+  cameraProbePoint(): CameraProbe | null {
     const p = this.camera.position;
-    // Far above the waves nothing here depends on the surface height: do not ask for it.
+    // Crest spray and spindrift leave real crests round the focus once the wind breaks them.
+    const crests = this.crestsWanted
+      ? { x: this.orbitCentre.x, y: -this.orbitCentre.z }
+      : undefined;
+    // Far above the waves nothing else here depends on the surface height: do not ask for it.
     if (this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6) {
-      return null;
+      return crests ? { x: p.x, y: -p.z, crests } : null;
     }
-    return { x: p.x, y: -p.z };
+    return crests ? { x: p.x, y: -p.z, crests } : { x: p.x, y: -p.z };
   }
 
   setCameraSurface(surface: CameraSurface | null, t: number): void {

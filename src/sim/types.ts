@@ -1,4 +1,5 @@
 /** Types shared by the simulation worker, its client and the UI. */
+import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { SampleBlock } from './recorder';
 import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
@@ -29,6 +30,11 @@ export interface SimFrame {
    * no probe was sent). The underwater camera uses it to stay below the waves.
    */
   cameraSurface?: CameraSurface;
+  /**
+   * Crests round the probe's crest focus (absent unless the probe asked): where the renderer
+   * throws breaking-crest spray and spindrift from.
+   */
+  crests?: CrestSpot[];
 }
 
 /** Surface height [m] and its rate of change [m/s] at the point the camera asked about. */
@@ -41,6 +47,8 @@ export interface CameraSurface {
 export interface CameraProbe {
   x: number;
   y: number;
+  /** World-plane point (x east, y north) [m] to find crests round, for spray and spindrift. */
+  crests?: { x: number; y: number };
 }
 
 /** One vessel-to-vessel impact. */

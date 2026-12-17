@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { spectralParameters, welchPsd, zeroCrossingStatistics } from '../instruments/analysis';
 import { env, jonswap } from '../test/fixtures';
 import { OceanField } from './oceanField';
+import { HS_MAX, windSeaParameters } from './spectra';
 
 const FS = 4; // Hz
 const DURATION = 1536; // s
@@ -76,5 +77,40 @@ describe('V3 — wave statistics', () => {
     const skew = samples.reduce((s, v) => s + ((v - mean) / sd) ** 3, 0) / samples.length;
     expect(skew).toBeGreaterThan(0.05);
     expect(mean).toBeLessThan(0); // Eulerian mean level drops (cf. −k a²/2 for a trochoid)
+  });
+});
+
+describe('V4 — wind-sea growth', () => {
+  it('stays under the record height and never falls as wind and fetch grow', () => {
+    for (const km of [20, 200, 2000]) {
+      let prev = { hs: 0, tp: 0 };
+      for (let u = 1; u <= 45; u += 0.25) {
+        const p = windSeaParameters(u, km * 1000, 9.81);
+        expect(p.hs).toBeLessThanOrEqual(HS_MAX);
+        expect(p.hs).toBeGreaterThanOrEqual(prev.hs);
+        expect(p.tp).toBeGreaterThanOrEqual(prev.tp);
+        prev = p;
+      }
+    }
+  });
+});
+
+describe('V5 — a long swell drawn as analytic waves', () => {
+  it('a Tp 20 s, Hs 3 m swell reads Hs within 5% at a gauge over 30 minutes', () => {
+    const f = new OceanField([jonswap(3, 20, { swell: true, seed: 11 })], env({ choppiness: 0 }), {
+      physicsGrid: 64,
+      snapshotInterval: 1 / FS,
+    });
+    const n = 1800 * FS;
+    let sum = 0;
+    let sum2 = 0;
+    for (let i = 0; i < n; i++) {
+      const eta = f.surface(0, 0, i / FS).eta;
+      sum += eta;
+      sum2 += eta * eta;
+    }
+    const mean = sum / n;
+    const hs = 4 * Math.sqrt(sum2 / n - mean * mean);
+    expect(Math.abs(hs / 3 - 1)).toBeLessThan(0.05);
   });
 });

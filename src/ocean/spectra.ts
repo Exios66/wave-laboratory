@@ -52,6 +52,26 @@ export interface ShapeOptions {
   gravity: number;
   /** Apply TMA depth limitation with this depth (undefined = deep water). */
   tmaDepth?: number;
+  /** A travelled swell: taper away its wind-sea tail ({@link swellTaper}). */
+  swell?: boolean;
+}
+
+/** A swell keeps its full spectrum up to this multiple of the peak frequency… */
+export const SWELL_TAPER_START = 1.5;
+/** …and has nothing left above this one. */
+export const SWELL_TAPER_END = 2.5;
+
+/**
+ * Share of the spectrum a swell keeps at frequency `omega` [rad/s]: 1 up to 1.5 ω_p, falling on
+ * a raised cosine to 0 at 2.5 ω_p. A swell that has travelled from a distant storm has lost the
+ * short waves its wind once raised.
+ */
+export function swellTaper(omega: number, omegaPeak: number): number {
+  const r = omega / omegaPeak;
+  if (r <= SWELL_TAPER_START) return 1;
+  if (r >= SWELL_TAPER_END) return 0;
+  const t = (r - SWELL_TAPER_START) / (SWELL_TAPER_END - SWELL_TAPER_START);
+  return 0.5 * (1 + Math.cos(Math.PI * t));
 }
 
 /**
@@ -63,9 +83,11 @@ export function makeSpectrum(opts: ShapeOptions): FrequencySpectrum {
   const g = opts.gravity;
   const gamma = opts.shape === 'jonswap' ? opts.gamma : 1;
   const depth = opts.tmaDepth;
+  const swell = opts.swell === true;
   const raw = (w: number): number =>
     jonswapShape(w, omegaPeak, gamma, g) *
-    (depth !== undefined ? kitaigorodskiiFactor(w, depth, g) : 1);
+    (depth !== undefined ? kitaigorodskiiFactor(w, depth, g) : 1) *
+    (swell ? swellTaper(w, omegaPeak) : 1);
   const m0 = zerothMoment(raw, omegaPeak);
   const alpha = m0 > 0 ? (opts.hs * opts.hs) / 16 / m0 : 0;
   return { density: (w) => alpha * raw(w), omegaPeak, hs: opts.hs };
@@ -82,10 +104,35 @@ export interface WindSeaParameters {
 }
 
 /**
- * JONSWAP fetch-limited growth (Hasselmann et al. 1973), capped at the Pierson–Moskowitz
- * fully developed limit:
- *   ω_p = 22 (g²/(U F))^{1/3},   α = 0.076 (U²/(F g))^{0.22},   γ = 3.3
- *   fully developed: ω_p = 0.877 g / U,  α = 0.0081,  γ = 1
+ * Largest significant wave height a wind sea may reach [m]. The largest buoy-measured
+ * significant heights are about 19–20 m; hurricane seas stay below them because a moving storm
+ * limits fetch and duration, which a fixed-wind, fixed-fetch model does not capture.
+ */
+export const HS_MAX = 20;
+
+/**
+ * Hold a wind-sea height to {@link HS_MAX} with a smooth saturation,
+ * Hs' = Hs / (1 + (Hs / HS_MAX)⁴)^¼, which leaves seas of a few metres untouched (a 10 m sea
+ * loses 1.5 %). The period is left as the growth law gives it: any shortening tied to the height
+ * factor makes the period fall as the wind rises somewhere (just before full development the
+ * height grows as U² while the period still grows as U^⅓), and a saturated sea is the flatter one.
+ */
+export function capWindSeaHeight(hs: number, tp: number): { hs: number; tp: number } {
+  if (!(hs > 0)) return { hs: Math.max(hs, 0) || 0, tp };
+  return { hs: hs / Math.pow(1 + Math.pow(hs / HS_MAX, 4), 0.25), tp };
+}
+
+/** ω_p,fetch / ω_p,PM at which the peak enhancement has fully blended from 3.3 down to 1. */
+const GAMMA_BLEND_END = 1.5;
+
+/**
+ * JONSWAP fetch-limited growth (Hasselmann et al. 1973), joined smoothly to the
+ * Pierson–Moskowitz fully developed limit and held to the observed record:
+ *   ω_p = max(22 (g²/(U F))^{1/3}, 0.877 g / U)
+ *   H_s = min(H_s of JONSWAP with α = 0.076 (U²/(F g))^{0.22}, γ = 3.3;  H_s of PM)
+ *   γ   = 1 + 2.3 smoothstep(1, 1.5, ω_p,fetch / ω_p,PM)
+ * then capped by {@link capWindSeaHeight}. H_s and T_p are continuous and never fall as the
+ * wind or the fetch grows; α is whatever gives the blended shape that height.
  */
 export function windSeaParameters(
   windSpeed: number,
@@ -97,24 +144,29 @@ export function windSeaParameters(
   const g = gravity;
   const depthFactor = (w: number) =>
     tmaDepth !== undefined ? kitaigorodskiiFactor(w, tmaDepth, g) : 1;
-  const build = (omegaPeak: number, alpha: number, gamma: number, fullyDeveloped: boolean) => {
-    const density = (w: number): number =>
-      alpha * jonswapShape(w, omegaPeak, gamma, g) * depthFactor(w);
-    const m0 = zerothMoment(density, omegaPeak);
-    return {
-      hs: 4 * Math.sqrt(m0),
-      tp: (2 * Math.PI) / omegaPeak,
-      gamma,
-      fullyDeveloped,
-      alpha,
-      omegaPeak,
-    };
-  };
-  const full = build((0.877 * g) / U, 0.0081, 1, true);
+  const heightOf = (omegaPeak: number, alpha: number, gamma: number) =>
+    4 *
+    Math.sqrt(
+      zerothMoment((w) => alpha * jonswapShape(w, omegaPeak, gamma, g) * depthFactor(w), omegaPeak),
+    );
+  const wpFull = (0.877 * g) / U;
   const wpFetch = 22 * Math.cbrt((g * g) / (U * fetchMeters));
-  if (wpFetch <= full.omegaPeak) return full;
-  const limited = build(wpFetch, 0.076 * Math.pow((U * U) / (fetchMeters * g), 0.22), 3.3, false);
-  // The fetch-limited sea (α, γ = 3.3) can overshoot the fully developed height just before the
-  // peak frequencies meet; a longer fetch must never give a smaller sea, so cap it there.
-  return limited.hs >= full.hs ? full : limited;
+  const fullyDeveloped = wpFetch <= wpFull;
+  const omegaPeak = Math.max(wpFetch, wpFull);
+  const hsFull = heightOf(wpFull, 0.0081, 1);
+  const hsFetch = fullyDeveloped
+    ? hsFull
+    : heightOf(wpFetch, 0.076 * Math.pow((U * U) / (fetchMeters * g), 0.22), 3.3);
+  const t = Math.min(1, Math.max(0, (wpFetch / wpFull - 1) / (GAMMA_BLEND_END - 1)));
+  const gamma = 1 + 2.3 * t * t * (3 - 2 * t);
+  const { hs, tp } = capWindSeaHeight(Math.min(hsFetch, hsFull), (2 * Math.PI) / omegaPeak);
+  const unit = heightOf((2 * Math.PI) / tp, 1, gamma);
+  return {
+    hs,
+    tp,
+    gamma,
+    fullyDeveloped,
+    alpha: unit > 0 ? (hs / unit) ** 2 : 0,
+    omegaPeak: (2 * Math.PI) / tp,
+  };
 }

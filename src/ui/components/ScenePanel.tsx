@@ -1,8 +1,10 @@
 import { useMemo, type ReactNode } from 'react';
 import { beaufortFromWind } from '../../core/units';
+import { seaMismatch, weatherFollowingSea } from '../../ocean/seaAgreement';
 import type { VesselType, WaveSystem, Weather } from '../../schema/experiment';
 import { newProbe, newVessel, newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
 import { healthPercent, healthTone } from '../health';
+import { seaNotice } from '../seaNotice';
 import { useLab, type Selection } from '../store';
 import { Icon, type IconName } from './icons';
 import { Menu } from './Menu';
@@ -139,6 +141,23 @@ export function ScenePanel() {
     });
     if (added) lab().select({ kind: 'probe', id: p.id });
   };
+  const mismatch = useMemo(
+    () => seaMismatch(exp.waves, exp.environment),
+    [exp.waves, exp.environment],
+  );
+  const notice = mismatch && seaNotice(mismatch, exp.waves, exp.environment.windSpeed);
+  const onNotice = () => {
+    if (!notice) return;
+    if (notice.action.kind === 'select') {
+      lab().select({ kind: 'wave', id: notice.action.systemId });
+      return;
+    }
+    const w = weatherFollowingSea();
+    const added = lab().updateExperiment((d) => {
+      d.waves.push(w);
+    });
+    if (added) lab().select({ kind: 'wave', id: w.id });
+  };
   const remove = (kind: 'waves' | 'vessels' | 'probes', id: string, label: string) => {
     const removed = lab().updateExperiment((d) => {
       const list = d[kind] as { id: string }[];
@@ -222,6 +241,14 @@ export function ScenePanel() {
                 />
               ))}
             </ul>
+          )}
+          {notice && (
+            <div className="callout callout--info sea-notice" role="note">
+              <p>{notice.text}</p>
+              <button type="button" className="btn" onClick={onNotice}>
+                {notice.action.label}
+              </button>
+            </div>
           )}
         </section>
 
