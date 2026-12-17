@@ -153,6 +153,8 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
       }
       case 'wind': {
         const u10 = w.followWeather ? env.windSpeed : w.windSpeed;
+        // Still air raises no wind sea (the growth law's 0.5 m/s floor is only for its formulae).
+        if (!(u10 > 0)) break;
         const p = windSeaParameters(u10, w.fetchKm * 1000, env.gravity, tmaDepth);
         if (p.hs <= 0) break;
         const spectrum = makeSpectrum({

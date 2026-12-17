@@ -106,6 +106,16 @@ describe('applying a weather preset', () => {
     expect(x.waves).toHaveLength(before.length + 1);
   });
 
+  it('adds no second wind sea on top of a hand-built one', () => {
+    const x = presetExperiment('moderate-sea');
+    expect(x.waves.some((w) => w.kind === 'spectrum' && w.enabled && !w.swell)).toBe(true);
+    const before = structuredClone(x.waves);
+    applyWeatherPreset(x, gale);
+    expect(x.waves).toEqual(before);
+    // The sea notice then offers the weather sea, if the hand-built one is too low for the wind.
+    expect(seaMismatch(x.waves, x.environment)?.kind).toBe('sea-too-low');
+  });
+
   it('adds nothing when a system already follows the weather', () => {
     const x = presetExperiment('moderate-sea');
     x.waves.push(weatherFollowingSea());
