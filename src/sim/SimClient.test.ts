@@ -41,6 +41,7 @@ const LOADED: FromWorker = {
   ocean: {} as never,
   vessels: [],
   diagnostics: { hs: 1, systems: [], warnings: [] },
+  coast: null,
 } as unknown as FromWorker;
 
 function frame(

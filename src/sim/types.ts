@@ -105,6 +105,8 @@ export type FromWorker =
       ocean: GpuOceanData;
       vessels: { id: string; definition: VesselDefinition }[];
       diagnostics: SeaDiagnostics;
+      /** The first coast window, null on the open sea: it arrives with the sea it belongs to. */
+      coast: CoastWindow | null;
     }
   | { type: 'ocean'; ocean: GpuOceanData }
   /** The coast field round the camera for the view; null: the open sea (drop any window). */

@@ -685,6 +685,9 @@ vec4 seaOrbital(vec2 waterXY, float h) {
     vec4 b = uRegB[i];
     float wavelength = 6.2831853 / max(a.z, 1.0e-6);
     float amp = a.x * smoothstep(2.0 * h, 4.0 * h, wavelength);
+#ifdef COAST
+    amp *= coastRegFactor(i);
+#endif
     float theta = a.z * dot(b.xy, waterXY) - a.y * uTime + a.w;
     float s = sin(theta);
     float c = cos(theta);
@@ -697,10 +700,18 @@ vec4 seaOrbital(vec2 waterXY, float h) {
     o.z += amp * a.y * s;
     o.w += amp * c * depthAtten(a.z, d, hd) + a2 * cos(2.0 * theta) * depthAtten(2.0 * a.z, d, hd);
   }
+#ifdef COAST
+  // coastF was set for this point by seaDisplacement.
+  if (uCount > 0.5) o += coastBand(0) * cascadeVelocity(uV0, uSize0, waterXY, h);
+  if (uCount > 1.5) o += coastBand(1) * cascadeVelocity(uV1, uSize1, waterXY, h);
+  if (uCount > 2.5) o += coastBand(2) * cascadeVelocity(uV2, uSize2, waterXY, h);
+  if (uCount > 3.5) o += coastBand(3) * cascadeVelocity(uV3, uSize3, waterXY, h);
+#else
   if (uCount > 0.5) o += cascadeVelocity(uV0, uSize0, waterXY, h);
   if (uCount > 1.5) o += cascadeVelocity(uV1, uSize1, waterXY, h);
   if (uCount > 2.5) o += cascadeVelocity(uV2, uSize2, waterXY, h);
   if (uCount > 3.5) o += cascadeVelocity(uV3, uSize3, waterXY, h);
+#endif
   return o;
 }
 `;
@@ -1650,6 +1661,9 @@ void main() {
       // Streaks come and go along their length instead of running unbroken for kilometres.
       * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
   }
+#ifdef COAST
+  streaks *= min(1.0, dot(vCoast, vec4(0.25))); // sheltered water keeps fewer wind streaks
+#endif
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);

@@ -79,6 +79,7 @@ export class LabRuntime {
       useLab.getState().simLoaded(defs, msg.diagnostics);
       useLab.getState().setOceanHs(msg.ocean.hs);
       this.lastLoaded = msg;
+      this.coast = msg.coast;
       this.pushSceneToRenderer();
     });
     this.client.on('ocean', (ocean) => {

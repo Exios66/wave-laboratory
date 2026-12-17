@@ -49,18 +49,23 @@ function handle(msg: ToWorker): void {
       if (msg.visualQuality) visualQuality = msg.visualQuality;
       sim = new Simulation(parsed.experiment, { createVessel: createSimVessel });
       const ocean = sim.gpuData(visualQuality);
+      // The whole first window, at once and with the sea: the view never draws a coast's sea
+      // without its field, nor the last experiment's field on this one's sea.
+      const coast = sim.coastUpdate({ x: 0, y: 0 }, Infinity) ?? null;
       post(
         {
           type: 'loaded',
           ocean,
           vessels: sim.vessels.map((v) => ({ id: v.id, definition: v.definition })),
           diagnostics: sim.diagnostics(),
+          coast,
         },
-        ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
+        [
+          ...ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
+          ...(coast ? [coast.factors.buffer as ArrayBuffer, coast.aux.buffer as ArrayBuffer] : []),
+        ],
       );
       post({ type: 'frame', frame: sim.frame() });
-      // The whole first window, at once: the view never draws a coast's sea without its field.
-      postCoast(undefined, Infinity);
       return;
     }
     case 'visual': {

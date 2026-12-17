@@ -847,6 +847,9 @@ export class Vessel {
         // A submarine rests on the bottom and can always rise off it again.
         this.grounded = clearance < 0;
         if (this.grounded) this.restOnSeabed(clearance);
+      } else if (this.foundered) {
+        // A wreck settles on the bottom through the flooding below; she is not aground.
+        this.grounded = false;
       } else if (clearance < 0) {
         this.grounded = true;
         this.holdAground(t + dt);
@@ -991,7 +994,7 @@ export class Vessel {
       const z = k & 4 ? b.max.z : b.min.z;
       low = Math.min(low, s.pz + R[6]! * x + R[7]! * y + R[8]! * z);
     }
-    const bottom = -this.seaDepth;
+    const bottom = -this.field.seabedDepth(s.px, s.py);
     if (low >= bottom) return;
     s.pz += bottom - low;
     // Remove the downward velocity into the bottom and spin down.

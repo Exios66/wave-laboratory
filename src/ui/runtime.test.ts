@@ -43,6 +43,7 @@ const LOADED: FromWorker = {
   ocean: {} as never,
   vessels: [],
   diagnostics: { hs: 1, systems: [], warnings: [] },
+  coast: null,
 } as unknown as FromWorker;
 
 function frame(
@@ -306,6 +307,29 @@ describe('LabRuntime.attach with an async renderer', () => {
     expect(fake.setCoast).toHaveBeenLastCalledWith(window);
     worker.dispatch({ type: 'coast', window: null });
     expect(fake.setCoast).toHaveBeenLastCalledWith(null);
+  });
+
+  it('drops the last experiment’s coast window on a reload that brings its own', async () => {
+    const window = {
+      originX: -1024,
+      originY: -1024,
+      cells: 2,
+      factors: new Float32Array(16),
+      aux: new Float32Array(8),
+    };
+    loadReply();
+    worker.dispatch({ type: 'coast', window });
+    const fake = fakeRenderer();
+    await runtime!.attach(fakeCanvas(), () => fake);
+    expect(fake.setCoast).toHaveBeenLastCalledWith(window);
+    // An open-sea experiment loads: its sea never draws with the old coast's field.
+    const order: string[] = [];
+    vi.mocked(fake.setOcean).mockImplementation(() => void order.push('ocean'));
+    vi.mocked(fake.setCoast).mockImplementation(
+      (w) => void order.push(w ? 'old coast' : 'no coast'),
+    );
+    worker.dispatch({ ...LOADED, coast: null } as FromWorker);
+    expect(order.slice(0, 2)).toEqual(['ocean', 'no coast']);
   });
 
   it('disposes a renderer that resolves after detach', async () => {

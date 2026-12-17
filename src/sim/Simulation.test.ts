@@ -237,6 +237,14 @@ describe('Simulation on a coast', () => {
     expect(reef.field.coastBands).not.toBeNull();
     expect(reef.field.surface(0, 0, 0).eta).not.toBe(open.field.surface(0, 0, 0).eta);
     expect(reef.field.seabedDepth(0, 0)).toBeGreaterThanOrEqual(21);
+    // Sheltered, not merely different: the rim (4 m deep) breaks part of this 2.5 m sea.
+    let lagoon = 0;
+    let outside = 0;
+    for (let t = 0; t < 300; t += 3) {
+      lagoon += reef.field.surface(0, 0, t).eta ** 2;
+      outside += open.field.surface(0, 0, t).eta ** 2;
+    }
+    expect(lagoon).toBeLessThan(0.9 * outside);
   });
 
   it('shelters a gauge far from the start in an island’s lee', () => {
@@ -252,7 +260,15 @@ describe('Simulation on a coast', () => {
     islands.step(10);
     open.step(10);
     expect(islands.probeReadings()[0]!.eta).not.toBe(open.probeReadings()[0]!.eta);
-  });
+    // And sheltered: over five minutes the gauge in the lee reads well under half the open sea.
+    let lee = 0;
+    let outside = 0;
+    for (let t = 0; t < 300; t += 3) {
+      lee += islands.probeReadings(t)[0]!.eta ** 2;
+      outside += open.probeReadings(t)[0]!.eta ** 2;
+    }
+    expect(lee).toBeLessThan(0.25 * outside);
+  }, 60_000);
 });
 
 describe('the coast window for the view', () => {

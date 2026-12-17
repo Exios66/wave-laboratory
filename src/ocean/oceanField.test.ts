@@ -254,6 +254,57 @@ describe('the sea near a coast', () => {
     expect(f.seabedDepth(3000, 3000)).toBe(e.depth);
   });
 
+  it('caps a sheltered regular wave’s second harmonic at its own sheltered height', () => {
+    // A steep swell on a shallow shelf, where the a/4 cap holds, then halved by the coast: the
+    // second harmonic is that of the halved wave (as on the GPU), not the capped one scaled by f².
+    class HalfCoast extends CoastField {
+      override factorsAt(_x: number, _y: number, out: Float64Array): void {
+        out.fill(0.5);
+      }
+    }
+    const shelf = env({ depth: 5 });
+    const coastal = new OceanField([regular(2, 10)], shelf);
+    const { bands, hsOpen } = coastal.openSeaBands();
+    coastal.setCoast(
+      new HalfCoast({ depthAt: () => 5, envDepth: 5, g: shelf.gravity, bands, hsOpen, wind: 5 }),
+    );
+    const halved = new OceanField([regular(1, 10)], shelf);
+    for (const t of [0, 1.7, 4.2, 6.9]) {
+      for (const [x, y] of points.slice(0, 6)) {
+        expect(coastal.surface(x!, y!, t).eta).toBeCloseTo(halved.surface(x!, y!, t).eta, 9);
+      }
+    }
+  });
+
+  it('describes a sea of only a focused group by the group’s own waves', () => {
+    // Nothing else to shelter: the coast must still be baked for the group's period and heading.
+    const f = new OceanField(
+      [
+        {
+          id: 'g',
+          name: 'Group',
+          kind: 'focused',
+          enabled: true,
+          directionDeg: 225,
+          crestHeight: 4,
+          tp: 12,
+          focusX: 0,
+          focusY: 0,
+          focusTime: 60,
+          seed: 1,
+        },
+      ],
+      env({ windSpeed: 0 }),
+    );
+    const { bands, hsOpen } = f.openSeaBands();
+    const main = bands.reduce((a, b) => (b.energy > a.energy ? b : a));
+    expect(main.energy).toBeGreaterThan(0.5);
+    expect(main.period).toBeGreaterThan(8);
+    expect(main.period).toBeLessThan(14);
+    expect(main.dirX * Math.SQRT1_2 + main.dirY * Math.SQRT1_2).toBeGreaterThan(0.95);
+    expect(hsOpen).toBeGreaterThan(0);
+  });
+
   it('is flat on an island', () => {
     const f = new OceanField(gale(), e);
     const { bands, hsOpen } = f.openSeaBands();

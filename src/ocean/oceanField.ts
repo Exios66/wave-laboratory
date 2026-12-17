@@ -205,9 +205,11 @@ export class OceanField {
         this.cascades.find((c) => c.spec.index === spec.index && c.spec.size === spec.size) ??
         buildCascadeSpectrum(spec, this.n, this.sea.spectral, this.sea.dispersion),
     );
-    const steady = this.sea.regular.filter((r) => !r.group);
     let variance = 0;
     for (const c of cascades) variance += c.variance;
+    // Focused groups are transient, so they shape the bands only when nothing steady does.
+    let steady = this.sea.regular.filter((r) => !r.group);
+    if (!(variance > 0) && steady.length === 0) steady = this.sea.regular;
     for (const r of steady) variance += (r.amplitude * r.amplitude) / 2;
     return {
       bands: coastBands(cascades, steady, this.env.depth, this.g),
@@ -458,9 +460,7 @@ export class OceanField {
       const c = Math.cos(theta);
       const s = Math.sin(theta);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth) * f * f
-          : 0;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
       const c2 = Math.cos(2 * theta);
       const s2 = Math.sin(2 * theta);
       eta += amp * c + a2 * c2;
@@ -529,9 +529,7 @@ export class OceanField {
       const s = Math.sin(theta);
       const att = pressureAttenuation(r.k, zeta, h);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth) * f * f
-          : 0;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
       head += amp * c * att + a2 * Math.cos(2 * theta) * pressureAttenuation(2 * r.k, zeta, h);
       const uh = amp * r.omega * r.cothKh * c * att;
       u += uh * r.dirX;
@@ -607,9 +605,7 @@ export class OceanField {
       const cs = Math.cos(theta);
       const sn = Math.sin(theta);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth) * f * f
-          : 0;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
       const cs2 = Math.cos(2 * theta);
       for (let j = 0; j < m; j++) {
         const zeta = Math.min(0, zetas[j]!);

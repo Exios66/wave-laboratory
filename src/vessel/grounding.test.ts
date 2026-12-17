@@ -3,7 +3,9 @@ import { ExperimentSchema, SCHEMA_VERSION, type Experiment } from '../schema/exp
 import { Simulation } from '../sim/Simulation';
 import { createSimVessel } from '../sim/vessels';
 import { env, jonswap } from '../test/fixtures';
+import { coastDepthAt } from '../world/coastSeabed';
 import { keelClearance } from './grounding';
+import type { Vessel } from './vessel';
 
 describe('keel clearance', () => {
   it('is the least of keel height above the seabed over the bottom points', () => {
@@ -19,6 +21,7 @@ function sim(
   y: number,
   gale = false,
   type = 'cargo-ship',
+  made?: (v: Vessel) => void,
 ): Simulation {
   const exp: Experiment = ExperimentSchema.parse({
     schemaVersion: SCHEMA_VERSION,
@@ -42,13 +45,34 @@ function sim(
     ],
     probes: [],
   });
-  return new Simulation(exp, { createVessel: createSimVessel });
+  return new Simulation(exp, {
+    createVessel: (...args) => {
+      const v = createSimVessel(...args);
+      made?.(v as Vessel);
+      return v;
+    },
+  });
 }
 
 const steps = (s: Simulation, seconds: number) => Math.round(seconds / s.experiment.timestep);
 const ship = (s: Simulation) => s.frame().vessels[0]!;
 
 describe('a ship on the coast', () => {
+  it('lies on the lagoon floor as a wreck, not aground, once she founders there', () => {
+    let v: Vessel | undefined;
+    const s = sim('homeReef', 0, 0, false, 'patrol-boat', (made) => (v = made));
+    for (let i = 0; i < v!.flooding.compartments.length; i++)
+      v!.flooding.fill(i, v!.flooding.compartments[i]!.capacity);
+    s.step(steps(s, 240));
+    const wreck = ship(s);
+    expect(wreck.flooding.foundered).toBe(true);
+    expect(wreck.grounded).toBe(false);
+    // Down on the lagoon floor, not through it to the open sea's depth.
+    const floor = coastDepthAt(0, 0, 'homeReef', s.experiment.environment.depth, 0);
+    expect(wreck.position.z).toBeGreaterThan(-floor);
+    expect(wreck.position.z).toBeLessThan(-2);
+  }, 120_000);
+
   it('runs aground on the home reef’s rim and stays there', () => {
     const s = sim('homeReef', 250, 0);
     s.step(steps(s, 1));

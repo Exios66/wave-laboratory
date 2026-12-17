@@ -301,9 +301,11 @@ a ring round the start; `islands` makes the islands a coast that the sea and the
 worker in 256 m tiles of 8 m cells. Each cell holds the seabed depth h, one height factor per
 FFT cascade band (4) and a breaking strength. A band is described by its energy period, its
 energy-weighted mean direction and its energy (`bands.ts`); analytic waves join the band nearest
-their period. `OceanField` multiplies each cascade term and each analytic wave by its band's
-factor at the wave's label point (the Stokes second harmonic by its square), so ships, gauges
-and the view read the same sea. Only heights change: wavelengths and directions do not.
+their period. Focused groups are transient and shape the bands only when nothing steady does (a
+sea of groups alone is described by the groups' own waves). `OceanField` multiplies each cascade
+term and each analytic wave by its band's factor at the wave's label point (a regular wave's
+Stokes second harmonic is the scaled wave's own, under the same a/4 cap as on the GPU), so ships,
+gauges and the view read the same sea. Only heights change: wavelengths and directions do not.
 
 The felt seabed (`src/world/coastSeabed.ts`) is exactly the experiment's depth on open water,
 with no shelf relief, so a shallow experiment's own sea is never shoaled or broken by it. Relief
@@ -328,14 +330,20 @@ seabed is the open sea's and nothing is upwave within 2 km:
   so a shallow experiment's open sea is never cut. Where the shoaled, sheltered H_s
   (H_s,open · √(Σ e_b (S K_s)² / Σ e_b)) exceeds that limit every band is scaled by
   c = limit / H_s, and the breaking strength is 1 − c. Individual waves (γ_b = 0.78) are not
-  broken separately: analytic waves share their band's factor.
+  broken separately: analytic waves share their band's factor. A sea of regular waves alone is
+  held by its H_s = √2 H, so a regular wave is cut at H ≈ 0.39 h, about half the 0.78 h at which
+  a single wave would break.
 
 **The drawn sea** (`src/render/ocean/coastWater.ts`). The worker posts an 8 × 8-tile window
 (2 km) round the camera; the ocean shaders read it under a `COAST` define, scale the cascades,
 the analytic waves and the cascade slopes by their bands' factors and lay surf foam where the
 breaking strength passes 0.05 (full at 0.4). The foam maps grow from the open sea's waves, so
-each map's whitecap trails are thinned by its band's factor (never raised). The factors ease to 1 over the window's outer
-128 m. With no coast the define is absent and the programs are the open sea's byte for byte.
+each map's whitecap trails are thinned by its band's factor (never raised), and the wind's foam
+streaks by the bands' mean factor. The velocity and pressure overlays read the same coastal sea.
+The factors ease to 1 over the window's outer 128 m, so the coast is drawn in full to at least
+640 m from the camera (up to about 900 m) and the open sea beyond; the felt sea has no window. The first window arrives with the sea it belongs to, so a
+reload never draws one experiment's sea with another's coast. With no coast the define is absent
+and the programs are the open sea's byte for byte.
 
 **The home reef ring.** Rim crest 4 m deep at 250 m from the start, walls of 1:2 into the
 lagoon and an outer flank of 1:6; the lagoon is today's sunk crest (at least 21 m and three
@@ -347,7 +355,8 @@ checked against the seabed under them after each step. When one is below it the 
 for the rest of the run (velocities and thrust zeroed, position held) and its telemetry reads
 `grounded` (the inspector shows "Aground"). A submarine never sticks: her depth order is held
 10 m above the seabed under her, and if her keel still meets it she is lifted clear and stops
-sinking, aground only while she touches, and free to rise.
+sinking, aground only while she touches, and free to rise. A ship that founders settles on the
+seabed under her (the coast's, not the experiment's depth) as a wreck, not aground.
 
 **Limits.** No refraction (directions never turn toward the shore), no wavelength change in
 shallow water (the drawn and felt waves keep their deep-water lengths), no set-up, run-up or

@@ -36,7 +36,8 @@ describe('the drawn coastal sea', () => {
     expect(cascades).toHaveLength(4);
     for (const line of cascades) expect(line).toMatch(/coastBand\(\d\) \* cascadeSample/);
     expect(vert).toContain('amp *= coastRegFactor(i);');
-    const uses = vert.match(/coastBand\(\d\) \*|coastRegFactor\(i\)/g) ?? [];
+    const displacement = vert.slice(0, vert.indexOf('vec4 seaOrbital('));
+    const uses = displacement.match(/coastBand\(\d\) \*|coastRegFactor\(i\)/g) ?? [];
     expect(uses).toHaveLength(5);
     for (const src of [OCEAN_VERT, OCEAN_FRAG]) {
       expect(off(src)).not.toMatch(/coast/i);
@@ -59,6 +60,24 @@ describe('the drawn coastal sea', () => {
       expect(at).toBeGreaterThan(-1);
       expect(lines[at + 1]!.trim().startsWith(`f *= min(vCoast.${'xyz'[n]}, 1.0);`)).toBe(true);
     });
+  });
+
+  it('thins the wind’s foam streaks where the coast shelters the sea', () => {
+    const frag = on(OCEAN_FRAG);
+    const at = frag.indexOf('streaks *= min(1.0, dot(vCoast, vec4(0.25)));');
+    expect(at).toBeGreaterThan(frag.indexOf('float streaks = 0.0;'));
+    expect(at).toBeLessThan(frag.indexOf('float coverage ='));
+  });
+
+  it('gives the velocity and pressure overlays the same coastal sea', () => {
+    const vert = on(OCEAN_VERT);
+    const orbital = vert.slice(
+      vert.indexOf('vec4 seaOrbital('),
+      vert.indexOf('\n}', vert.indexOf('vec4 seaOrbital(')),
+    );
+    expect(orbital).toContain('amp *= coastRegFactor(i);');
+    for (const n of [0, 1, 2, 3])
+      expect(orbital).toContain(`coastBand(${n}) * cascadeVelocity(uV${n},`);
   });
 
   it('skips the window’s texture reads where the window has faded out', () => {
