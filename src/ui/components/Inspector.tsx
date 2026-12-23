@@ -600,7 +600,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
               label:
                 wave.kind === 'focused'
                   ? 'Crest'
-                  : wave.kind === 'regular' || wave.kind === 'solitary'
+                  : wave.kind === 'regular' || wave.kind === 'solitary' || wave.kind === 'breather'
                     ? 'H'
                     : 'Hs',
               value: fmt(diag.hs, 2, 'm'),
@@ -750,6 +750,35 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             unitLabel="seconds"
             onCommit={(v) => update((w) => w.kind === 'focused' && void (w.tp = v))}
           />
+        </>
+      )}
+      {wave.kind === 'breather' && (
+        <>
+          <NumberField
+            label="Background height H"
+            value={wave.height}
+            min={0}
+            max={12}
+            step={0.1}
+            unit="m"
+            unitLabel="metres"
+            onCommit={(v) => update((w) => w.kind === 'breather' && void (w.height = v))}
+            hint="The regular wave the breather grows out of. Its crest peaks at 1.5 H, three times the background amplitude."
+          />
+          <NumberField
+            label="Period T"
+            value={wave.period}
+            min={3}
+            max={18}
+            step={0.5}
+            unit="s"
+            unitLabel="seconds"
+            onCommit={(v) => update((w) => w.kind === 'breather' && void (w.period = v))}
+          />
+        </>
+      )}
+      {(wave.kind === 'focused' || wave.kind === 'breather') && (
+        <>
           <NumberField
             label="Focus time"
             value={wave.focusTime}
@@ -758,8 +787,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="s"
             unitLabel="seconds"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusTime = v))}
-            hint="Simulation time at which the crest peaks."
+            onCommit={(v) =>
+              update(
+                (w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusTime = v),
+              )
+            }
+            hint="Simulation time at which the crest peaks. The place stays put in a current."
           />
           <NumberField
             label="Focus east (x)"
@@ -769,7 +802,9 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="m"
             unitLabel="metres"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusX = v))}
+            onCommit={(v) =>
+              update((w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusX = v))
+            }
           />
           <NumberField
             label="Focus north (y)"
@@ -779,7 +814,9 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="m"
             unitLabel="metres"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusY = v))}
+            onCommit={(v) =>
+              update((w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusY = v))
+            }
           />
         </>
       )}
@@ -887,7 +924,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
           }
         />
       )}
-      {wave.kind !== 'regular' && wave.kind !== 'solitary' && (
+      {'seed' in wave && (
         <>
           <NumberField
             label="Random seed"
@@ -897,12 +934,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={1}
             slider={false}
             precision={0}
-            onCommit={(v) =>
-              update(
-                (w) =>
-                  w.kind !== 'regular' && w.kind !== 'solitary' && void (w.seed = Math.round(v)),
-              )
-            }
+            onCommit={(v) => update((w) => 'seed' in w && void (w.seed = Math.round(v)))}
             hint="Same seed + same settings = the identical sea, every time."
           />
         </>

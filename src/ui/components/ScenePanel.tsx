@@ -38,6 +38,8 @@ function waveMeta(w: WaveSystem): string {
       return `Solitary · H ${w.height.toFixed(1)} m`;
     case 'focused':
       return `Crest ${w.crestHeight.toFixed(1)} m at ${w.focusTime.toFixed(0)} s`;
+    case 'breather':
+      return `H ${w.height.toFixed(1)} m · peaks at ${w.focusTime.toFixed(0)} s`;
   }
 }
 
@@ -232,6 +234,7 @@ export function ScenePanel() {
                 { label: 'Regular waves (H, T)', onSelect: () => addWave('regular') },
                 { label: 'Solitary wave (sech² hump)', onSelect: () => addWave('solitary') },
                 { label: 'Rogue wave (focused group)', onSelect: () => addWave('focused') },
+                { label: 'Rogue wave (Peregrine breather)', onSelect: () => addWave('breather') },
               ]}
             />
           </div>

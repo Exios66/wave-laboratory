@@ -130,18 +130,37 @@ export const FocusedWaveSystemSchema = z.object({
   seed: z.number().int().min(0).max(0xffffffff).default(1),
 });
 
+/**
+ * Peregrine breather: the deep-water rogue wave of the nonlinear Schrödinger equation. A regular
+ * wave of the given height grows one crest three times its amplitude at the focus.
+ */
+export const BreatherWaveSystemSchema = z.object({
+  ...waveSystemBase,
+  kind: z.literal('breather'),
+  /** Height H of the background wave, crest to trough [m]. The peak crest is 1.5 H. */
+  height: finite().min(0).max(20),
+  /** Period of the background wave [s]. */
+  period: finite().min(2).max(20),
+  /** Focus point [m] and time [s]. */
+  focusX: finite().min(-5000).max(5000).default(0),
+  focusY: finite().min(-5000).max(5000).default(0),
+  focusTime: finite().min(0).max(3600).default(60),
+});
+
 export const WaveSystemSchema = z.discriminatedUnion('kind', [
   SpectrumSystemSchema,
   WindSeaSystemSchema,
   RegularWaveSystemSchema,
   SolitaryWaveSystemSchema,
   FocusedWaveSystemSchema,
+  BreatherWaveSystemSchema,
 ]);
 export type WaveSystem = z.infer<typeof WaveSystemSchema>;
 export type SpectrumSystem = z.infer<typeof SpectrumSystemSchema>;
 export type WindSeaSystem = z.infer<typeof WindSeaSystemSchema>;
 export type RegularWaveSystem = z.infer<typeof RegularWaveSystemSchema>;
 export type SolitaryWaveSystem = z.infer<typeof SolitaryWaveSystemSchema>;
+export type BreatherWaveSystem = z.infer<typeof BreatherWaveSystemSchema>;
 export type FocusedWaveSystem = z.infer<typeof FocusedWaveSystemSchema>;
 
 export const WaterTypeSchema = z.enum([

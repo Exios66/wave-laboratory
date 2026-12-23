@@ -17,7 +17,7 @@ import { smoothstep } from '../core/mathUtil';
 import { rotate, type Quat, type Vec3 } from '../core/vec';
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { CoastWindow } from '../ocean/coast/coastField';
-import { currentVelocity } from '../ocean/oceanField';
+import { currentVelocity } from '../ocean/current';
 import { overlayScale } from '../ocean/overlays';
 import { waterOptics } from '../ocean/waterTypes';
 import {

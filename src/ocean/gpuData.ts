@@ -153,6 +153,12 @@ export function buildGpuOceanData(
       m1 += ((a * a) / 2) * w.omega;
       variance += (a * a) / 2;
     }
+    if (w.breather) {
+      const e = w.breather.a0 ** 2 / 2;
+      m0 += e;
+      m1 += e * w.omega;
+      variance += e;
+    }
   }
   return {
     cascades,

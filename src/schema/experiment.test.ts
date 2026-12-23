@@ -212,8 +212,9 @@ describe('coast setting', () => {
     expect(() => EnvironmentSchema.parse({ coast: { kind: 'islands', version: 2 } })).toThrow();
   });
 
-  it('leaves every scenario on the open sea', () => {
-    for (const p of PRESETS) expect(p.experiment.environment.coast.kind, p.id).toBe('none');
+  it('leaves every scenario but the reef lagoon on the open sea', () => {
+    for (const p of PRESETS.filter((q) => q.id !== 'reef-lagoon'))
+      expect(p.experiment.environment.coast.kind, p.id).toBe('none');
     expect(draupnerExperiment().environment.coast.kind).toBe('none');
   });
 });

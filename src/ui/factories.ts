@@ -67,6 +67,17 @@ export function newWaveSystem(kind: WaveSystem['kind'], count: number): WaveSyst
         focusTime: 60,
         seed: randomSeed(),
       };
+    case 'breather':
+      return {
+        ...base,
+        kind,
+        name: `Breather ${count + 1}`,
+        height: 4,
+        period: 9,
+        focusX: 0,
+        focusY: 0,
+        focusTime: 90,
+      };
   }
 }
 

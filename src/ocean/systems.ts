@@ -21,7 +21,9 @@ import {
   type HarmonicWaveSolution,
   type SolitarySolution,
 } from './nonlinear';
+import { solveBreather, type BreatherSolution } from './breather';
 import { spreadingDensity } from './spreading';
+import { currentVelocity } from './current';
 
 /** Number of linear components in a focused wave group. */
 export const FOCUSED_COMPONENTS = 40;
@@ -79,14 +81,14 @@ export interface ResolvedFocusedGroup {
 }
 
 /**
- * A nonlinear steady wave: Fenton fifth-order Stokes, cnoidal or solitary. The surface is
+ * A nonlinear wave: Fenton fifth-order Stokes, cnoidal, solitary or a Peregrine breather. The surface is
  * η = Σ a_j cos(jθ) (harmonic waves) or H sech²(κ ξ) (solitary), with θ = k (d·x) − ω t + φ.
  * Particle kinematics are linear per harmonic, with orbital ratio coth(j k h).
  */
 export interface ResolvedNonlinearWave {
   id: string;
-  kind: 'harmonic' | 'solitary';
-  theory: 'stokes5' | 'cnoidal' | 'solitary';
+  kind: 'harmonic' | 'solitary' | 'breather';
+  theory: 'stokes5' | 'cnoidal' | 'solitary' | 'peregrine';
   k: number;
   omega: number;
   /** Phase speed [m/s]. */
@@ -101,7 +103,13 @@ export interface ResolvedNonlinearWave {
   /** coth(j k h) for each harmonic. */
   coth: number[];
   solitary?: Pick<SolitarySolution, 'kappa' | 'spacing' | 'heightUsed'>;
-  /** Wave height after any clamp [m]. */
+  /** Peregrine breather: envelope constants and the focus in the water frame. */
+  breather?: Pick<BreatherSolution, 'a0' | 'cg'> & {
+    /** Distance of the focus along the propagation direction [m]. */
+    focusS: number;
+    focusTime: number;
+  };
+  /** Wave height after any clamp [m] (the background wave's, for a breather). */
   height: number;
   ursell?: number;
   m?: number;
@@ -281,9 +289,54 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
       }
       case 'focused': {
         if (w.crestHeight <= 0) break;
-        const group = focusedGroup(w, theta0, env, dispersion);
+        const group = focusedGroup({ ...w, ...focusInWater(w, env) }, theta0, env, dispersion);
+        group.info.focusX = w.focusX;
+        group.info.focusY = w.focusY;
         regular.push(...group.components);
         focused.push(group.info);
+        break;
+      }
+      case 'breather': {
+        if (w.height <= 0) break;
+        const sol = solveBreather({ height: w.height, period: w.period, gravity: env.gravity });
+        const focus = focusInWater(w, env);
+        const dirX = Math.cos(theta0);
+        const dirY = Math.sin(theta0);
+        const kh = sol.k * env.depth;
+        const notices = [
+          ...(sol.notice ? [sol.notice] : []),
+          // Below kh = 1.363 the NLS has no breather at all; the deep-water form needs kh ≳ π.
+          ...(kh < Math.PI
+            ? [
+                'The breather is a deep water solution: here the depth is under half a wavelength' +
+                  (kh < 1.363 ? ', and in water this shallow no such wave exists.' : '.'),
+              ]
+            : []),
+        ];
+        nonlinear.push({
+          id: w.id,
+          kind: 'breather',
+          theory: 'peregrine',
+          k: sol.k,
+          omega: sol.omega,
+          c: sol.omega / sol.k,
+          dirX,
+          dirY,
+          // θ = 0 at the focus.
+          phase: sol.omega * w.focusTime - sol.k * (dirX * focus.focusX + dirY * focus.focusY),
+          depth: env.depth,
+          harmonics: [],
+          coth: [],
+          breather: {
+            a0: sol.a0,
+            cg: sol.cg,
+            focusS: dirX * focus.focusX + dirY * focus.focusY,
+            focusTime: w.focusTime,
+          },
+          height: 2 * sol.a0,
+          truncationError: 0,
+          ...(notices.length ? { notice: notices.join(' ') } : {}),
+        });
         break;
       }
     }
@@ -484,6 +537,18 @@ export function focusedGroup(
   };
 }
 
+/**
+ * A focus set at a fixed place in the world, in the frame of the moving water the waves live in:
+ * the point the current carries to that place by the focus time.
+ */
+function focusInWater(
+  w: { focusX: number; focusY: number; focusTime: number },
+  env: Environment,
+): { focusX: number; focusY: number } {
+  const c = currentVelocity(env);
+  return { focusX: w.focusX - c.x * w.focusTime, focusY: w.focusY - c.y * w.focusTime };
+}
+
 /** Wavelength [m] for a period [s] under the given dispersion (diagnostics/UI). */
 export function wavelengthForPeriod(period: number, p: DispersionParams): number {
   const k = wavenumberOf((2 * Math.PI) / period, p);
@@ -497,10 +562,16 @@ export { omegaOf };
  * sea to a coast (coast/bands.ts). A solitary hump counts as a wave of its own height.
  */
 export function equivalentWave(w: ResolvedNonlinearWave): ResolvedRegularWave {
+  if (w.kind !== 'harmonic') {
+    return { ...linearTwin(w), amplitude: w.height / 2 };
+  }
   const energy = w.harmonics.reduce((sum, a) => sum + a * a, 0);
+  return { ...linearTwin(w), amplitude: Math.sqrt(energy) };
+}
+
+function linearTwin(w: ResolvedNonlinearWave): Omit<ResolvedRegularWave, 'amplitude'> {
   return {
     id: w.id,
-    amplitude: w.kind === 'solitary' ? w.height / 2 : Math.sqrt(energy),
     omega: w.omega,
     k: w.k,
     dirX: w.dirX,

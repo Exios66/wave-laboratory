@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { EnvironmentSchema, type WaveSystem } from '../schema/experiment';
 import { seaDiagnostics } from '../sim/diagnostics';
-import { currentVelocity, OceanField } from './oceanField';
+import { currentVelocity } from './current';
+import { OceanField } from './oceanField';
 
 const swell: WaveSystem = {
   id: 'swell',

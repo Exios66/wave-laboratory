@@ -1,11 +1,12 @@
 /**
- * Point evaluation of the nonlinear steady waves (Stokes 5, cnoidal, solitary) for the CPU ocean
+ * Point evaluation of the nonlinear waves (Stokes 5, cnoidal, solitary, breather) for the CPU ocean
  * field. The GPU shader draws the same surface from the same resolved data, and its CPU mirror
  * (`render/ocean/nonlinearMirror.ts`) is tested against these functions.
  *
  * Every function works in the water frame at the Lagrangian label (x0, y0), exactly like the
  * linear regular waves in `OceanField`, with θ = k (d·x0) − ω t + φ.
  */
+import { breatherEnvelope } from './breather';
 import { pressureAttenuation, verticalAttenuation } from './dispersion';
 import { solitaryDisplacement, solitaryEta, wrapSpacing } from './nonlinear';
 import type { ResolvedNonlinearWave } from './systems';
@@ -45,6 +46,22 @@ export function nonlinearSurface(
     out.dEta = -2 * s.heightUsed * s.kappa * sech2 * Math.tanh(s.kappa * x);
     out.etaT = -w.c * out.dEta;
     out.disp = solitaryDisplacement(xi, s, w.depth);
+    return out;
+  }
+  if (w.kind === 'breather') {
+    const b = w.breather!;
+    const s = w.dirX * x0 + w.dirY * y0 - b.focusS;
+    const e = breatherEnvelope({ a0: b.a0, cg: b.cg, k: w.k, omega: w.omega }, s, t - b.focusTime);
+    const phi = theta - e.turn;
+    const c = b.a0 * Math.cos(phi);
+    const n = b.a0 * Math.sin(phi);
+    // η = Re, q = Im of the envelope turned by the carrier.
+    const re = c * e.re - n * e.im;
+    const im = n * e.re + c * e.im;
+    out.eta = re;
+    out.dEta = -w.k * im + c * e.reS - n * e.imS;
+    out.etaT = (w.omega + e.turnT) * im + c * e.reT - n * e.imT;
+    out.disp = -im;
     return out;
   }
   let eta = 0;
@@ -98,6 +115,14 @@ export function nonlinearKinematics(
     out.head = s.eta;
     out.uh = (w.c * s.eta) / h;
     out.w = (s.etaT * Math.max(h + zeta, 0)) / h;
+    return out;
+  }
+  if (w.kind === 'breather') {
+    // Linear kinematics of the local wave: the envelope varies slowly over a wavelength.
+    const s = nonlinearSurface(w, x0, y0, t, scratch);
+    out.head = s.eta * pressureAttenuation(w.k, zeta, h);
+    out.uh = w.omega * s.eta * pressureAttenuation(w.k, zeta, h);
+    out.w = -w.omega * s.disp * verticalAttenuation(w.k, zeta, h);
     return out;
   }
   let head = 0;

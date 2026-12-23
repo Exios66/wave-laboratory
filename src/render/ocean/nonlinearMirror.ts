@@ -5,12 +5,14 @@
  * what the CPU physics samples; keep the two in step. No three.js here.
  *
  * Uniform layout, per wave i (MAX_NONLINEAR waves):
- *   uNlA[i] = (ω, k, φ, kind)         kind 1 = harmonic series, 2 = solitary
- *   uNlB[i] = (dirX, dirY, H, κ)      H, κ for solitary waves only
- *   uNlH[6 i + q] = a_{4q+1} … a_{4q+4}   harmonic amplitudes [m]; solitary: uNlH[6 i].x = spacing
+ *   uNlA[i] = (ω, k, φ, kind)         kind 1 = harmonic series, 2 = solitary, 3 = breather
+ *   uNlB[i] = (dirX, dirY, H, κ)      H, κ for solitary waves; a₀, c_g for a breather
+ *   uNlH[6 i + q] = a_{4q+1} … a_{4q+4}   harmonic amplitudes [m]; solitary: uNlH[6 i].x = spacing;
+ *                                     breather: uNlH[6 i].xy = focus distance, focus time
  * plus uNlCount and uNlDepth (the mean depth, for coth(n k h) and the solitary displacement).
  * Amplitudes are float32 on the GPU: the quantisation error is ≈ 1e-7 of H.
  */
+import { breatherEnvelope } from '../../ocean/breather';
 import { MAX_NONLINEAR } from '../../ocean/gpuData';
 import type { ResolvedNonlinearWave } from '../../ocean/systems';
 
@@ -18,6 +20,8 @@ export { MAX_NONLINEAR };
 /** vec4s of harmonic amplitudes per wave: 24 harmonics. */
 export const NL_HARMONIC_VECS = 6;
 export const NL_HARMONICS = NL_HARMONIC_VECS * 4;
+
+const NL_KIND = { harmonic: 1, solitary: 2, breather: 3 } as const;
 
 export interface PackedNonlinear {
   count: number;
@@ -39,11 +43,15 @@ export function packNonlinear(
   const count = Math.min(waves.length, MAX_NONLINEAR);
   for (let i = 0; i < count; i++) {
     const w = waves[i]!;
-    a.set([w.omega, w.k, w.phase, w.kind === 'solitary' ? 2 : 1], 4 * i);
+    a.set([w.omega, w.k, w.phase, NL_KIND[w.kind]], 4 * i);
     if (w.kind === 'solitary') {
       const s = w.solitary!;
       b.set([w.dirX, w.dirY, s.heightUsed, s.kappa], 4 * i);
       h[4 * NL_HARMONIC_VECS * i] = s.spacing;
+    } else if (w.kind === 'breather') {
+      const q = w.breather!;
+      b.set([w.dirX, w.dirY, q.a0, q.cg], 4 * i);
+      h.set([q.focusS, q.focusTime], 4 * NL_HARMONIC_VECS * i);
     } else {
       b.set([w.dirX, w.dirY, 0, 0], 4 * i);
       for (let j = 0; j < Math.min(w.harmonics.length, NL_HARMONICS); j++) {
@@ -109,6 +117,29 @@ export function mirrorNonlinearSample(
         out.slope[2] += dd * dx * dx;
         out.slope[3] += dd * dy * dy;
       }
+    } else if (kind > 2.5) {
+      const a0 = p.b[4 * i + 2]! * smoothstep(2 * meshH, 4 * meshH, (2 * Math.PI) / k);
+      const cg = p.b[4 * i + 3]!;
+      const focusS = p.h[4 * NL_HARMONIC_VECS * i]!;
+      const focusT = p.h[4 * NL_HARMONIC_VECS * i + 1]!;
+      const e = breatherEnvelope(
+        { a0: p.b[4 * i + 2]!, cg, k, omega },
+        dx * wx + dy * wy - focusS,
+        time - focusT,
+      );
+      const c = a0 * Math.cos(theta - e.turn);
+      const s = a0 * Math.sin(theta - e.turn);
+      const re = c * e.re - s * e.im;
+      const im = s * e.re + c * e.im;
+      out.x -= lambda * im * dx;
+      out.y -= lambda * im * dy;
+      out.z += re;
+      const deta = -k * im + c * e.reS - s * e.imS;
+      const dd = -lambda * (k * re + s * e.reS + c * e.imS);
+      out.slope[0] += deta * dx;
+      out.slope[1] += deta * dy;
+      out.slope[2] += dd * dx * dx;
+      out.slope[3] += dd * dy * dy;
     } else {
       const height = p.b[4 * i + 2]!;
       const kappa = p.b[4 * i + 3]!;

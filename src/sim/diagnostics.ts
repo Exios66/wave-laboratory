@@ -114,6 +114,13 @@ export function seaDiagnostics(
       note =
         `Solitary wave: H ${w.height.toFixed(2)} m, speed ${w.c.toFixed(2)} m/s, a hump every ` +
         `${w.solitary!.spacing.toFixed(0)} m. First-order (Boussinesq) profile.`;
+    } else if (w.breather) {
+      const crest = 3 * w.breather.a0;
+      note =
+        `Peregrine breather: a crest of ${crest.toFixed(1)} m at ` +
+        `t = ${w.breather.focusTime.toFixed(0)} s, three times the background amplitude. ` +
+        `Background steepness kA ${(w.k * w.breather.a0).toFixed(3)}; the group moves at ` +
+        `${w.breather.cg.toFixed(1)} m/s.`;
     } else if (w.theory === 'cnoidal') {
       note =
         `Cnoidal (KdV): Ursell ${(w.ursell ?? 0).toFixed(0)}, m = ${(w.m ?? 0).toFixed(5)}, ` +

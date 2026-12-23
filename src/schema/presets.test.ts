@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { Simulation } from '../sim/Simulation';
+import { createSimVessel } from '../sim/vessels';
 import { seaMismatch } from '../ocean/seaAgreement';
 import { PRESETS } from './presets';
 import { draupnerExperiment } from './secretPresets';
@@ -18,6 +20,7 @@ describe('preset seas', () => {
       'agulhas-current/swell-1',
       'swell-and-wind-sea/swell-1',
       'shallow-swell/swell-1',
+      'reef-lagoon/swell-1',
       'at-anchor/swell-1',
     ]);
   });
@@ -32,5 +35,31 @@ describe('every scenario’s sea agrees with its wind', () => {
     for (const [id, x] of all) {
       expect(seaMismatch(x.waves, x.environment), id).toBeNull();
     }
+  });
+});
+
+describe('reef lagoon preset', () => {
+  it('breaks a 4 m sea down to about 2 m across the rim, as its card says', () => {
+    const p = PRESETS.find((q) => q.id === 'reef-lagoon')!;
+    const { probes } = p.experiment;
+    const { field } = new Simulation(
+      { ...p.experiment, vessels: [] },
+      { createVessel: createSimVessel },
+    );
+    const hs = (x: number, y: number) => {
+      let sum = 0;
+      let n = 0;
+      for (let t = 0; t < 240; t += 1) {
+        field.prepare(t);
+        sum += field.surface(x, y, t).eta ** 2;
+        n++;
+      }
+      return 4 * Math.sqrt(sum / n);
+    };
+    const [out, inside] = probes.map((g) => hs(g.x, g.y));
+    const got = `Hs ${out!.toFixed(2)} m outside, ${inside!.toFixed(2)} m inside`;
+    expect(out, got).toBeGreaterThan(3);
+    expect(inside, got).toBeLessThan(2.6);
+    expect(inside! / out!, got).toBeLessThan(0.65);
   });
 });

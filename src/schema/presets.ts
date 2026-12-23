@@ -618,6 +618,79 @@ export const PRESETS: readonly Preset[] = [
     ),
   },
   {
+    id: 'peregrine-breather',
+    title: 'Peregrine breather · trawler',
+    summary:
+      'A regular 4 m swell grows one crest three times its amplitude at t = 90 s, then forgets ' +
+      'it: the rogue wave of the nonlinear Schrödinger equation.',
+    experiment: experiment(
+      'Peregrine breather · trawler',
+      'In deep water a regular swell is unstable: energy flows from the waves around into one. ' +
+        'Peregrine (1983) found the extreme case, a crest exactly three times the background ' +
+        'amplitude that appears once and leaves no trace. Unlike the focused group it is not a ' +
+        'chance meeting of many waves. Watch the gauge, where the crest reaches 6 m at t = 90 s.',
+      env({ depth: 4000, windSpeed: 4, sunElevationDeg: 22 }),
+      [
+        {
+          id: 'breather-1',
+          name: 'Breather',
+          kind: 'breather',
+          enabled: true,
+          height: 4,
+          period: 9,
+          focusX: 60,
+          focusY: 0,
+          focusTime: 90,
+          directionDeg: 270,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 270, speedKn: 0 })],
+      [gauge(60, 0)],
+    ),
+  },
+  {
+    id: 'reef-lagoon',
+    title: 'Reef lagoon · swell on the ring',
+    summary:
+      'A 5 m swell breaks on a coral ring 250 m out, and a trawler lies in the quieter water ' +
+      'inside. Compare the gauges on either side of the reef.',
+    experiment: experiment(
+      'Reef lagoon · swell on the ring',
+      'The coast is part of the physics here: the swell shoals and breaks on the reef rim, 4 m ' +
+        'deep, which lets through waves of about 2 m and no more. The pass on the south-west ' +
+        'side is the one deep way out. The rim is shallower than some hulls: swap the trawler ' +
+        'for a tanker, sail her west and she grounds.',
+      env({
+        windSpeed: 6,
+        windDirectionDeg: 270,
+        sunElevationDeg: 38,
+        coast: { kind: 'homeReef', version: 1 },
+      }),
+      [
+        {
+          id: 'swell-1',
+          name: 'Ocean swell',
+          kind: 'spectrum',
+          enabled: true,
+          spectrum: 'jonswap',
+          hs: 5,
+          tp: 12,
+          gamma: 5,
+          directionDeg: 270,
+          depthLimited: false,
+          swell: true,
+          spreading: spreading(40),
+          seed: 88,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 270, speedKn: 0 })],
+      [
+        gauge(-300, 0, 'gauge-out', 'Outside the reef'),
+        gauge(-200, 0, 'gauge-in', 'Inside the lagoon'),
+      ],
+    ),
+  },
+  {
     id: 'at-anchor',
     title: 'At anchor in a swell',
     summary:

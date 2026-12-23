@@ -35,6 +35,7 @@ import {
   type NonlinearKinematics,
   type NonlinearSurface,
 } from './nonlinearEval';
+import { currentVelocity } from './current';
 import {
   equivalentWave,
   resolveSea,
@@ -231,7 +232,7 @@ export class OceanField {
     const nonlinear = this.sea.nonlinear;
     let steady = [
       ...this.sea.regular.filter((r) => !r.group),
-      ...nonlinear.filter((w) => w.kind === 'harmonic').map(equivalentWave),
+      ...nonlinear.filter((w) => w.kind !== 'solitary').map(equivalentWave),
     ];
     if (!(variance > 0) && steady.length === 0)
       steady = [...this.sea.regular, ...nonlinear.map(equivalentWave)];
@@ -704,7 +705,11 @@ export class OceanField {
     // Focused-group energy is transient (one passing crest), not part of the stationary H_s.
     for (const r of this.sea.regular) if (!r.group) v += (r.amplitude * r.amplitude) / 2;
     // A solitary hump carries no stationary variance; periodic waves do.
-    for (const w of this.sea.nonlinear) for (const a of w.harmonics) v += (a * a) / 2;
+    for (const w of this.sea.nonlinear) {
+      for (const a of w.harmonics) v += (a * a) / 2;
+      // A breather counts by its background wave; its one crest is transient.
+      if (w.breather) v += (w.breather.a0 * w.breather.a0) / 2;
+    }
     return v;
   }
 
@@ -854,12 +859,4 @@ function profile(
   if (zeta >= z2) return p1 + ((p2 - p1) * (zeta - z1)) / (z2 - z1);
   if (zeta >= z3) return p2 + ((p3 - p2) * (zeta - z2)) / (z3 - z2);
   return p3 * Math.exp(kRef * (zeta - z3));
-}
-
-/** World-frame velocity of the uniform surface current (bearing is the direction it flows to). */
-export function currentVelocity(env: Environment): { x: number; y: number } {
-  const u = env.currentSpeed ?? 0;
-  if (!(u > 0)) return { x: 0, y: 0 };
-  const az = ((env.currentDirectionDeg ?? 0) * Math.PI) / 180;
-  return { x: u * Math.sin(az), y: u * Math.cos(az) };
 }

@@ -600,6 +600,25 @@ vec3 cascadeSample(sampler2D tex, float size, vec2 worldXY, float h) {
 
 // Nonlinear waves: a cosine series of the elevation (harmonic n has wavenumber n k and the
 // orbital ratio coth(n k h)), or an analytic sech2 hump. Mirrored by mirrorNonlinearSample().
+// Peregrine breather (ocean/breather.ts): (η, quadrature, ∂η/∂s, ∂quadrature/∂s) for a unit fade.
+vec4 breatherSample(vec4 a, vec4 b, vec2 focus, float theta, vec2 worldXY) {
+  float eps = a.y * b.z;
+  float xs = 2.8284271 * eps * a.y;
+  float t = uTime - focus.y;
+  float X = xs * (dot(b.xy, worldXY) - focus.x - b.w * t);
+  float T = eps * eps * a.x * t;
+  float D = 1.0 + X * X + T * T;
+  float f = 4.0 / D;
+  float fs = -f / D * 2.0 * X * xs;
+  vec2 env = vec2(f - 1.0, -T * f);
+  vec2 envS = vec2(fs, -T * fs);
+  float c = b.z * cos(theta - 0.5 * T);
+  float s = b.z * sin(theta - 0.5 * T);
+  float re = c * env.x - s * env.y;
+  float im = s * env.x + c * env.y;
+  return vec4(re, im, -a.y * im + c * envS.x - s * envS.y, a.y * re + s * envS.x + c * envS.y);
+}
+
 vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
   vec3 d = vec3(0.0);
   slope = vec4(0.0);
@@ -633,6 +652,12 @@ vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
           slope += vec4(deta * b.x, deta * b.y, dd * b.x * b.x, dd * b.y * b.y);
         }
       }
+    } else if (a.w > 2.5) {
+      vec4 e = shelter * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / a.y)
+        * breatherSample(a, b, uNlH[i * 6].xy, theta, worldXY);
+      d.xy -= uLambda * e.y * b.xy;
+      d.z += e.x;
+      slope += vec4(e.z * b.xy, -uLambda * e.w * b.xy * b.xy);
     } else {
       float spacing = uNlH[i * 6].x;
       float kappa = b.w;
@@ -770,6 +795,12 @@ vec4 nonlinearOrbital(vec2 waterXY, float h, float d, float hd) {
           o.w += amp * c * depthAtten(k, d, hd);
         }
       }
+    } else if (a.w > 2.5) {
+      vec4 e = shelter * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / a.y)
+        * breatherSample(a, b, uNlH[i * 6].xy, theta, waterXY);
+      o.xy += a.x * e.x * b.xy;
+      o.z += a.x * e.y;
+      o.w += e.x * depthAtten(a.y, d, hd);
     } else {
       float spacing = uNlH[i * 6].x;
       float kappa = b.w;
