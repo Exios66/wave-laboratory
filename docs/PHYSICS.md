@@ -231,6 +231,53 @@ with the same crest elevation, and compares it to the Miche limit `0.142 tanh(kh
 A NewWave crest past that limit would break; linear theory then under-predicts the shape.
 Recorded rogue crests are typically 1.2–1.6 Hs (Draupner 18.5 m / 11.9 m = 1.55).
 
+The focus point is a place in the world, where a gauge can wait for it. The waves live in the
+moving water, so with a current the phases are set for the point of the water that the current
+brings to the focus at t_f. The same holds for the breather below.
+
+## Peregrine breather (`src/ocean/breather.ts`)
+
+A `breather` wave system is the other classic model of a rogue wave: not a chance meeting of many
+waves but one regular wave train that focuses itself. In deep water a regular wave is unstable,
+and its envelope obeys the nonlinear Schrödinger equation. Peregrine's (1983) rational solution,
+seen in a wave tank by Chabchoub, Hoffmann & Akhmediev (2011), grows a single crest and forgets it:
+
+    η = Re{ q e^{i(ks − ωt)} },   q = −a₀ e^{−iT/2} [1 − 4(1 − iT) / (1 + X² + T²)]
+    X = 2√2 k² a₀ (s − c_g t),   T = k² a₀² ω t,   c_g = ω/2k
+
+with s and t measured from the focus. The crest there is exactly 3 a₀; far away the background
+wave is left with amplitude a₀. The sharpening of its crests comes from the choppy displacement, as
+for every wave here, so no second harmonic is added. Particle velocities and pressure are those of
+the local linear wave, which is accurate while the envelope changes little over a wavelength. The
+background steepness k a₀ is limited to 0.12, near which the peak was seen to break. The solution
+is for deep water: below k h = π the inspector says so, and below 1.363 no breather exists.
+`breather.test.ts` puts q back into the Schrödinger equation by finite differences and compares the
+shader's mirror with the CPU field.
+
+## Response sweep (`src/sim/raoSweep.ts`)
+
+The Response tab measures a ship's response amplitude operators. She runs alone, with no wind,
+current or coast, through regular Airy waves of steepness ka = 0.03 (amplitude at most 1 m) at 14
+wavelengths from a third of her length to five times it. After 8 encounters (at least 40 s) to
+settle, heave, pitch and roll over 6 more are fitted to cos θ and sin θ, where θ is the wave's phase
+at the ship, so neither her speed nor its wobble matters. Heave is divided by a, pitch and roll by
+the wave slope ka: 1 is a ship that follows the water. At rest a ship may swing a few degrees off
+the chosen heading, because the rudder has nothing to work with, and shows a little pitch in beam
+seas.
+
+The sweep found an error in the ship model, now corrected. The sway added mass sits at the CoG in
+the mass matrix, but the water's push on it was applied at the depth of each hull strip, which
+heeled a ship against every long beam wave. She now leans with the surface, as she must when the
+water beside her accelerates just as she does:
+
+| Beam seas, roll / ka             | before | after |
+| -------------------------------- | ------ | ----- |
+| Box barge, 18 s                  | 0.35   | 1.09  |
+| Trawler at 6 kn, 18 s            | 0.51   | 1.11  |
+| Trawler at 6 kn, 6.5 s (at peak) | 1.94   | 4.26  |
+| Cargo ship at 8 kn, 20 s         | 1.54   | 1.40  |
+| Cargo ship at 8 kn, 11.6 s       | 5.41   | 5.20  |
+
 ## Weather (`src/weather`)
 
 Everything is a pure function of (seed, x, y, t), so the worker, the renderer and the tests see

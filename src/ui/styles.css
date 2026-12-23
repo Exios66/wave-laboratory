@@ -1307,6 +1307,10 @@ input[type='range'] {
   border-bottom-color: var(--accent);
 }
 
+.tab__short {
+  display: none;
+}
+
 /*
  * A narrow dock (side panels open at a medium window width, or dragged narrow) puts the data
  * tabs on a row of their own, spread across the dock, instead of squeezing them beside playback.
@@ -1332,6 +1336,12 @@ input[type='range'] {
     padding: 6px 4px;
     font-size: 13px;
     line-height: 1.2;
+  }
+  .tab__long {
+    display: none;
+  }
+  .tab__short {
+    display: inline;
   }
 }
 
@@ -1423,6 +1433,14 @@ input[type='range'] {
 .data-table th:first-child,
 .data-table td:first-child {
   text-align: left;
+}
+/* The inspector is narrow: a long wave name wraps instead of pushing λp out of the panel. */
+.app__inspector .data-table tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app__inspector .data-table :is(th, td) {
+  padding-inline: 4px;
 }
 .data-table thead th {
   color: var(--text-muted);
@@ -1699,7 +1717,7 @@ kbd {
     margin-left: 0;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .tabs [role='tab'] {
     padding: 6px 2px;
@@ -1828,7 +1846,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 100%;
+  min-height: 100%;
 }
 .response__bar {
   display: flex;
@@ -1838,6 +1856,6 @@ kbd {
   font-size: 13px;
 }
 .response .chart {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 160px;
+  height: auto;
 }

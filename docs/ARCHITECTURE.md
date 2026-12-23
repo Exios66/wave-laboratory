@@ -170,6 +170,12 @@
   range from the drawn sea's H_s (`GpuOceanData.hs`, kept in the store as `oceanHs` so the legend
   reads the same value); the pressure depth is UI state (`overlayDepth`), not saved in
   experiments, and is capped at the water depth (the legend labels the depth actually drawn).
+  The velocity overlay also draws arrows (`render/overlays/flowArrows.ts`): one instanced draw of a
+  48 × 48 grid of world points, whose vertex shader calls the same `seaDisplacement` and
+  `seaOrbital`, so the arrows ride the drawn surface and agree with its colours. The grid spacing
+  follows the camera distance in 1-2-5 steps; the legend has a switch for them.
+- **Response sweep.** `sim/raoWorker.ts` is a second worker that exists only while a sweep runs, so
+  the live simulation keeps its pace. `ui/raoStore.ts` holds the points and outlives the tab.
 - **Ambient world.** Decorative scenery is a stack of `SceneryLayer`s updated once per frame with
   a read-only `SceneryFrame` (`calm`, `daylight`, `hs`, vessel positions, `underwater`,
   `waterType`, `tier`); nothing a layer does feeds back into the ocean or the hull forces.

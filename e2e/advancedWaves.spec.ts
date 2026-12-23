@@ -19,6 +19,11 @@ const CASES = [
   },
   { button: /Shoaling swell/, name: 'Shoaling swell · cnoidal waves', note: /Cnoidal \(KdV\)/ },
   { button: /Solitary wave/, name: 'Solitary wave · shallow basin', note: /Solitary wave:/ },
+  {
+    button: /Peregrine breather/,
+    name: 'Peregrine breather · trawler',
+    note: /Peregrine breather: a crest of 6\.0 m at t = 90 s/,
+  },
 ];
 
 for (const c of CASES) {
@@ -33,7 +38,7 @@ for (const c of CASES) {
     await expect(page.getByRole('textbox', { name: 'Experiment name' })).toHaveValue(c.name);
     await page
       .getByRole('navigation', { name: 'Scene' })
-      .getByRole('button', { name: /^(Stokes 5 wave|Cnoidal swell|Solitary wave)/ })
+      .getByRole('button', { name: /^(Stokes 5 wave|Cnoidal swell|Solitary wave|Breather)/ })
       .click();
     await expect(page.getByRole('heading', { name: 'Wave system', exact: true })).toBeVisible();
     await expect(page.getByText(c.note)).toBeVisible();

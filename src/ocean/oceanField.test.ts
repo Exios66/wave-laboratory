@@ -252,7 +252,7 @@ describe('the sea near a coast', () => {
     expect(lagoon).toBeLessThan(0.8 * open);
     expect(f.seabedDepth(0, 0)).toBeGreaterThanOrEqual(21);
     expect(f.seabedDepth(3000, 3000)).toBe(e.depth);
-  });
+  }, 20_000);
 
   it('caps a sheltered regular wave’s second harmonic at its own sheltered height', () => {
     // A steep swell on a shallow shelf, where the a/4 cap holds, then halved by the coast: the

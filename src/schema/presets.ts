@@ -412,7 +412,7 @@ export const PRESETS: readonly Preset[] = [
     experiment: experiment(
       'Wave tank: Wigley hull',
       'Regular waves make response amplitude operators (RAOs) easy to read: heave and pitch ' +
-        'amplitudes divided by the wave amplitude. Change the period to sweep the RAO.',
+        'amplitudes divided by the wave amplitude. The Response tab sweeps the period for you.',
       env({ windSpeed: 2, choppiness: 0.6 }),
       [
         {

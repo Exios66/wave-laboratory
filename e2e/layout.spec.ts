@@ -27,13 +27,13 @@ test.describe('medium width 960×540', () => {
     const errors = trackErrors(page);
     await ready(page);
     const tabs = page.getByRole('tablist', { name: 'Data views' }).getByRole('tab');
-    await expect(tabs).toHaveCount(4);
+    await expect(tabs).toHaveCount(5);
     const heights = await tabs.evaluateAll((els) =>
       els.map((el) => Math.round(el.getBoundingClientRect().height)),
     );
     expect(new Set(heights).size).toBe(1);
     const lines = await lineCount(page, '[aria-label="Data views"] [role="tab"]');
-    expect(lines).toEqual([1, 1, 1, 1]);
+    expect(lines).toEqual([1, 1, 1, 1, 1]);
     // No label cut short, the row fits the dock, and the hide button shares it.
     const truncated = await tabs.evaluateAll(
       (els) => els.filter((el) => el.scrollWidth > el.clientWidth).length,

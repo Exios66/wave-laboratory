@@ -21,9 +21,9 @@ import { HidePanelButton } from './Splitters';
 /** uPlot and the chart code load on first use, not with the app shell. */
 const Chart = lazy(() => import('./Chart'));
 
-const TABS: { id: DockTab; label: string }[] = [
-  { id: 'gauges', label: 'Wave gauges' },
-  { id: 'motions', label: 'Vessel motions' },
+const TABS: { id: DockTab; label: string; short?: string }[] = [
+  { id: 'gauges', label: 'Wave gauges', short: 'Gauges' },
+  { id: 'motions', label: 'Vessel motions', short: 'Motions' },
   { id: 'spectrum', label: 'Spectrum' },
   { id: 'statistics', label: 'Statistics' },
   { id: 'response', label: 'Response' },
@@ -81,6 +81,7 @@ export function Dock() {
               id={`tab-${t.id}`}
               type="button"
               role="tab"
+              aria-label={t.label}
               aria-selected={tab === t.id}
               aria-controls={`panel-${t.id}`}
               tabIndex={tab === t.id ? 0 : -1}
@@ -92,7 +93,14 @@ export function Dock() {
               }}
               onKeyDown={onTabKey}
             >
-              {t.label}
+              {t.short ? (
+                <>
+                  <span className="tab__long">{t.label}</span>
+                  <span className="tab__short">{t.short}</span>
+                </>
+              ) : (
+                t.label
+              )}
             </button>
           ))}
         </div>

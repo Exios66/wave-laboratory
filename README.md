@@ -57,10 +57,30 @@ from four FFT cascades (1 km swells down to centimetre ripples) with choppy
 </details>
 
 <details>
-<summary><b>Rogue waves — NewWave focused groups</b></summary>
+<summary><b>Rogue waves — focused groups and the Peregrine breather</b></summary>
 
 A NewWave focused group (Tromans et al. 1991) can raise a Draupner-class crest
-at a chosen place and time inside any sea.
+at a chosen place and time inside any sea. The Peregrine breather is the other
+classic model: a regular deep-water swell that grows one crest three times its
+amplitude, then forgets it.
+
+</details>
+
+<details>
+<summary><b>Steep and shallow waves — Stokes 5, cnoidal, solitary</b></summary>
+
+Regular waves can follow Fenton's fifth-order Stokes theory or, in shallow
+water, the cnoidal solution of the Korteweg–de Vries equation; a solitary wave
+rolls through a basin as a single hump.
+
+</details>
+
+<details>
+<summary><b>Coasts — reefs and islands the ships can feel</b></summary>
+
+Turn the home reef or the islands into a coast and the sea shoals, shelters and
+breaks by the local depth, for the ships and in the picture alike. A ship that
+meets the bottom goes aground.
 
 </details>
 
@@ -118,7 +138,8 @@ On each new sea it compares a texel with the CPU transform and logs an error
 if they disagree; the browser tests fail when that error appears. The
 instruments then prove the response: wave gauges, vessel motion recorders,
 Welch spectra, zero-crossing statistics, motion-sickness incidence and CSV
-export.
+export. The **Response** tab sweeps a ship through regular waves and plots her
+heave, pitch and roll against wave period.
 
 <details>
 <summary><b>Underwater view — Snell's window, depth-graded light</b></summary>
@@ -152,8 +173,8 @@ jellyfish that glow at night, all instanced and budgeted per quality tier.
 <summary><b>View, post-processing and overlays</b></summary>
 
 Orbit, top, follow, bridge and underwater cameras. Drag to orbit and scroll or
-pinch to zoom. Overlays colour the surface by elevation, slope, or breaking and
-foam. Settings → Post-processing switches on bloom (sun, sun glint, lightning),
+pinch to zoom. Overlays colour the surface by elevation, slope, breaking and
+foam, Jacobian, orbital velocity (with arrows), dynamic pressure or energy. Settings → Post-processing switches on bloom (sun, sun glint, lightning),
 film grain and a vignette. They draw through an HDR target with ACES tone
 mapping applied once at the end; bloom is automatic on medium quality and
 above, but off on phones and software rendering.
@@ -224,13 +245,14 @@ pnpm dev          # http://localhost:5173
 
 ## Using the lab
 
-1. Pick a **preset** or start a **new** experiment — 28 built-in presets (plus
+1. Pick a **preset** or start a **new** experiment — 20 built-in presets (plus
    3 secrets) include a moderate sea with a container ship, a rogue wave
    meeting a ship, a hurricane with a tanker and a carrier, a pirate ship on a
    beam reach, a squall line, a North Sea winter storm, a Southern Ocean swell
    plus wind sea, a Wigley hull in a regular-wave tank, a box barge in beam
    seas, a catamaran and a trawler in beam seas, TMA swell in shallow water,
-   and calm harbour ripples.
+   a Peregrine breather, a reef lagoon with surf on its ring, and calm harbour
+   ripples.
 2. In the **Scene** panel, add wave systems, vessels and wave gauges. Select
    anything to edit it in the **Inspector**: it shows the WMO sea state (from
    Hs rounded to the nearest centimetre), Beaufort wind, and model-validity
@@ -242,7 +264,8 @@ pnpm dev          # http://localhost:5173
    opens the inspector.
 3. Use the **dock** to play, pause, step or change speed, and to view time
    series, spectra and statistics. Chart legends sit under each plot.
-   Statistics can be exported as CSV.
+   Statistics can be exported as CSV. **Response** measures the selected ship's
+   heave, pitch and roll against wave period, from the heading you choose.
 4. **Save** the experiment as JSON, or **share** it as a link. Theme and
    graphics quality are in **Settings** (also under the phone More menu).
 
