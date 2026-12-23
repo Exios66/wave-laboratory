@@ -105,10 +105,36 @@ describe('the felt seabed of a coast', () => {
     for (const draft of [7, 16]) {
       for (let y = -400; y <= 400; y += 50) {
         for (let x = -400; x <= 400; x += 50) {
+          // An island's flank may reach here, but nothing as shallow as the seamount.
           if (islandsNear(x, y, 600).length > 0) continue;
-          expect(coastDepthAt(x, y, 'islands', DEEP, draft)).toBe(DEEP);
+          const felt = coastDepthAt(x, y, 'islands', DEEP, draft);
+          expect(felt).toBe(coastDepthAt(x, y, 'islands', DEEP, 0));
+          expect(felt).toBeGreaterThan(75);
         }
       }
     }
+  });
+});
+
+describe('the flank below a reef', () => {
+  const env = 4000;
+  /** Largest rise or fall of the floor per metre, relative to its depth, walking east. */
+  const steepest = (y: number, from: number, to: number, kind: 'homeReef' | 'islands') => {
+    let most = 0;
+    let before = coastDepthAt(from, y, kind, env, 7);
+    for (let x = from + 1; x <= to; x++) {
+      const d = coastDepthAt(x, y, kind, env, 7);
+      most = Math.max(most, Math.abs(d - before) / Math.max(d, before, 20));
+      before = d;
+    }
+    return most;
+  };
+
+  it('falls to the open sea without a cliff', () => {
+    expect(steepest(0, 300, 3000, 'homeReef')).toBeLessThan(0.05);
+    expect(coastDepthAt(3000, 0, 'homeReef', env, 7)).toBe(env);
+    const island = islandsNear(0, 0, 6000)[0]!;
+    const edge = island.x + 2 * island.radius;
+    expect(steepest(island.y, edge, edge + 700, 'islands')).toBeLessThan(0.05);
   });
 });

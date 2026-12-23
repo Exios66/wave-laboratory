@@ -64,3 +64,26 @@ describe('resolveSea with wave theories', () => {
     expect(resolveSea([withTheory('stokes5', 0)], e).nonlinear).toHaveLength(0);
   });
 });
+
+describe('Stokes fifth order outside its range', () => {
+  it('is drawn as the cnoidal wave of the same height, not as a diverged series', () => {
+    const sea = resolveSea(
+      [{ ...withTheory('stokes5', 0.7), period: 18 } as WaveSystem],
+      env({ depth: 3 }),
+    );
+    const w = sea.nonlinear[0]!;
+    expect(w.theory).toBe('cnoidal');
+    expect(w.notice).toMatch(/Stokes/);
+    let top = -Infinity;
+    let low = Infinity;
+    for (let i = 0; i < 360; i++) {
+      const eta = w.harmonics.reduce(
+        (e, a, n) => e + a * Math.cos(((n + 1) * i * Math.PI) / 180),
+        0,
+      );
+      top = Math.max(top, eta);
+      low = Math.min(low, eta);
+    }
+    expect(top - low).toBeCloseTo(0.7, 2);
+  });
+});

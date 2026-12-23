@@ -62,3 +62,23 @@ describe('response sweep', () => {
     expect(roll).toBeLessThan(1.15);
   }, 60_000);
 });
+
+describe('what a sweep cannot measure', () => {
+  it('leaves out a period whose waves the ship keeps pace with', () => {
+    const theta = Array.from({ length: 200 }, (_, i) => 1 + 0.001 * i);
+    expect(
+      fitResponse(
+        theta,
+        theta.map((t) => Math.cos(t)),
+      ),
+    ).toBeNaN();
+  });
+
+  it('measures a ship with no engine at rest, since there is no wind to drive her', () => {
+    const exp = structuredClone(tank);
+    exp.vessels = [{ ...exp.vessels[0]!, type: 'pirate-ship', speedKn: 8 }];
+    expect(raoExperiment(exp, id, 0, 8).vessels[0]!.speedKn).toBe(0);
+    exp.vessels[0]!.type = 'cargo-ship';
+    expect(raoExperiment(exp, id, 0, 8).vessels[0]!.speedKn).toBe(8);
+  });
+});

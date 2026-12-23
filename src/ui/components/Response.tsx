@@ -23,6 +23,12 @@ const SERIES: ChartSeries[] = [
   { label: 'Roll / ka', colorVar: '--chart-1', unit: '–', points: true, dash: [4, 3] },
 ];
 
+/** A measured value, or `none` for a period the ship kept pace with (NaN). */
+const measured = (v: number, digits: number, none: string) =>
+  Number.isFinite(v) ? v.toFixed(digits) : none;
+/** Chart values: a gap where nothing was measured. */
+const orGap = (v: number) => (Number.isFinite(v) ? v : (null as unknown as number));
+
 export function Response({ vessel }: { vessel: VesselConfig | undefined }) {
   const { status, run, points, total, error, start, cancel } = useRao();
   const [fromBow, setFromBow] = useState(run?.fromBow ?? 0);
@@ -35,7 +41,9 @@ export function Response({ vessel }: { vessel: VesselConfig | undefined }) {
       [
         'period_s,wavelength_m,heave_per_a,pitch_per_ka,roll_per_ka',
         ...points.map((p) =>
-          [p.period, p.wavelength, p.heave, p.pitch, p.roll].map((v) => v.toFixed(4)).join(','),
+          [p.period, p.wavelength, p.heave, p.pitch, p.roll]
+            .map((v) => measured(v, 4, ''))
+            .join(','),
         ),
       ].join('\n'),
       'text/csv',
@@ -79,6 +87,11 @@ export function Response({ vessel }: { vessel: VesselConfig | undefined }) {
         )}
         <span role="status">
           {running && `Period ${Math.min(points.length + 1, total || 14)} of ${total || 14}…`}
+          {!running &&
+            run &&
+            run.speedKn !== run.setSpeedKn &&
+            points.length > 0 &&
+            'Measured at rest: she has no engine, and the test has no wind.'}
           {status === 'error' && `The sweep failed: ${error ?? 'unknown error'}`}
         </span>
       </div>
@@ -90,16 +103,17 @@ export function Response({ vessel }: { vessel: VesselConfig | undefined }) {
           yLabel="Response"
           revision={points.length}
           summary={points
-            .map(
-              (p) =>
-                `${p.period.toFixed(1)} s: heave ${p.heave.toFixed(2)}, pitch ${p.pitch.toFixed(2)}, roll ${p.roll.toFixed(2)}`,
+            .map((p) =>
+              Number.isFinite(p.heave)
+                ? `${p.period.toFixed(1)} s: heave ${p.heave.toFixed(2)}, pitch ${p.pitch.toFixed(2)}, roll ${p.roll.toFixed(2)}`
+                : `${p.period.toFixed(1)} s: not measured, she keeps pace with these waves`,
             )
             .join('; ')}
           getData={() => [
             points.map((p) => p.period),
-            points.map((p) => p.heave),
-            points.map((p) => p.pitch),
-            points.map((p) => p.roll),
+            points.map((p) => orGap(p.heave)),
+            points.map((p) => orGap(p.pitch)),
+            points.map((p) => orGap(p.roll)),
           ]}
         />
       ) : (

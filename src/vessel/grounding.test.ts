@@ -148,3 +148,54 @@ describe('a grounded ship', () => {
     expect(ship(s).flooding.totalVolume).toBeLessThan(wet);
   });
 });
+
+describe('a submarine meeting a reef from the deep', () => {
+  it('climbs its flank instead of jumping up it', () => {
+    // Far enough out to dive to 200 m on the way.
+    const s = sim('homeReef', -5200, 0, false, 'submarine');
+    s.command('ship', { depthM: 200, headingDeg: 90, speedKn: 8 });
+    const out = () => Math.hypot(ship(s).position.x, ship(s).position.y);
+    let z = ship(s).position.z;
+    let deepest = 0;
+    let climb = 0;
+    while (out() > 800 && s.time < 1800) {
+      s.stepOnce();
+      const now = ship(s).position.z;
+      deepest = Math.min(deepest, now);
+      climb = Math.max(climb, (now - z) / s.clock.dt);
+      z = now;
+    }
+    expect(out()).toBeLessThanOrEqual(800);
+    expect(deepest).toBeLessThan(-180);
+    // At 4 m/s up a flank that is nowhere steeper than about 1:1 at her depth.
+    expect(climb).toBeLessThan(6);
+  }, 300_000);
+});
+
+describe('a ship held aground', () => {
+  it('reads no thrust once she is stopped, and the sea of the moment', () => {
+    let v: Vessel | undefined;
+    const s = sim('homeReef', 250, 0, true, 'cargo-ship', (made) => (v = made));
+    s.command('ship', { speedKn: 12 });
+    s.step(steps(s, 1));
+    expect(ship(s).grounded).toBe(true);
+    s.step(steps(s, 2));
+    expect(ship(s).thrust).toBe(0);
+    const wet = () => (v as unknown as { hull: { volume: number } }).hull.volume;
+    const early = wet();
+    s.step(steps(s, 3));
+    // The sea goes on rising and falling round her.
+    expect(wet()).not.toBe(early);
+  });
+
+  it('is not pushed over the reef by another ship', () => {
+    let v: Vessel | undefined;
+    const s = sim('homeReef', 250, 0, false, 'cargo-ship', (made) => (v = made));
+    s.step(steps(s, 1));
+    const { x, y } = ship(s).position;
+    v!.applyCollision({ x: 1e7, y: 0 }, { x: 2, y: 1 });
+    s.step(steps(s, 1));
+    expect(ship(s).position.x).toBe(x);
+    expect(ship(s).position.y).toBe(y);
+  });
+});

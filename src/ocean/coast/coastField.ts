@@ -25,6 +25,11 @@ export const COAST_TILE = 256;
 export const LEE_REACH = 2000;
 /** Reach of a coast across the waves [m] for deciding which tiles can feel it at all. */
 export const SIDE_REACH = 600;
+/**
+ * Widest diffraction width used [m]: a 30 s swell's at {@link LEE_REACH}. A solitary wave's length
+ * is its spacing, which in deep water is thousands of kilometres.
+ */
+const MAX_WIDTH = 1200;
 /** Bands a tile holds (RGBA); bands past the sea's own read 1. */
 export const COAST_BANDS = 4;
 
@@ -93,6 +98,11 @@ function key(i: number, j: number): number {
   return (i + 0x1000000) * 0x2000000 + (j + 0x1000000);
 }
 
+/** Diffraction width [m] of a band at distance `s` [m], within {@link MAX_WIDTH}. */
+function spreadWidth(wavelength: number, s: number): number {
+  return Math.min(diffractionWidth(wavelength, s), MAX_WIDTH);
+}
+
 function fade(s: number): number {
   const t = Math.min(1, Math.max(0, (LEE_REACH - s) / (0.25 * LEE_REACH)));
   return t * t * (3 - 2 * t);
@@ -111,7 +121,7 @@ export class CoastField {
   constructor(private readonly o: CoastFieldOptions) {
     this.lateral = Math.max(
       SIDE_REACH,
-      ...o.bands.map((b) => 2 * diffractionWidth(b.wavelength, LEE_REACH)),
+      ...o.bands.map((b) => 2 * spreadWidth(b.wavelength, LEE_REACH)),
     );
     const factors = new Float32Array(PER * PER * COAST_BANDS).fill(1);
     const aux = new Float32Array(PER * PER * 2);
@@ -394,7 +404,7 @@ export class CoastField {
     for (let s = MARCH_STEP; s <= LEE_REACH; s += MARCH_STEP) {
       const taper = fade(s);
       if (taper <= occlusion) break;
-      const half = diffractionWidth(band.wavelength, s) / 2;
+      const half = spreadWidth(band.wavelength, s) / 2;
       const bx = px - s * ux;
       const by = py - s * uy;
       let acc = 0;

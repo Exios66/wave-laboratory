@@ -52,7 +52,7 @@ export function seaDiagnostics(
       hs: w.height,
       tp: (2 * Math.PI) / w.omega,
       wavelength: (2 * Math.PI) / w.k,
-      note: nonlinearNote(w),
+      note: w.notice ? `${w.notice} ${nonlinearNote(w)}` : nonlinearNote(w),
     });
     if (w.notice) out.warnings.push(`${w.id}: ${w.notice}`);
   }

@@ -38,8 +38,13 @@ describe('response sweep store', () => {
     useRao.getState().start(exp, id, 90);
     const w = FakeWorker.all[0]!;
     expect(w.sent[0]).toMatchObject({ vesselId: id, fromBow: 90 });
-    w.onmessage!({ data: { type: 'point', point, total: 14 } });
+    w.onmessage!({ data: { type: 'point', point, total: 14, speedKn: 0 } });
     expect(useRao.getState()).toMatchObject({ status: 'running', total: 14, points: [point] });
+    // The speed she was measured at, which a ship with no engine is not set to.
+    expect(useRao.getState().run).toMatchObject({
+      setSpeedKn: exp.vessels[0]!.speedKn,
+      speedKn: 0,
+    });
     w.onmessage!({ data: { type: 'done' } });
     expect(useRao.getState().status).toBe('done');
     expect(w.dead).toBe(true);
@@ -50,13 +55,13 @@ describe('response sweep store', () => {
     const old = FakeWorker.all[0]!;
     useRao.getState().start(exp, id, 180);
     expect(old.dead).toBe(true);
-    old.onmessage!({ data: { type: 'point', point, total: 14 } });
+    old.onmessage!({ data: { type: 'point', point, total: 14, speedKn: 0 } });
     expect(useRao.getState().points).toEqual([]);
   });
 
   it('keeps what it has when cancelled', () => {
     useRao.getState().start(exp, id, 0);
-    FakeWorker.all[0]!.onmessage!({ data: { type: 'point', point, total: 14 } });
+    FakeWorker.all[0]!.onmessage!({ data: { type: 'point', point, total: 14, speedKn: 0 } });
     useRao.getState().cancel();
     expect(useRao.getState()).toMatchObject({ status: 'done', points: [point] });
     expect(FakeWorker.all[0]!.dead).toBe(true);

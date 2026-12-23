@@ -220,3 +220,20 @@ describe('tiles far from the start', () => {
     expect([b.i, b.j]).toEqual([1, 0]);
   });
 });
+
+describe('a very long wave', () => {
+  it('bakes as cheaply as a long swell', () => {
+    // A solitary wave in deep water repeats thousands of kilometres apart.
+    let reads = 0;
+    const field = new CoastField({
+      depthAt: () => (reads++, 4000),
+      envDepth: 4000,
+      g: 9.81,
+      bands: [{ period: 35_000, wavelength: 7e6, dirX: 1, dirY: 0, energy: 1 }],
+      hsOpen: 1,
+      wind: 0,
+    });
+    field.tile(0, 0);
+    expect(reads).toBeLessThan(600_000);
+  });
+});

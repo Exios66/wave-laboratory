@@ -332,6 +332,29 @@ describe('LabRuntime.attach with an async renderer', () => {
     expect(order.slice(0, 2)).toEqual(['ocean', 'no coast']);
   });
 
+  it('asks again for the coast at a still camera after a reload while paused', async () => {
+    loadReply();
+    const probe = { x: 3000, y: 0, coast: { x: 3000, y: 0 } };
+    const fake = fakeRenderer();
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(probe);
+    await runtime!.attach(fakeCanvas(), () => fake);
+    lab().setPlaying(false);
+    const tick = () => {
+      now += 50;
+      vi.mocked(requestAnimationFrame).mock.lastCall![0](now);
+    };
+    const asked = () => worker.sent.filter((m) => m.type === 'advance' && m.cameraProbe).length;
+    tick();
+    worker.dispatch(frame(0));
+    tick();
+    expect(asked()).toBe(1);
+    // The new load sends the window round the start again; the camera has not moved.
+    runtime!.restart();
+    loadReply();
+    tick();
+    expect(asked()).toBe(2);
+  });
+
   it('disposes a renderer that resolves after detach', async () => {
     const fake = fakeRenderer();
     let resolve!: (r: LabRendererApi) => void;

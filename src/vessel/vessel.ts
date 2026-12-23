@@ -574,9 +574,11 @@ export class Vessel {
 
   /**
    * Collision response from the simulation: an impulse [N·s] and a separating displacement [m],
-   * both horizontal in the world frame, applied to the CoG (no angular part).
+   * both horizontal in the world frame, applied to the CoG (no angular part). A ship aground
+   * stays where she is.
    */
   applyCollision(impulse: { x: number; y: number }, push: { x: number; y: number }): void {
+    if (this.grounded && !this.diver) return;
     const s = this.s;
     const R = s.rot;
     const dvx = impulse.x / this.definition.mass;
@@ -668,9 +670,15 @@ export class Vessel {
   step(dt: number, t: number): void {
     if (!(dt > 0)) return;
     if (this.grounded && !this.diver) {
+      // The hull is held, but the wind and the sea round her go on: read them (the forces go
+      // unused), so her telemetry stays true and a breach fills against the sea of the moment.
+      this.sampleWind(t);
+      this.time = t;
+      this.evaluate(t);
       this.holdAground(t + dt);
-      // The hull is held, but water still comes in through a breach and goes out by the pumps.
       this.stepFlooding(dt, false, 0);
+      // Swamped where she lies: from here she is a wreck on the bottom, not aground.
+      if (this.foundered) this.grounded = false;
       return;
     }
     const def = this.definition;
@@ -719,11 +727,7 @@ export class Vessel {
       );
     }
     // ---- weather: true wind at the CoG for this step
-    if (this.wind) {
-      this.wind.windAt(s.px, s.py, t, this.windSample);
-      this.windU = this.windSample.u;
-      this.windV = this.windSample.v;
-    }
+    this.sampleWind(t);
     if (def.sails || def.foreAft) {
       // The engine-less ship sets canvas instead of throttle; the autopilot crew reefs as the
       // apparent wind rises, a helmsman (autopilot off) carries whatever is ordered.
@@ -848,6 +852,14 @@ export class Vessel {
 
     // ---- flooding: water through the breaches, slam breaches, foundering, the seabed
     this.stepFlooding(dt, slam, healthBefore - this.damage.health);
+  }
+
+  /** The true wind at her CoG at time `t` [s]. */
+  private sampleWind(t: number): void {
+    if (!this.wind) return;
+    this.wind.windAt(this.s.px, this.s.py, t, this.windSample);
+    this.windU = this.windSample.u;
+    this.windV = this.windSample.v;
   }
 
   /**

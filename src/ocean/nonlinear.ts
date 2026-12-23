@@ -117,6 +117,8 @@ export interface HarmonicWaveSolution {
   /** Height actually used after any clamp [m]. */
   heightUsed: number;
   clamped: boolean;
+  /** The series does not hold here: its harmonics must not be drawn. */
+  outOfRange?: boolean;
   /** Explains a clamp or a validity warning for the UI. */
   notice?: string;
   /** Largest elevation error of the truncated series, relative to the height used. */
@@ -160,6 +162,9 @@ function stokes5At(height: number, omega: number, depth: number, g: number): Sto
   return { k, c: omega / k, harmonics };
 }
 
+/** Stokes-Ursell number (kH/2)/(kd)³ above which the fifth-order series diverges (Fenton). */
+const STOKES_URSELL_MAX = 0.5;
+
 /**
  * Fifth-order Stokes wave (Fenton 1985) from height, period and depth. The wavenumber comes from
  * the nonlinear dispersion relation ω = k c(k, H) with c = √(g/k)(C0 + ε²C2 + ε⁴C4), ε = kH/2.
@@ -193,7 +198,8 @@ export function solveStokes5(input: NonlinearInput): HarmonicWaveSolution {
   }
   const kd = sol.k * depth;
   const stokesUrsell = (0.5 * sol.k * height) / kd ** 3;
-  if (stokesUrsell > 0.5) {
+  const outOfRange = stokesUrsell > STOKES_URSELL_MAX;
+  if (outOfRange) {
     notice =
       (notice ? notice + ' ' : '') +
       `Stokes-Ursell number ${stokesUrsell.toFixed(2)} > 1/2: fifth-order Stokes theory is ` +
@@ -206,6 +212,7 @@ export function solveStokes5(input: NonlinearInput): HarmonicWaveSolution {
     harmonics: sol.harmonics,
     heightUsed: height,
     clamped,
+    ...(outOfRange ? { outOfRange } : {}),
     ...(notice ? { notice } : {}),
     truncationError: 0,
   };

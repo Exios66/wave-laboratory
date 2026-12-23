@@ -3,7 +3,7 @@ import { micheLimit } from '../ocean/dispersion';
 import { resolveSea } from '../ocean/systems';
 import type { WaveSystem } from '../schema/experiment';
 import { presetExperiment } from '../schema/presets';
-import { env, jonswap } from '../test/fixtures';
+import { env, jonswap, regular } from '../test/fixtures';
 import { seaDiagnostics } from './diagnostics';
 
 const focused = (crestHeight: number, tp: number): WaveSystem => ({
@@ -172,5 +172,13 @@ describe('nonlinear waves beyond what the view draws', () => {
     expect(seaDiagnostics(resolveSea(waves.slice(1), env()), 1).warnings.join(' ')).not.toMatch(
       /nonlinear waves/,
     );
+  });
+});
+
+describe('a wave drawn by another theory than the one chosen', () => {
+  it('says so in the wave’s own description, where the theory is chosen', () => {
+    const wave = { ...regular(0.7, 18, 270), theory: 'stokes5' } as WaveSystem;
+    const d = seaDiagnostics(resolveSea([wave], env({ depth: 3 })), 0);
+    expect(d.systems[0]!.note).toMatch(/^Drawn as a cnoidal wave.*Cnoidal/s);
   });
 });

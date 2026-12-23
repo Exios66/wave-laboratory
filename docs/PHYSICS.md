@@ -188,8 +188,9 @@ B44 cos 4θ) + ε⁵ (−(B53 + B55) cos θ + B53 cos 3θ + B55 cos 5θ)`, so th
   ω = c k for the given H, T and depth. The coefficients B, C are transcribed from Fenton's
   published STOKES program and checked in the tests against Table 2 of the paper (kd = 0.753982)
   and its deep-water limits. Height is reduced to the Miche limit H/L = 0.142 tanh kd, and the
-  inspector warns when the Stokes–Ursell number (kH/2)/(kd)³ exceeds 1/2, where Fenton says the
-  series is unreliable.
+  where the Stokes–Ursell number (kH/2)/(kd)³ exceeds 1/2 the series diverges (0.7 m waves of 18 s
+  in 3 m of water would stand 42 m high), so the cnoidal wave of the same height and period is
+  drawn instead and the inspector says so.
 - **Cnoidal** is the first-order KdV wave (Korteweg & de Vries 1895, Wiegel 1960):
   `η = η_t + H cn²(2Kξ/L | m)`, `L = 4K √(m h³ / 3H)`,
   `c = √(g h) [1 + (H / m h)(1 − m/2 − 3E/2K)]`, `η_t = (H/m)(1 − m − E/K)`. The elliptic
@@ -260,7 +261,9 @@ The Response tab measures a ship's response amplitude operators. She runs alone,
 current or coast, through regular Airy waves of steepness ka = 0.03 (amplitude at most 1 m) at 14
 wavelengths from a third of her length to five times it. After 8 encounters (at least 40 s) to
 settle, heave, pitch and roll over 6 more are fitted to cos θ and sin θ, where θ is the wave's phase
-at the ship, so neither her speed nor its wobble matters. Heave is divided by a, pitch and roll by
+at the ship, so neither her speed nor its wobble matters. A ship with no engine is measured at rest,
+since there is no wind to drive her, and a period whose waves she keeps pace with (less than one
+passes her) is left out. Heave is divided by a, pitch and roll by
 the wave slope ka: 1 is a ship that follows the water. At rest a ship may swing a few degrees off
 the chosen heading, because the rudder has nothing to work with, and shows a little pitch in beam
 seas.
@@ -413,13 +416,17 @@ gauges and the view read the same sea. Only heights change: wavelengths and dire
 The felt seabed (`src/world/coastSeabed.ts`) is exactly the experiment's depth on open water,
 with no shelf relief, so a shallow experiment's own sea is never shoaled or broken by it. Relief
 is added only where a coast's reef rises above that floor: the ring under `homeReef`, the
-islands' reefs and land under `islands`. The sunk home seamount is scenery only.
+islands' reefs and land under `islands`. Past a reef's influence (600 m) its flank steepens toward
+the deep, the depth growing by a factor e every 250 m until it meets the experiment's depth, so
+neither a submarine nor a long swell meets a cliff. The drawn floor ends where the reef does, far
+below what can be seen. The sunk home seamount is scenery only.
 
 For a band the factor is f = S · K_s · c, bilinear between cell centres, exactly 1 where the
 seabed is the open sea's and nothing is upwave within 2 km:
 
 - **Shelter S.** March upwave from the cell to 2 km in 16 m steps, with 9 samples across the
-  ray spread over the diffraction width w = √(λ s / 2) at distance s. Each sample reads how
+  ray spread over the diffraction width w = √(λ s / 2) at distance s (at most 1200 m: a
+  solitary wave's λ is its spacing, which can be thousands of kilometres). Each sample reads how
   blocked the water is (1 on land; over a shoal 1 − the breaking cap there), the samples are
   averaged with Gaussian weights, and the occlusion O is the largest of those values times a
   taper that falls from 1 at 1.5 km to 0 at 2 km. The wind regrows short waves behind the
@@ -462,7 +469,8 @@ as the lagoon. Under `none` and `islands` the home reef is the sinking scenery i
 **Grounding** (`src/vessel/grounding.ts`). With a coast, five stations along the keel line are
 checked against the seabed under them after each step. When one is below it the ship stops dead
 for the rest of the run (velocities and thrust zeroed, position held) and its telemetry reads
-`grounded` (the inspector shows "Aground"). A holed ship goes on flooding and pumping there, and
+`grounded` (the inspector shows "Aground"). The wind and the sea round her go on being read, and
+another ship cannot push her off. A holed ship goes on flooding and pumping there, and
 her keel rests on the seabed instead of in it. A submarine never sticks: her depth order is held
 10 m above the seabed under her, and if her keel still meets it she is lifted clear and stops
 sinking, aground only while she touches, and free to rise. A ship that founders settles on the

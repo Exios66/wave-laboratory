@@ -55,7 +55,7 @@ export function glslFloat(x: number): string {
 }
 
 /**
- * Jacobian below which a cascade breaks. The whole-sea gate 0.62 + 0.45 √W (+ 0.15 in a squall,
+ * Jacobian below which a cascade breaks. The whole-sea gate a + b √W (+ 0.15 in a squall,
  * W = Monahan whitecap fraction), never above 1 (a surface that is not compressed does not
  * break), is the one the instantaneous shader path uses; a cascade with share s of the
  * compression and margin m breaks at 1 − (1 − gate + m) s. Toward the onset wind the gate slides

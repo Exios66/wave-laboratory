@@ -18,6 +18,7 @@ import {
   solveCnoidal,
   solveSolitary,
   solveStokes5,
+  type NonlinearInput,
   type HarmonicWaveSolution,
   type SolitarySolution,
 } from './nonlinear';
@@ -238,8 +239,8 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
             depth: env.depth,
             gravity: env.gravity,
           };
-          const sol = theory === 'stokes5' ? solveStokes5(input) : solveCnoidal(input);
-          nonlinear.push(harmonicWave(w.id, theory, sol, theta0, w.phaseDeg * DEG, env.depth));
+          const [used, sol] = periodicWave(theory, input);
+          nonlinear.push(harmonicWave(w.id, used, sol, theta0, w.phaseDeg * DEG, env.depth));
           break;
         }
         const omega = (2 * Math.PI) / w.period;
@@ -431,6 +432,24 @@ function spreadingQuantile(spec: Spreading, u: number, omega: number, omegaPeak:
   const span = cdf[i]! - cdf[i - 1]!;
   const f = span > 0 ? (target - cdf[i - 1]!) / span : 0.5;
   return -Math.PI + (i - 1 + f) * dt;
+}
+
+/**
+ * The wave of the theory asked for, or, where the Stokes series diverges (long waves in shallow
+ * water), the cnoidal wave of the same height and period, with a notice saying so.
+ */
+function periodicWave(
+  theory: 'stokes5' | 'cnoidal',
+  input: NonlinearInput,
+): ['stokes5' | 'cnoidal', HarmonicWaveSolution] {
+  if (theory === 'cnoidal') return [theory, solveCnoidal(input)];
+  const stokes = solveStokes5(input);
+  if (!stokes.outOfRange) return [theory, stokes];
+  const sol = solveCnoidal(input);
+  const notice =
+    'Drawn as a cnoidal wave: fifth-order Stokes theory does not hold for a wave this long and ' +
+    'high in this depth.';
+  return ['cnoidal', { ...sol, notice: sol.notice ? `${notice} ${sol.notice}` : notice }];
 }
 
 function harmonicWave(

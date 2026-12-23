@@ -6,6 +6,8 @@ import type { RaoReply, RaoRequest } from '../sim/raoWorker';
 
 export interface RaoRun {
   shipName: string;
+  /** The speed she is set to, and the one she is measured at (0 with no engine) [kn]. */
+  setSpeedKn: number;
   speedKn: number;
   fromBow: number;
 }
@@ -43,7 +45,7 @@ export const useRao = create<RaoState>((set) => ({
     stop();
     set({
       status: 'running',
-      run: { shipName: ship.name, speedKn: ship.speedKn, fromBow },
+      run: { shipName: ship.name, setSpeedKn: ship.speedKn, speedKn: ship.speedKn, fromBow },
       points: [],
       total: 0,
       error: null,
@@ -54,7 +56,11 @@ export const useRao = create<RaoState>((set) => ({
       if (worker !== w) return;
       const m = ev.data;
       if (m.type === 'point') {
-        set((s) => ({ points: [...s.points, m.point], total: m.total }));
+        set((s) => ({
+          points: [...s.points, m.point],
+          total: m.total,
+          run: s.run && { ...s.run, speedKn: m.speedKn },
+        }));
         return;
       }
       stop();

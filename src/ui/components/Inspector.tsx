@@ -581,6 +581,8 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
     );
 
   const disp = dispersionFor(env);
+  /** One wave with a height of its own, not a sea described by its Hs. */
+  const single = wave.kind === 'regular' || wave.kind === 'solitary' || wave.kind === 'breather';
   return (
     <>
       <TextField
@@ -597,17 +599,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
         <Readout
           items={[
             {
-              label:
-                wave.kind === 'focused'
-                  ? 'Crest'
-                  : wave.kind === 'regular' || wave.kind === 'solitary' || wave.kind === 'breather'
-                    ? 'H'
-                    : 'Hs',
+              label: wave.kind === 'focused' ? 'Crest' : single ? 'H' : 'Hs',
               value: fmt(diag.hs, 2, 'm'),
               title:
                 wave.kind === 'focused'
                   ? 'Linear crest elevation A at the focus, added to the background sea'
-                  : wave.kind === 'regular'
+                  : single
                     ? 'Crest-to-trough height H'
                     : 'Significant wave height 4√m₀',
             },
@@ -624,7 +621,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
               title:
                 wave.kind === 'focused'
                   ? 'Equivalent crest steepness 2A / λp (Miche breaking limit ≈ 0.14 in deep water)'
-                  : wave.kind === 'regular'
+                  : single
                     ? 'H / λ'
                     : 'Hs / λp',
             },

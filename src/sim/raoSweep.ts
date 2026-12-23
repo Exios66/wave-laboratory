@@ -31,9 +31,18 @@ export interface RaoPoint {
   /** Wave period [s] and length [m]. */
   period: number;
   wavelength: number;
+  /** Heave, pitch and roll are NaN where they cannot be measured (see {@link fitResponse}). */
   heave: number;
   pitch: number;
   roll: number;
+}
+
+/**
+ * Speed [kn] the ship is measured at: the one she is set to, but at rest for a ship with no
+ * engine, because the sweep has no wind to drive her.
+ */
+export function sweepSpeedKn(ship: Experiment['vessels'][number]): number {
+  return createVesselDefinition(ship.type, ship.scale).propulsion.maxThrust > 0 ? ship.speedKn : 0;
 }
 
 type Water = Pick<Experiment['environment'], 'depth' | 'gravity'>;
@@ -95,13 +104,25 @@ export function raoExperiment(
       },
     ],
     // Off her anchor and off a moored ship's chain: only the waves act on her.
-    vessels: [{ ...ship, x: 0, y: 0, autopilot: true, mooring: undefined }],
+    vessels: [
+      { ...ship, x: 0, y: 0, speedKn: sweepSpeedKn(ship), autopilot: true, mooring: undefined },
+    ],
     probes: [],
   };
 }
 
-/** Amplitude of the part of `y` that goes as cos θ and sin θ, by least squares (mean removed). */
+/**
+ * Amplitude of the part of `y` that goes as cos θ and sin θ, by least squares (mean removed).
+ * NaN when θ covers less than one wave: a ship keeping pace with the waves meets no response.
+ */
 export function fitResponse(theta: readonly number[], y: readonly number[]): number {
+  let first = Infinity;
+  let last = -Infinity;
+  for (const t of theta) {
+    first = Math.min(first, t);
+    last = Math.max(last, t);
+  }
+  if (!(last - first >= 2 * Math.PI)) return Number.NaN;
   // Normal equations for y ≈ m + p cos θ + q sin θ.
   const s = Array.from({ length: 3 }, () => [0, 0, 0, 0]);
   for (let i = 0; i < theta.length; i++) {

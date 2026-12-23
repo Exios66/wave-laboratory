@@ -217,6 +217,8 @@ export class LabRuntime {
   private load(): void {
     const s = useLab.getState();
     this.loadedRevision = s.revision;
+    // The load brings the coast round the start: a paused view asks again for its own.
+    this.surfaceProbe = null;
     telemetry.clear();
     this.healthNotices.reset();
     this.governor.resetTier();
