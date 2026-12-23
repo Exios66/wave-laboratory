@@ -48,7 +48,7 @@ export type Selection =
   | null;
 
 export type SimStatus = 'loading' | 'ready' | 'error' | 'unsupported';
-export type DockTab = 'gauges' | 'motions' | 'spectrum' | 'statistics';
+export type DockTab = 'gauges' | 'motions' | 'spectrum' | 'statistics' | 'response';
 /** Which panel is shown under the 3D view on narrow (mobile) layouts. */
 export type MobilePanel = 'scene' | 'inspector' | 'data';
 export type ThemePreference = 'system' | 'dark' | 'light';

@@ -1822,3 +1822,22 @@ kbd {
     min-height: 44px;
   }
 }
+
+/* Response tab: the sweep's controls above its chart. */
+.response {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+.response__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.response .chart {
+  flex: 1 1 auto;
+  min-height: 0;
+}

@@ -15,6 +15,7 @@ import type { ChartSeries } from './Chart';
 import { ErrorBoundary } from './ErrorBoundary';
 import { fmt } from './fields';
 import { Icon } from './icons';
+import { Response } from './Response';
 import { HidePanelButton } from './Splitters';
 
 /** uPlot and the chart code load on first use, not with the app shell. */
@@ -25,6 +26,7 @@ const TABS: { id: DockTab; label: string }[] = [
   { id: 'motions', label: 'Vessel motions' },
   { id: 'spectrum', label: 'Spectrum' },
   { id: 'statistics', label: 'Statistics' },
+  { id: 'response', label: 'Response' },
 ];
 
 const WINDOW_S = 120;
@@ -52,6 +54,7 @@ function useTelemetryRevision(intervalMs = 250): number {
 
 export function Dock() {
   const tab = useLab((s) => s.dockTab);
+  const vessel = useFocusVessel();
   const lab = useLab.getState;
 
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -110,6 +113,7 @@ export function Dock() {
             {tab === 'motions' && <MotionCharts />}
             {tab === 'spectrum' && <SpectrumChart />}
             {tab === 'statistics' && <Statistics />}
+            {tab === 'response' && <Response vessel={vessel} />}
           </Suspense>
         </ErrorBoundary>
       </div>
