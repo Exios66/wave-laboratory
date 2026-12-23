@@ -1205,8 +1205,14 @@ input[type='range'] {
   gap: 2px;
   font-size: 11px;
 }
-.legend__depth input {
+.legend__depth input[type='number'] {
   width: 72px;
+}
+.legend__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
 }
 .legend__ticks {
   display: flex;

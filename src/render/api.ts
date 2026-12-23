@@ -208,6 +208,8 @@ export interface LabRendererApi {
    */
   setVisualTime(t: number): void;
   setOverlay(mode: OverlayMode): void;
+  /** Arrows on the orbital-velocity overlay (default on). */
+  setOverlayArrows(on: boolean): void;
   /** Depth under the mean surface [m] the pressure overlay is evaluated at (default 0). */
   setOverlayDepth(depth: number): void;
   setCamera(mode: CameraMode, targetId?: string | null): void;

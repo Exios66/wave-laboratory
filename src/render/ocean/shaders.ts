@@ -722,7 +722,7 @@ vec3 seaDisplacement(vec2 waterXY, float h, out vec4 regSlope) {
  * components are summed analytically (mirror: `regularOverlay` in ocean/overlays.ts).
  * uOverlayP = (depth d under the mean surface [m], water depth [m], elevation scale [m], speed scale [m/s]).
  */
-const OCEAN_OVERLAY_GLSL = /* glsl */ `
+export const OCEAN_OVERLAY_GLSL = /* glsl */ `
 uniform sampler2D uV0;
 uniform sampler2D uV1;
 uniform sampler2D uV2;

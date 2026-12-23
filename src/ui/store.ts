@@ -78,6 +78,8 @@ export interface LabState {
   vesselDefinitions: Record<string, VesselDefinition>;
 
   overlay: OverlayMode;
+  /** Whether the orbital-velocity overlay draws arrows. */
+  overlayArrows: boolean;
   /** Depth under the mean surface [m] of the pressure overlay. */
   overlayDepth: number;
   /**
@@ -121,6 +123,7 @@ export interface LabState {
   setPlaying(playing: boolean): void;
   setTimeScale(scale: number): void;
   setOverlay(mode: OverlayMode): void;
+  setOverlayArrows(on: boolean): void;
   setOverlayDepth(depth: number): void;
   setOceanHs(hs: number): void;
   setCamera(mode: CameraMode, target?: string | null): void;
@@ -270,6 +273,7 @@ export const useLab = create<LabState>()((set, get) => ({
   vesselDefinitions: {},
 
   overlay: 'none',
+  overlayArrows: true,
   overlayDepth: 0,
   oceanHs: 1,
   camera: 'orbit',
@@ -392,6 +396,9 @@ export const useLab = create<LabState>()((set, get) => ({
   },
   setOverlay(overlay) {
     set({ overlay });
+  },
+  setOverlayArrows(overlayArrows) {
+    set({ overlayArrows });
   },
   setOverlayDepth(depth) {
     set({ overlayDepth: Math.min(200, Math.max(0, Number.isFinite(depth) ? depth : 0)) });

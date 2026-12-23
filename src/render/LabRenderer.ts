@@ -6,6 +6,8 @@ import { gfxForcedFull } from '../core/gfxOverride';
 import * as THREE from 'three';
 import { GpuTimer } from './gpuTimer';
 import { coastFocus } from './coastFocus';
+import { FlowArrows } from './overlays/flowArrows';
+import { framingRadius } from './framing';
 import { ScenePrepass } from './water/ScenePrepass';
 import { SkyEnvironment } from './sky/SkyEnvironment';
 import { cloudDeck } from './sky/clouds';
@@ -508,6 +510,9 @@ export class LabRenderer implements LabRendererApi {
   private readonly curtains = new RainCurtainLayer();
   private readonly meteors = new MeteorLayer();
   private readonly spout = new WaterspoutLayer();
+  /** Velocity arrows of the orbital-velocity overlay. */
+  private readonly flowArrows: FlowArrows;
+  private arrowsWanted = true;
   /** Whether the meteor and spout shaders have been built (see `MeteorLayer.warm`). */
   private meteorsWarm = false;
   private spoutWarm = false;
@@ -630,6 +635,8 @@ export class LabRenderer implements LabRendererApi {
   /** Real seconds since the last frame, uncapped (see wallStep). */
   private wallGap = 0;
   private userMoved = false;
+  /** Length of the longest ship [m], for framing. */
+  private fleetLength = 75;
   private dragging = false;
   private dragged = false;
   private lastX = 0;
@@ -872,6 +879,8 @@ export class LabRenderer implements LabRendererApi {
     this.scene.add(this.curtains.object);
     this.scene.add(this.meteors.object);
     this.scene.add(this.spout.object);
+    this.flowArrows = new FlowArrows(this.ocean.uniforms);
+    this.scene.add(this.flowArrows.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -968,6 +977,7 @@ export class LabRenderer implements LabRendererApi {
     this.ocean.setCoast(window);
     this.applyOceanDefines();
     for (const view of this.vessels.values()) view.wetting.handle.setCoast(this.ocean.coastOn);
+    this.flowArrows.setCoast(this.ocean.coastOn);
   }
 
   /** Islands are drawn when the viewer wants them, and always when they are the coast. */
@@ -1055,6 +1065,7 @@ export class LabRenderer implements LabRendererApi {
       this.weatherField = new WeatherField(weather, this.env);
       this.uploadGusts();
     }
+    this.frameFleet();
   }
 
   setQuality(requested: OceanQuality): void {
@@ -1628,6 +1639,15 @@ export class LabRenderer implements LabRendererApi {
     if (seen.size > 256) seen.clear();
   }
 
+  /** Stand the orbit camera off by the fleet's size and the weather, until the user moves it. */
+  private frameFleet(): void {
+    if (this.userMoved) return;
+    const { visibilityKm, rainMmH, squalls } = this.weather;
+    // Frame for the worst of it: a squall adds rain (WeatherField.rainAt).
+    const rain = rainMmH + (squalls.enabled ? Math.max(25, 2 * rainMmH) : 0);
+    this.radius = framingRadius(this.fleetLength, rainVisibilityKm(visibilityKm, rain) * 1000);
+  }
+
   /** Replace vessel and chain views, dispose their resources, clear wakes, and refresh selection. */
   setVessels(vessels: readonly { id: string; definition: VesselDefinition }[]): void {
     for (const layer of this.layers) layer.setVessels?.([]);
@@ -1645,7 +1665,8 @@ export class LabRenderer implements LabRendererApi {
       this.pickables.push(view.group);
       maxLength = Math.max(maxLength, definition.length);
     }
-    if (!this.userMoved) this.radius = THREE.MathUtils.clamp(maxLength * 2.4, 28, 700);
+    this.fleetLength = maxLength;
+    this.frameFleet();
     // The ship AO pass only runs while there are ships to darken.
     this.applyShipDetail();
     const views = [...this.vessels.values()];
@@ -1786,6 +1807,11 @@ export class LabRenderer implements LabRendererApi {
     this.applyOverlay();
   }
 
+  setOverlayArrows(on: boolean): void {
+    this.arrowsWanted = on;
+    this.applyOverlay();
+  }
+
   setOverlayDepth(depth: number): void {
     this.overlayDepth = Number.isFinite(depth) ? Math.max(0, depth) : 0;
     this.applyOverlay();
@@ -1802,6 +1828,7 @@ export class LabRenderer implements LabRendererApi {
       this.env?.gravity ?? 9.80665,
     );
     const depth = mode === 'pressure' ? this.overlayDepth : 0;
+    this.flowArrows.object.visible = mode === 'velocity' && this.arrowsWanted;
     this.ocean.setOverlayFields(mode === 'velocity' || mode === 'pressure', depth, scale);
   }
 
@@ -1926,6 +1953,10 @@ export class LabRenderer implements LabRendererApi {
     const height = Math.max(1, Math.abs(this.camera.position.y));
     const scale = THREE.MathUtils.clamp(height * OCEAN_DENSITY[this.quality], 0.05, 10);
     this.oceanMesh.scale.setScalar(scale);
+    if (this.flowArrows.object.visible) {
+      const c = this.orbitCentre;
+      this.flowArrows.update(c.x, -c.z, this.camera.position.distanceTo(c));
+    }
     this.oceanMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
     this.ocean.uniforms.uMeshScale!.value = scale;
     const dt = t - this.lastRenderT;
@@ -2213,6 +2244,7 @@ export class LabRenderer implements LabRendererApi {
         this.rain.object,
         this.spray.object,
         this.smoke.object,
+        this.flowArrows.object,
         ...(this.mist ? [this.mist.object] : []),
       ],
       reflection: level > 1,
@@ -2451,9 +2483,8 @@ export class LabRenderer implements LabRendererApi {
       }
       this.yaw = 0.65;
       this.polar = 0.95;
-      this.radius = 180;
       this.uwDepth = UNDERWATER_VIEW.depth;
-      this.userMoved = false;
+      this.frameFleet();
       return;
     }
     if (action === 'left') this.turn(-0.08, 0);
@@ -2532,6 +2563,7 @@ export class LabRenderer implements LabRendererApi {
     this.meteors.dispose();
     this.scene.remove(this.spout.object);
     this.spout.dispose();
+    this.flowArrows.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
