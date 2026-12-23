@@ -46,17 +46,17 @@ describe('reef lagoon preset', () => {
       { ...p.experiment, vessels: [] },
       { createVessel: createSimVessel },
     );
-    const hs = (x: number, y: number) => {
-      let sum = 0;
-      let n = 0;
-      for (let t = 0; t < 240; t += 1) {
-        field.prepare(t);
-        sum += field.surface(x, y, t).eta ** 2;
-        n++;
-      }
-      return 4 * Math.sqrt(sum / n);
-    };
-    const [out, inside] = probes.map((g) => hs(g.x, g.y));
+    // Many points along each side of the rim at a few instants: cheaper than a long record.
+    const ys = Array.from({ length: 21 }, (_, i) => (i - 10) * 8);
+    const sums = probes.map(() => 0);
+    const times = Array.from({ length: 24 }, (_, i) => i * 7);
+    for (const time of times) {
+      field.prepare(time);
+      probes.forEach((g, i) => {
+        for (const dy of ys) sums[i]! += field.surface(g.x, g.y + dy, time).eta ** 2;
+      });
+    }
+    const [out, inside] = sums.map((s) => 4 * Math.sqrt(s / (ys.length * times.length)));
     const got = `Hs ${out!.toFixed(2)} m outside, ${inside!.toFixed(2)} m inside`;
     expect(out, got).toBeGreaterThan(3);
     expect(inside, got).toBeLessThan(2.6);
