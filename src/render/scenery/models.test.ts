@@ -47,6 +47,15 @@ describe('scenery models', () => {
     expect(wood.geometry.boundingBox!.min.x).toBeCloseTo(5, 5);
   });
 
+  it('drops transmission, which would redraw the whole scene for one small prop', async () => {
+    const brass = new THREE.MeshPhysicalMaterial({ transmission: 1 });
+    const scene = new THREE.Mesh(new THREE.BoxGeometry(), brass);
+    const lib = new ModelLibrary('/models/', () => Promise.resolve(scene));
+    await lib.request('lantern');
+    expect((lib.get('lantern')![0]!.material as THREE.MeshPhysicalMaterial).transmission).toBe(0);
+    lib.dispose();
+  });
+
   it('loads each model once and lifts its albedo', async () => {
     const load = vi.fn(() => Promise.resolve(quantizedScene()));
     const lib = new ModelLibrary('/models/', load);

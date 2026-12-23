@@ -64,10 +64,26 @@ function expectShip(ship: Ship, want: { detail: boolean; ao: string; dressed: nu
 
 const gpu = (s: Stats) => ({ geometries: s.geometries, textures: s.textures });
 
+/**
+ * Repeats `step` until the GPU counts match twice in a row. Even paused, birds, spray and the old
+ * planes first appear minutes in, each uploading its parts once, in whichever repeat that is on a
+ * slow machine; the counts then level off. A step that leaked would add to them every time, so no
+ * two repeats would ever match.
+ */
+async function expectLevel(step: () => Promise<Stats>): Promise<void> {
+  let last = gpu(await step());
+  for (let i = 0; ; i++) {
+    const next = gpu(await step());
+    if (next.geometries === last.geometries && next.textures === last.textures) return;
+    expect(i, `still growing: ${JSON.stringify(last)} → ${JSON.stringify(next)}`).toBeLessThan(3);
+    last = next;
+  }
+}
+
 test('ship detail follows each quality and Cinematic switch, and frees what it leaves', async ({
   page,
 }) => {
-  // Three rounds of seven switches, two of them drawing Ultra under software GL, then a ship.
+  // Three or more rounds of seven switches, two of them drawing Ultra under software GL, then a ship.
   test.setTimeout(2_700_000);
   const errors = trackErrors(page);
   await page.addInitScript(() => {
@@ -118,9 +134,7 @@ test('ship detail follows each quality and Cinematic switch, and frees what it l
   // The first round also builds what the scene caches on its first visits to High and Ultra (the
   // dressed set is kept, hidden, once built); after that a round leaves nothing behind.
   await round();
-  const second = await round();
-  const third = await round();
-  expect(gpu(third)).toEqual(gpu(second));
+  await expectLevel(round);
 
   // On High a second cargo ship is dressed as it arrives and freed with it. The first visit
   // warms the model library and the crew sprite pool, as in resources.spec.ts.
@@ -146,8 +160,6 @@ test('ship detail follows each quality and Cinematic switch, and frees what it l
     return removed;
   };
   await cycle();
-  const onHigh = await settled(page);
-  const after = await cycle();
-  expect(gpu(after)).toEqual(gpu(onHigh));
+  await expectLevel(cycle);
   expect(errors).toEqual([]);
 });
