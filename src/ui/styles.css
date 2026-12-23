@@ -1337,6 +1337,9 @@ input[type='range'] {
     font-size: 13px;
     line-height: 1.2;
   }
+}
+/* Short names keep the tabs beside playback on a laptop. Each tab's full name is its label. */
+@container dock (max-width: 1000px) {
   .tab__long {
     display: none;
   }
@@ -1854,6 +1857,9 @@ kbd {
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+.response__bar .select {
+  width: auto;
 }
 .response .chart {
   flex: 1 0 160px;

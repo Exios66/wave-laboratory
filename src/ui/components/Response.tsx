@@ -47,6 +47,7 @@ export function Response({ vessel }: { vessel: VesselConfig | undefined }) {
         <label htmlFor="response-heading">Waves</label>
         <select
           id="response-heading"
+          className="select"
           value={fromBow}
           disabled={running}
           onChange={(e) => setFromBow(Number(e.target.value))}

@@ -257,9 +257,13 @@ export function Minimap() {
           </button>
           <button
             type="button"
-            aria-pressed={!prefs.northUp}
             onClick={() => update({ northUp: !prefs.northUp })}
-            aria-label="Turn the chart with the camera heading"
+            // The name starts with the visible text and says the state, so it needs no pressed state.
+            aria-label={
+              prefs.northUp
+                ? 'N↑ North up, turn the chart with the camera heading'
+                : 'H↑ Heading up, keep north at the top of the chart'
+            }
             title={
               prefs.northUp ? 'North up (click for heading up)' : 'Heading up (click for north up)'
             }

@@ -98,7 +98,11 @@ test('GPU object counts return to baseline after changing the graphics quality',
   // Quality up and straight back down: the particle pools and the ocean mesh are rebuilt, not
   // accumulated. (Medium is never drawn here: software GL manages under one frame a second at
   // medium, so the round trip exercises the rebuild and disposal paths, not a medium render.)
-  const graphics = page.getByRole('combobox', { name: /Graphics/ });
+  // Settings holds the control at every width; the header's own menu is hidden at this one.
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const graphics = page
+    .getByRole('dialog', { name: 'Settings' })
+    .getByLabel('Graphics', { exact: true });
   const roundTrip = async () => {
     await graphics.selectOption('medium');
     await graphics.selectOption('low');
