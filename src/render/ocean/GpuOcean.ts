@@ -68,6 +68,18 @@ function blackTexture(): THREE.DataTexture {
   return tex;
 }
 
+/** What an unused regular-wave slot holds: no wave. */
+const NO_WAVE = {
+  amplitude: 0,
+  omega: 0,
+  k: 0,
+  phase: 0,
+  dirX: 1,
+  dirY: 0,
+  cothKh: 1,
+  stokes: false,
+};
+
 export class GpuOcean {
   readonly uniforms: Record<string, THREE.IUniform>;
   private readonly current = new THREE.Vector2();
@@ -275,17 +287,34 @@ export class GpuOcean {
       this.uniforms.uSize3,
     ];
     for (let i = 0; i < MAX_CASCADES; i++) sizes[i]!.value = data.cascades[i]?.size ?? 1;
+    this.setRegular(data);
+    this.setNonlinear(data);
+    this.coast.setRegularBands(data.regularBand);
+    this.coast.setNonlinearBands(data.nonlinearBand);
+    this.setSlopes(data);
+    this.foam.setCount(Math.min(this.foamWanted, count));
+    this.foam.reset();
+    this.dirty = true;
+    this.verified = false;
+    this.velocityVerified = false;
+    this.lastT = Number.NaN;
+  }
+
+  /** The analytic waves drawn in the vertex shader, largest first. */
+  private setRegular(data: GpuOceanData): void {
     const regA = this.uniforms.uRegA!.value as THREE.Vector4[];
     const regB = this.uniforms.uRegB!.value as THREE.Vector4[];
     const drawn = gpuRegular(data.regular, MAX_REGULAR);
     for (let i = 0; i < MAX_REGULAR; i++) {
-      const r = drawn[i];
-      regA[i]!.set(r?.amplitude ?? 0, r?.omega ?? 0, r?.k ?? 0, r?.phase ?? 0);
-      regB[i]!.set(r?.dirX ?? 1, r?.dirY ?? 0, r?.cothKh ?? 1, r?.stokes ? 1 : 0);
+      const r = drawn[i] ?? NO_WAVE;
+      regA[i]!.set(r.amplitude, r.omega, r.k, r.phase);
+      regB[i]!.set(r.dirX, r.dirY, r.cothKh, r.stokes ? 1 : 0);
     }
     this.uniforms.uRegularCount!.value = drawn.length;
-    this.coast.setRegularBands(data.regularBand);
-    this.coast.setNonlinearBands(data.nonlinearBand);
+  }
+
+  /** The Stokes, cnoidal and solitary waves and breathers. */
+  private setNonlinear(data: GpuOceanData): void {
     const nl = packNonlinear(data.nonlinear, data.depth);
     const nlA = this.uniforms.uNlA!.value as THREE.Vector4[];
     const nlB = this.uniforms.uNlB!.value as THREE.Vector4[];
@@ -297,6 +326,10 @@ export class GpuOcean {
     for (let i = 0; i < nlH.length; i++) nlH[i]!.fromArray(nl.h, 4 * i);
     this.uniforms.uNlCount!.value = nl.count;
     this.uniforms.uNlDepth!.value = data.depth;
+  }
+
+  /** Slope variance, foam share and wave height of each cascade. */
+  private setSlopes(data: GpuOceanData): void {
     const mss = Array.from(
       { length: MAX_CASCADES },
       (_, i) => data.cascades[i]?.slopeVariance ?? 0,
@@ -308,12 +341,6 @@ export class GpuOcean {
     }
     (this.uniforms.uSlopeVar!.value as THREE.Vector4).fromArray(mss);
     (this.uniforms.uFoamShare!.value as THREE.Vector4).fromArray(shares);
-    this.foam.setCount(Math.min(this.foamWanted, count));
-    this.foam.reset();
-    this.dirty = true;
-    this.verified = false;
-    this.velocityVerified = false;
-    this.lastT = Number.NaN;
   }
 
   /** Choppiness or depth edited before the worker republishes h₀. */

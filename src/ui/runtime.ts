@@ -32,7 +32,7 @@ import {
   type PowerSignals,
 } from './framePacing';
 import { HealthNotifier } from './health';
-import { useLab } from './store';
+import { useLab, type LabState } from './store';
 import { telemetry } from './telemetry';
 
 const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
@@ -112,46 +112,60 @@ export class LabRuntime {
 
     this.unsubscribers.push(
       useLab.subscribe((s, prev) => {
-        if (s.revision !== this.loadedRevision) this.load();
-        else {
-          if (s.performance !== prev.performance) this.applyPerformanceMode();
-          else if (s.experiment.quality !== prev.experiment.quality) this.pushPost();
-          // Visual-only weather edits do not reload; the worker still needs them for its readouts.
-          if (s.experiment.weather !== prev.experiment.weather) {
-            this.client.setWeather(s.experiment.weather);
-          }
-        }
+        this.syncWorker(s, prev);
         if (!this.renderer) return;
-        if (s.overlay !== prev.overlay) this.renderer.setOverlay(s.overlay);
-        if (s.overlayArrows !== prev.overlayArrows) this.renderer.setOverlayArrows(s.overlayArrows);
-        if (s.overlayDepth !== prev.overlayDepth) this.renderer.setOverlayDepth(s.overlayDepth);
-        if (s.duckMode !== prev.duckMode) this.renderer.setDuckMode(s.duckMode);
-        if (s.camera !== prev.camera || s.cameraTarget !== prev.cameraTarget) {
-          this.renderer.setCamera(s.camera, s.cameraTarget);
-        }
-        if (s.rideView !== prev.rideView) this.renderer.setRideView(s.rideView);
-        if (s.selection !== prev.selection) {
-          this.renderer.setSelection(selectionId(s.selection));
-        }
-        if (s.experiment.weather !== prev.experiment.weather) {
-          this.renderer.setWeather(s.experiment.weather);
-        }
-        if (s.experiment.environment !== prev.experiment.environment) {
-          this.renderer.setEnvironment(s.experiment.environment);
-        }
-        if (s.ambience !== prev.ambience) this.renderer.setAmbience(s.ambience);
-        if (s.display !== prev.display) {
-          this.pushPost();
-          if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
-        }
-        if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
-          // Someone set the clock (settings or reset): jump to it.
-          this.clockHours = s.timeOfDay;
-          this.renderer.setTimeOfDay(this.clockHours);
-        }
+        this.syncView(this.renderer, s, prev);
+        this.syncScene(this.renderer, s, prev);
       }),
     );
     this.load();
+  }
+
+  /** Reload the worker for a new revision, or pass on the edits that need no reload. */
+  private syncWorker(s: LabState, prev: LabState): void {
+    if (s.revision !== this.loadedRevision) {
+      this.load();
+      return;
+    }
+    if (s.performance !== prev.performance) this.applyPerformanceMode();
+    else if (s.experiment.quality !== prev.experiment.quality) this.pushPost();
+    // Visual-only weather edits do not reload; the worker still needs them for its readouts.
+    if (s.experiment.weather !== prev.experiment.weather) {
+      this.client.setWeather(s.experiment.weather);
+    }
+  }
+
+  /** Overlay, camera and selection: how the scene is looked at. */
+  private syncView(renderer: LabRendererApi, s: LabState, prev: LabState): void {
+    if (s.overlay !== prev.overlay) renderer.setOverlay(s.overlay);
+    if (s.overlayArrows !== prev.overlayArrows) renderer.setOverlayArrows(s.overlayArrows);
+    if (s.overlayDepth !== prev.overlayDepth) renderer.setOverlayDepth(s.overlayDepth);
+    if (s.duckMode !== prev.duckMode) renderer.setDuckMode(s.duckMode);
+    if (s.camera !== prev.camera || s.cameraTarget !== prev.cameraTarget) {
+      renderer.setCamera(s.camera, s.cameraTarget);
+    }
+    if (s.rideView !== prev.rideView) renderer.setRideView(s.rideView);
+    if (s.selection !== prev.selection) renderer.setSelection(selectionId(s.selection));
+  }
+
+  /** Weather, environment, ambience, display and clock: what the scene looks like. */
+  private syncScene(renderer: LabRendererApi, s: LabState, prev: LabState): void {
+    if (s.experiment.weather !== prev.experiment.weather) {
+      renderer.setWeather(s.experiment.weather);
+    }
+    if (s.experiment.environment !== prev.experiment.environment) {
+      renderer.setEnvironment(s.experiment.environment);
+    }
+    if (s.ambience !== prev.ambience) renderer.setAmbience(s.ambience);
+    if (s.display !== prev.display) {
+      this.pushPost();
+      if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
+    }
+    if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
+      // Someone set the clock (settings or reset): jump to it.
+      this.clockHours = s.timeOfDay;
+      renderer.setTimeOfDay(this.clockHours);
+    }
   }
 
   /** Notices for collisions and disabled vessels (every frame, so none are missed). */

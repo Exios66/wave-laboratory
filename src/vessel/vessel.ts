@@ -39,7 +39,6 @@ import {
   type ResistanceParams,
 } from './coefficients';
 import { Autopilot, rateLimit } from './control';
-import { trimSubmarine } from './definition';
 import {
   BOTTOM_CLEARANCE,
   DepthKeeper,
@@ -73,13 +72,21 @@ import {
   autoTrim,
   emptyForeAftLoad,
   foreAftLoad,
-  HEEL_LIMIT_DEG,
   sailAero,
   type ApparentWind,
   type ForeAftLoad,
   type SailAero,
 } from './sails';
 import { emptyLoad, reefedSet, sailLoad, windageLoad } from './windLoads';
+import {
+  definitionFor,
+  fastestRate,
+  lateralCentre,
+  patchLevels,
+  rightingArmAtHeelLimit,
+  sailBalance,
+  slamPanels,
+} from './setup';
 import { KEEL_STATIONS, keelClearance } from './grounding';
 
 /** Source of the 10 m wind at a point (world frame, air velocity toward). */
@@ -143,6 +150,12 @@ export interface VesselOffset {
   rollDeg?: number;
   pitchDeg?: number;
 }
+
+/** What of a vessel's configuration sets her start. */
+type StartConfig = Pick<
+  VesselConfig,
+  'x' | 'y' | 'headingDeg' | 'speedKn' | 'autopilot' | 'mooring' | 'depthM'
+>;
 
 export class Vessel {
   readonly id: string;
@@ -262,25 +275,13 @@ export class Vessel {
   constructor(
     id: string,
     baseDefinition: VesselDefinition,
-    config: Pick<
-      VesselConfig,
-      'x' | 'y' | 'headingDeg' | 'speedKn' | 'autopilot' | 'mooring' | 'depthM'
-    >,
+    config: StartConfig,
     field: OceanField,
     options: VesselOptions = {},
   ) {
     this.id = id;
     const rho = field.env.waterDensity;
-    const definition = baseDefinition.submarine
-      ? trimSubmarine(baseDefinition, rho)
-      : baseDefinition;
-    if (definition.submarine && !keelDepthRange(definition.draft, field.env.depth)) {
-      throw new RangeError(
-        `Water ${field.env.depth} m deep is too shallow for submarine "${id}": she needs ` +
-          `${keelDepthRange(definition.draft, Infinity)!.min.toFixed(0)} m of keel depth and ` +
-          '10 m of clearance under the keel.',
-      );
-    }
+    const definition = definitionFor(baseDefinition, id, rho, field.env.depth);
     this.definition = definition;
     this.wind = options.wind;
     this.damage = new DamageModel(definition.length, options.damage ?? true);
@@ -303,26 +304,15 @@ export class Vessel {
     };
     const L = hydro.lwl;
     const def = definition;
-    this.sailBalanceX =
-      Math.abs(hydro.clarke.yv) > 1e-9 ? (hydro.clarke.nv / hydro.clarke.yv) * L - 0.03 * L : 0;
-    this.foreAftAeros = def.foreAft
-      ? def.foreAft.sails.map((sl) => sailAero(sl.kind, sl.aspect))
-      : [];
+    this.sailBalanceX = sailBalance(hydro);
+    const sails = def.foreAft?.sails ?? [];
+    this.foreAftAeros = sails.map((sl) => sailAero(sl.kind, sl.aspect));
     this.foreAftOut = def.foreAft ? emptyForeAftLoad(def.foreAft) : null;
-    this.sheets = new Float64Array(def.foreAft?.sails.length ?? 0);
-    this.jibIndex = def.foreAft ? def.foreAft.sails.findIndex((sl) => sl.kind === 'jib') : -1;
+    this.sheets = new Float64Array(sails.length);
+    this.jibIndex = sails.findIndex((sl) => sl.kind === 'jib');
     this.foilAeros = def.foils.map(foilAero);
-    this.lateralZ = def.foils.length
-      ? def.foils.reduce((sum, f) => sum + f.zCe, 0) / def.foils.length
-      : def.hydrostatics.centreOfBuoyancy.z;
-    // Righting moment at the crew's heel limit, from the stored GZ curve: the linear design GM
-    // does not represent a ballast boat's form stability near upright (the sloop's GM is
-    // negative, but its righting arm at 25° is +0.3 m).
-    const hz = def.hydrostatics;
-    const k = Math.min(hz.gz.length - 1.01, HEEL_LIMIT_DEG / 5);
-    const gzLimit =
-      hz.gz[Math.floor(k)]! + (k - Math.floor(k)) * (hz.gz[Math.ceil(k)]! - hz.gz[Math.floor(k)]!);
-    this.heelAllowance = hydro.mass * g * Math.max(0, gzLimit);
+    this.lateralZ = lateralCentre(def);
+    this.heelAllowance = hydro.mass * g * Math.max(0, rightingArmAtHeelLimit(def));
 
     // Equilibrium in this environment (water density may differ from the design density).
     const eq = solveFloating(def.physicsHull, def.mass / rho, 0, {
@@ -343,19 +333,9 @@ export class Vessel {
       : null;
     this.depthOrder = this.diver?.depthCmd ?? 0;
 
-    // Depth levels of the water patch: stretched towards the surface, down to the deepest a
-    // hull point can reach when heeled or pitched.
-    const H = 1.1 * Math.max(def.depth, def.beam / 2, def.draft * 1.5);
-    const levels = [0, -0.06, -0.15, -0.3, -0.55, -1].map((f) => f * H);
-    // A submarine can be ordered far deeper: extend the levels (doubling) to its deepest keel.
-    const deepest = def.submarine ? 1.1 * (keelDepthRange(def.draft, this.seaDepth)?.max ?? 0) : 0;
-    for (let z = H; z < deepest;) {
-      z = Math.min(2 * z, deepest);
-      levels.push(-z);
-    }
     this.water = new LocalWater(
       field,
-      levels,
+      patchLevels(def, this.seaDepth),
       options.patchColumns ?? 280,
       Math.max(0.25, 0.012 * L),
     );
@@ -374,32 +354,11 @@ export class Vessel {
       },
     };
 
-    const slamMask = new Uint8Array(def.physicsHull.indices.length / 3);
-    const pos = def.physicsHull.positions;
-    const ix = def.physicsHull.indices;
-    for (let t = 0; t < slamMask.length; t++) {
-      const a = 3 * ix[3 * t]!;
-      const b = 3 * ix[3 * t + 1]!;
-      const c = 3 * ix[3 * t + 2]!;
-      const cx = (pos[a]! + pos[b]! + pos[c]!) / 3;
-      const ux = pos[b]! - pos[a]!;
-      const uy = pos[b + 1]! - pos[a + 1]!;
-      const vx = pos[c]! - pos[a]!;
-      const vy = pos[c + 1]! - pos[a + 1]!;
-      const ux2 = pos[b + 2]! - pos[a + 2]!;
-      const vz = pos[c + 2]! - pos[a + 2]!;
-      const sx = uy * vz - ux2 * vy;
-      const sy = ux2 * vx - ux * vz;
-      const sz = ux * vy - uy * vx;
-      const nz = sz / (Math.hypot(sx, sy, sz) || 1);
-      // Forward bottom panels (normal pointing downwards) in the fore 30 % of the waterline.
-      slamMask[t] = cx > hydro.slamRegionX && nz < -0.3 ? 1 : 0;
-    }
     this.hull = new HullForces(def.physicsHull, {
       rho,
       g,
       crossFlowCd: CROSS_FLOW_CD,
-      slamMask,
+      slamMask: slamPanels(def.physicsHull, hydro.slamRegionX),
       slamThreshold: hydro.slamThreshold,
       deckEdge: def.deckEdgeVertices,
     });
@@ -418,36 +377,13 @@ export class Vessel {
       q: 0,
       r: 0,
     };
-    this.mooring = new Mooring(
-      mooringGear(definition.mass, definition.length, rho, g, config.mooring?.kind === 'buoy'),
-      field.env.depth,
-      config.mooring?.kind ?? 'anchor',
-    );
-    this.mooring.mass = hydro.mass + hydro.addedMass[0]!;
-    if (config.mooring) {
-      const m = config.mooring;
-      const hawse = this.hawse();
-      this.dropAnchor(m.x ?? hawse.x, m.y ?? hawse.y, m.scope, m.length);
-    }
-    // With no order, hold the design keel depth, clamped like any order (the Inspector shows the
-    // same clamped value), so shallow water never leaves the boat below its clearance.
-    if (config.depthM !== undefined) this.command({ depthM: config.depthM });
-    else if (def.submarine && this.seaDepth - BOTTOM_CLEARANCE < def.draft) {
-      this.command({ depthM: def.draft });
-    }
+    this.mooring = this.startMooring(config, rho, g);
+    this.dropStartingAnchor(config.mooring);
+    this.orderStartingDepth(config.depthM);
     this.autopilotOn = config.autopilot;
     this.headingCmdDeg = config.headingDeg;
     this.speedCmdKn = config.speedKn;
-    if (definition.sails || definition.foreAft) {
-      // Start with the canvas the crew would carry in this wind (the helmsman starts furled).
-      let set = config.autopilot ? 1 : 0;
-      if (this.wind && config.autopilot) {
-        const w = { u: 0, v: 0, speed: 0 };
-        this.wind.windAt(config.x, config.y, 0, w);
-        set = reefedSet(w.speed);
-      }
-      this.sailSet = set;
-    }
+    if (def.sails || def.foreAft) this.sailSet = this.startingSail(config);
     if (this.autopilotOn) {
       // Start with the steady-state thrust for the initial speed (no start-up transient).
       const r = Math.min(1, Math.max(0, this.s.u / def.maxSpeed));
@@ -455,61 +391,85 @@ export class Vessel {
       this.thrust = this.throttle * def.propulsion.maxThrust;
     }
 
-    // Fastest dynamics → substep size. Explicit damping terms need h·rate ≲ 0.5 for accuracy
-    // (2 for stability); oscillators need h·ω ≲ 0.3.
-    const A = hydro.addedMass;
-    const uMax = def.maxSpeed;
-    const rho2 = 0.5 * rho;
-    const yawRate = (Math.abs(hydro.clarke.nr) * rho2 * L ** 4 * uMax) / (hydro.izz + A[35]!);
-    const swayRate = (Math.abs(hydro.clarke.yv) * rho2 * L * L * uMax) / (hydro.mass + A[7]!);
-    const heaveDamp = 2 * hydro.zetaHeave * hydro.omegaHeave;
-    const rollDamp = (hydro.rollB0 + hydro.rollBLift * uMax) / (hydro.ixx + A[21]!);
-    this.rateMax = Math.max(
-      hydro.omegaHeave / 0.3,
-      hydro.omegaRoll / 0.3,
-      hydro.omegaPitch / 0.3,
-      yawRate / 0.5,
-      swayRate / 0.5,
-      heaveDamp / 0.5,
-      rollDamp / 0.5,
-    );
+    this.rateMax = fastestRate(def, hydro, rho);
 
     this.bodyBox = meshBounds(def.physicsHull);
     const margin = 0.03 * L + 0.5;
-    this.footprint = (tTarget: number): Footprint => {
-      const s = this.s;
-      const R = s.rot;
-      const dt = tTarget - this.time;
-      // World velocity of the CoG.
-      const vx = R[0]! * s.u + R[1]! * s.v + R[2]! * s.w;
-      const vy = R[3]! * s.u + R[4]! * s.v + R[5]! * s.w;
-      const cx = s.px + vx * dt;
-      const cy = s.py + vy * dt;
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      const b = this.bodyBox;
-      for (let k = 0; k < 8; k++) {
-        const x = k & 1 ? b.max.x : b.min.x;
-        const y = k & 2 ? b.max.y : b.min.y;
-        const z = k & 4 ? b.max.z : b.min.z;
-        const wx = cx + R[0]! * x + R[1]! * y + R[2]! * z;
-        const wy = cy + R[3]! * x + R[4]! * y + R[5]! * z;
-        if (wx < minX) minX = wx;
-        if (wx > maxX) maxX = wx;
-        if (wy < minY) minY = wy;
-        if (wy > maxY) maxY = wy;
-      }
-      // The patch is used for one more interval as the "previous" patch: pad by the distance
-      // the vessel can travel meanwhile.
-      const pad = margin + 2 * Math.hypot(vx, vy) * field.snapshotInterval;
-      this.fp.minX = minX - pad;
-      this.fp.maxX = maxX + pad;
-      this.fp.minY = minY - pad;
-      this.fp.maxY = maxY + pad;
-      return this.fp;
-    };
+    this.footprint = (tTarget) => this.footprintAt(tTarget, margin, field.snapshotInterval);
+  }
+
+  /** Her ground tackle, still stowed. */
+  private startMooring(config: StartConfig, rho: number, g: number): Mooring {
+    const { mass, length } = this.definition;
+    const mooring = new Mooring(
+      mooringGear(mass, length, rho, g, config.mooring?.kind === 'buoy'),
+      this.seaDepth,
+      config.mooring?.kind ?? 'anchor',
+    );
+    mooring.mass = this.hydro.mass + this.hydro.addedMass[0]!;
+    return mooring;
+  }
+
+  /** Let go at the start when the experiment moors her. */
+  private dropStartingAnchor(m: StartConfig['mooring']): void {
+    if (!m) return;
+    const hawse = this.hawse();
+    this.dropAnchor(m.x ?? hawse.x, m.y ?? hawse.y, m.scope, m.length);
+  }
+
+  /**
+   * With no order, hold the design keel depth, clamped like any order (the Inspector shows the
+   * same clamped value), so shallow water never leaves the boat below its clearance.
+   */
+  private orderStartingDepth(depthM: number | undefined): void {
+    const { submarine, draft } = this.definition;
+    if (depthM !== undefined) this.command({ depthM });
+    else if (submarine && this.seaDepth - BOTTOM_CLEARANCE < draft) this.command({ depthM: draft });
+  }
+
+  /** The canvas the crew would carry in this wind (the helmsman starts furled). */
+  private startingSail(config: StartConfig): number {
+    if (!config.autopilot) return 0;
+    if (!this.wind) return 1;
+    const w = { u: 0, v: 0, speed: 0 };
+    this.wind.windAt(config.x, config.y, 0, w);
+    return reefedSet(w.speed);
+  }
+
+  /** The water she needs around her until `tTarget` [s], and for one interval more. */
+  private footprintAt(tTarget: number, margin: number, interval: number): Footprint {
+    const s = this.s;
+    const R = s.rot;
+    const dt = tTarget - this.time;
+    // World velocity of the CoG.
+    const vx = R[0]! * s.u + R[1]! * s.v + R[2]! * s.w;
+    const vy = R[3]! * s.u + R[4]! * s.v + R[5]! * s.w;
+    const cx = s.px + vx * dt;
+    const cy = s.py + vy * dt;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const b = this.bodyBox;
+    for (let k = 0; k < 8; k++) {
+      const x = k & 1 ? b.max.x : b.min.x;
+      const y = k & 2 ? b.max.y : b.min.y;
+      const z = k & 4 ? b.max.z : b.min.z;
+      const wx = cx + R[0]! * x + R[1]! * y + R[2]! * z;
+      const wy = cy + R[3]! * x + R[4]! * y + R[5]! * z;
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy;
+      if (wy > maxY) maxY = wy;
+    }
+    // The patch is used for one more interval as the "previous" patch: pad by the distance
+    // the vessel can travel meanwhile.
+    const pad = margin + 2 * Math.hypot(vx, vy) * interval;
+    this.fp.minX = minX - pad;
+    this.fp.maxX = maxX + pad;
+    this.fp.minY = minY - pad;
+    this.fp.maxY = maxY + pad;
+    return this.fp;
   }
 
   // ------------------------------------------------------------------ commands

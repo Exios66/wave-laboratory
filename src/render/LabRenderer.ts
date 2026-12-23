@@ -29,7 +29,7 @@ import {
 } from '../schema/experiment';
 import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
 import type { CrestSpot } from '../sim/crestSpots';
-import type { VesselDefinition, VisualMaterial } from '../vessel/api';
+import type { VesselDefinition, VesselTelemetry, VisualMaterial } from '../vessel/api';
 import {
   GUST_MODES,
   rainVisibilityKm,
@@ -1421,88 +1421,120 @@ export class LabRenderer implements LabRendererApi {
   /** Bow spray from the vessels and spindrift off the crests in a gale. */
   private emitSpray(dt: number, wind: number): void {
     if (dt <= 0) return;
-    const frame = this.frame;
     const budget = this.spray.capacity / 2600;
-    for (const state of frame?.vessels ?? []) {
-      const view = this.vessels.get(state.id);
-      if (!view) continue;
-      const def = view.definition;
-      const kn = Math.max(0, state.speedKn);
-      const heave = Math.min(1, Math.abs(state.bowAccel) / 9.81);
-      const bow = rotate(state.attitude, {
-        x: def.points.bow.x - def.length * 0.04,
-        y: 0,
-        z: def.points.bow.z - def.depth * 0.6,
-      });
-      // A slam throws a sheet scaled by how fast the bow meets the water.
-      const slam =
-        state.slamming || this.sprayBursts.has(state.id)
-          ? 0.4 + 0.6 * slamStrength(pointVerticalSpeed(state.velocity, state.angularVelocity, bow))
-          : 0;
-      const intensity =
-        Math.min(1, kn / 18) * 0.5 + heave * 0.6 + 1.2 * slam + (state.greenWater ? 0.8 : 0);
-      if (intensity < 0.05) continue;
-      const rate = intensity * 700 * budget * Math.sqrt(def.beam / 10);
-      const n = Math.min(200, Math.floor(rate * dt + this.sprayRng()));
-      if (n <= 0) continue;
-      const fwd = rotate(state.attitude, { x: 1, y: 0, z: 0 });
-      const port = rotate(state.attitude, { x: 0, y: 1, z: 0 });
-      const v = state.velocity;
-      const up = 3 + 9 * intensity;
-      for (const side of [1, -1]) {
-        const out = 2 + 5 * intensity + 4 * slam;
-        this.spray.emit(
-          {
-            x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
-            y: state.position.z + bow.z,
-            z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
-            vx: v.x * 0.6 + port.x * side * out + fwd.x * 1.5,
-            vy: up,
-            vz: -(v.y * 0.6 + port.y * side * out + fwd.y * 1.5),
-            spread: 1.2 + 2 * intensity,
-            size: (0.18 + def.beam * 0.012) * (1 + intensity),
-            life: 0.9 + 0.8 * intensity,
-          },
-          Math.ceil(n / 2),
-          this.windThree.x,
-          this.windThree.z,
-        );
-        // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
-        if (this.mist) {
-          const burst = mistBurst(heave, slam, !!state.greenWater);
-          const puffs = Math.floor(
-            mistPuffs(burst.kind, burst.intensity, this.mist.capacity) * MIST_RATE * dt +
-              this.sprayRng(),
-          );
-          this.mist.emit(
-            {
-              x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
-              y: state.position.z + bow.z + 1,
-              z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
-              vx: v.x * 0.8,
-              vy: 1,
-              vz: -v.y * 0.8,
-              spread: 1.5,
-              size: 2 + 0.04 * def.beam,
-              life: 5.5,
-            },
-            puffs,
-            this.windThree.x,
-            this.windThree.z,
-          );
-        }
-      }
-    }
+    for (const state of this.frame?.vessels ?? []) this.emitBowSpray(state, dt, budget);
     this.sprayBursts.clear();
     const strength = spindriftStrength(wind);
     this.crestsWanted = wind > 7 || strength > 0;
     if (!this.frame) return;
-    const hs = this.ocean.uniforms.uHs!.value as number;
     const spots = this.frame.crests ?? NO_CRESTS;
+    this.emitCrestSpray(spots, dt, wind, budget);
+    if (strength > 0) this.emitSpindrift(spots, dt, wind, strength, budget);
+  }
+
+  /** The sheets a ship's bow throws to both sides as she drives, heaves and slams. */
+  private emitBowSpray(state: VesselTelemetry, dt: number, budget: number): void {
+    const view = this.vessels.get(state.id);
+    if (!view) return;
+    const def = view.definition;
+    const kn = Math.max(0, state.speedKn);
+    const heave = Math.min(1, Math.abs(state.bowAccel) / 9.81);
+    const bow = rotate(state.attitude, {
+      x: def.points.bow.x - def.length * 0.04,
+      y: 0,
+      z: def.points.bow.z - def.depth * 0.6,
+    });
+    // A slam throws a sheet scaled by how fast the bow meets the water.
+    const slam =
+      state.slamming || this.sprayBursts.has(state.id)
+        ? 0.4 + 0.6 * slamStrength(pointVerticalSpeed(state.velocity, state.angularVelocity, bow))
+        : 0;
+    const intensity =
+      Math.min(1, kn / 18) * 0.5 + heave * 0.6 + 1.2 * slam + (state.greenWater ? 0.8 : 0);
+    if (intensity < 0.05) return;
+    const rate = intensity * 700 * budget * Math.sqrt(def.beam / 10);
+    const n = Math.min(200, Math.floor(rate * dt + this.sprayRng()));
+    if (n <= 0) return;
+    const fwd = rotate(state.attitude, { x: 1, y: 0, z: 0 });
+    const port = rotate(state.attitude, { x: 0, y: 1, z: 0 });
+    const v = state.velocity;
+    const up = 3 + 9 * intensity;
+    for (const side of [1, -1]) {
+      const out = 2 + 5 * intensity + 4 * slam;
+      this.spray.emit(
+        {
+          x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
+          y: state.position.z + bow.z,
+          z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
+          vx: v.x * 0.6 + port.x * side * out + fwd.x * 1.5,
+          vy: up,
+          vz: -(v.y * 0.6 + port.y * side * out + fwd.y * 1.5),
+          spread: 1.2 + 2 * intensity,
+          size: (0.18 + def.beam * 0.012) * (1 + intensity),
+          life: 0.9 + 0.8 * intensity,
+        },
+        Math.ceil(n / 2),
+        this.windThree.x,
+        this.windThree.z,
+      );
+      this.emitMist(
+        state,
+        def.beam,
+        bow,
+        port,
+        side,
+        mistBurst(heave, slam, !!state.greenWater),
+        dt,
+      );
+    }
+  }
+
+  /** Fine mist hangs where the burst was, drifting with the wind long after the drops fell. */
+  private emitMist(
+    state: VesselTelemetry,
+    beam: number,
+    bow: Vec3,
+    port: Vec3,
+    side: number,
+    burst: ReturnType<typeof mistBurst>,
+    dt: number,
+  ): void {
+    const mist = this.mist;
+    if (!mist) return;
+    const puffs = Math.floor(
+      mistPuffs(burst.kind, burst.intensity, mist.capacity) * MIST_RATE * dt + this.sprayRng(),
+    );
+    mist.emit(
+      {
+        x: state.position.x + bow.x + port.x * side * beam * 0.3,
+        y: state.position.z + bow.z + 1,
+        z: -(state.position.y + bow.y + port.y * side * beam * 0.3),
+        vx: state.velocity.x * 0.8,
+        vy: 1,
+        vz: -state.velocity.y * 0.8,
+        spread: 1.5,
+        size: 2 + 0.04 * beam,
+        life: 5.5,
+      },
+      puffs,
+      this.windThree.x,
+      this.windThree.z,
+    );
+  }
+
+  /**
+   * Breaking-crest spray, thrown from the crests the simulation found round the focus on the
+   * sea the ships ride (see scheduleCrestBursts and src/sim/crestSpots.ts).
+   */
+  private emitCrestSpray(
+    spots: readonly CrestSpot[],
+    dt: number,
+    wind: number,
+    budget: number,
+  ): void {
+    const hs = this.ocean.uniforms.uHs!.value as number;
     const wx = this.windThree.x;
     const wz = this.windThree.z;
-    // Breaking-crest spray, thrown from the crests the simulation found round the focus on the
-    // sea the ships ride (see scheduleCrestBursts and src/sim/crestSpots.ts).
     const crest = scheduleCrestBursts(wind, hs, spots, dt, this.crestCarry, budget, this.sprayRng);
     this.crestCarry = crest.carry;
     for (const b of crest.bursts) {
@@ -1523,29 +1555,38 @@ export class LabRenderer implements LabRendererApi {
         wz,
       );
     }
-    // Spindrift: from Beaufort 8 the wind tears streaks of spray off the crests, rising with wind.
-    if (strength > 0) {
-      const [n, rest] = drawCount(spindriftRate(wind) * budget, dt, this.driftCarry, 120);
-      this.driftCarry = rest;
-      const drift = spindriftParticles(spots, n, { u: wx, v: -wz }, strength, this.sprayRng);
-      for (const d of drift) {
-        this.spray.emit(
-          {
-            x: d.x,
-            y: d.height,
-            z: -d.y,
-            vx: d.vx,
-            vy: d.vz,
-            vz: -d.vy,
-            spread: 1.5,
-            size: 0.4 + strength * 0.6,
-            life: 1.5 + strength,
-          },
-          1,
-          wx,
-          wz,
-        );
-      }
+  }
+
+  /** From Beaufort 8 the wind tears streaks of spray off the crests, rising with the wind. */
+  private emitSpindrift(
+    spots: readonly CrestSpot[],
+    dt: number,
+    wind: number,
+    strength: number,
+    budget: number,
+  ): void {
+    const wx = this.windThree.x;
+    const wz = this.windThree.z;
+    const [n, rest] = drawCount(spindriftRate(wind) * budget, dt, this.driftCarry, 120);
+    this.driftCarry = rest;
+    const drift = spindriftParticles(spots, n, { u: wx, v: -wz }, strength, this.sprayRng);
+    for (const d of drift) {
+      this.spray.emit(
+        {
+          x: d.x,
+          y: d.height,
+          z: -d.y,
+          vx: d.vx,
+          vy: d.vz,
+          vz: -d.vy,
+          spread: 1.5,
+          size: 0.4 + strength * 0.6,
+          life: 1.5 + strength,
+        },
+        1,
+        wx,
+        wz,
+      );
     }
   }
 

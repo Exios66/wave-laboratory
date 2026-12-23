@@ -464,6 +464,28 @@ export class MarineLifeLayer implements SceneryLayer {
     // Three.js (x, y up, z) -> world (x east, y north).
     const wx = cam.x;
     const wy = -cam.z;
+    const tier = this.planFor(frame, wx, wy);
+
+    // Lit fish on the full tier; the lower tiers keep their Lambert programs.
+    for (const m of this.meshes) if (m.lit) m.mesh.material = tier === 'full' ? m.lit : m.mat;
+
+    // Time in a bounded range keeps float precision for the shader phase.
+    this.time.value = frame.wallT % 4000;
+    const night = 1 - Math.min(1, Math.max(0, frame.daylight));
+    const glow = 0.55 + 0.9 * night;
+    this.jellyMat.color.setRGB(glow, glow, glow);
+    this.jellyMat.opacity = 0.42 + 0.35 * night;
+
+    let flares = 0;
+    for (const m of this.meshes) {
+      if (!m.mesh.visible) continue;
+      flares = this.poseSchools(m, frame, flares);
+      m.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Plan the schools again if the settings changed or the camera moved far; returns the tier. */
+  private planFor(frame: SceneryFrame, wx: number, wy: number): NonNullable<SceneryFrame['tier']> {
     const tier = frame.tier ?? 'full';
     const envDepth = frame.waterDepth ?? 4000;
     const islands = frame.islands === true;
@@ -482,52 +504,44 @@ export class MarineLifeLayer implements SceneryLayer {
     ) {
       this.replan(wx, wy, tier, envDepth, islands, cinematic, draft, coast);
     }
+    return tier;
+  }
 
-    // Lit fish on the full tier; the lower tiers keep their Lambert programs.
-    for (const m of this.meshes) if (m.lit) m.mesh.material = tier === 'full' ? m.lit : m.mat;
-
-    // Time in a bounded range keeps float precision for the shader phase.
-    this.time.value = frame.wallT % 4000;
-    const night = 1 - Math.min(1, Math.max(0, frame.daylight));
-    const glow = 0.55 + 0.9 * night;
-    this.jellyMat.color.setRGB(glow, glow, glow);
-    this.jellyMat.opacity = 0.42 + 0.35 * night;
-
+  /** Write one species' instance matrices for this frame; returns the flare points used so far. */
+  private poseSchools(m: (typeof this.meshes)[number], frame: SceneryFrame, used: number): number {
     const t = frame.t;
+    const cam = frame.camera.position;
     const pose = this.pose;
-    let flares = 0;
-    for (const m of this.meshes) {
-      if (!m.mesh.visible) continue;
-      const arr = m.mesh.instanceMatrix.array as Float32Array;
-      const upright = m.species === 'jelly';
-      let o = 0;
-      for (const s of m.schools) {
-        for (let i = 0; i < s.count; i++, o += 16) {
-          fishPose(s, i, t, this.seabed, frame.hs, pose);
-          const yaw = upright ? s.phase : pose.yaw;
-          const c = Math.cos(yaw) * pose.scale;
-          const sn = Math.sin(yaw) * pose.scale;
-          arr[o] = c;
-          arr[o + 1] = 0;
-          arr[o + 2] = -sn;
-          arr[o + 3] = 0;
-          arr[o + 4] = 0;
-          arr[o + 5] = pose.scale;
-          arr[o + 6] = 0;
-          arr[o + 7] = 0;
-          arr[o + 8] = sn;
-          arr[o + 9] = 0;
-          arr[o + 10] = c;
-          arr[o + 11] = 0;
-          arr[o + 12] = pose.x;
-          arr[o + 13] = -pose.depth;
-          arr[o + 14] = -pose.y;
-          arr[o + 15] = 1;
-          if (i === 0) flares = this.noteFlare(pose.x, -pose.depth, -pose.y, cam, flares);
-        }
+    let flares = used;
+    const arr = m.mesh.instanceMatrix.array as Float32Array;
+    const upright = m.species === 'jelly';
+    let o = 0;
+    for (const s of m.schools) {
+      for (let i = 0; i < s.count; i++, o += 16) {
+        fishPose(s, i, t, this.seabed, frame.hs, pose);
+        const yaw = upright ? s.phase : pose.yaw;
+        const c = Math.cos(yaw) * pose.scale;
+        const sn = Math.sin(yaw) * pose.scale;
+        arr[o] = c;
+        arr[o + 1] = 0;
+        arr[o + 2] = -sn;
+        arr[o + 3] = 0;
+        arr[o + 4] = 0;
+        arr[o + 5] = pose.scale;
+        arr[o + 6] = 0;
+        arr[o + 7] = 0;
+        arr[o + 8] = sn;
+        arr[o + 9] = 0;
+        arr[o + 10] = c;
+        arr[o + 11] = 0;
+        arr[o + 12] = pose.x;
+        arr[o + 13] = -pose.depth;
+        arr[o + 14] = -pose.y;
+        arr[o + 15] = 1;
+        if (i === 0) flares = this.noteFlare(pose.x, -pose.depth, -pose.y, cam, flares);
       }
-      m.mesh.instanceMatrix.needsUpdate = true;
     }
+    return flares;
   }
 
   /**

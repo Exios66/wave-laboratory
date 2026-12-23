@@ -250,6 +250,53 @@ function cosineSeries(f: (theta: number) => number, n: number, samples = 1024): 
   return out;
 }
 
+/** Largest elliptic parameter tried: 1 is the solitary wave, of infinite period. */
+const M_MAX = 1 - 1e-10;
+
+/**
+ * Smallest m for which KdV gives a sensible speed (c > ½ √gh); below it the wave is not long
+ * enough for shallow-water theory.
+ */
+function smallestModulus(height: number, depth: number, g: number): number {
+  const sensible = (m: number) =>
+    cnoidalGeometry(m, height, depth, g).c >= 0.5 * Math.sqrt(g * depth);
+  let lo = 1e-6;
+  let hi = M_MAX;
+  if (sensible(lo)) hi = lo;
+  for (let i = 0; i < 80 && hi > lo; i++) {
+    const mid = Math.sqrt(lo * hi);
+    if (sensible(mid)) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
+/** The m in [mMin, M_MAX] whose wave has period T [s], or the nearer end when none has. */
+function modulusForPeriod(period: (m: number) => number, T: number, mMin: number): number {
+  if (period(mMin) >= T) return mMin;
+  if (period(M_MAX) <= T) return M_MAX;
+  let lo = mMin;
+  let hi = M_MAX;
+  for (let i = 0; i < 200; i++) {
+    // Bisection in log(1 − m), because T grows like log(1/(1 − m)) near m = 1.
+    const mid = 1 - Math.sqrt((1 - lo) * (1 - hi));
+    if (period(mid) > T) hi = mid;
+    else lo = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+/** Largest error of the cosine series `harmonics` of `f` over half a wave. */
+function seriesError(f: (theta: number) => number, harmonics: readonly number[]): number {
+  let worst = 0;
+  for (let i = 0; i <= 720; i++) {
+    const th = (Math.PI * i) / 720;
+    const approx = harmonics.reduce((a, h, j) => a + h * Math.cos((j + 1) * th), 0);
+    worst = Math.max(worst, Math.abs(approx - f(th)));
+  }
+  return worst;
+}
+
 /**
  * Cnoidal wave from the first-order KdV theory (Korteweg & de Vries 1895; Wiegel 1960):
  *   η = η_t + H cn²(2K ξ/L | m),  L = 4K √(m h³ / 3H),
@@ -274,41 +321,12 @@ export function solveCnoidal(input: NonlinearInput): CnoidalSolution {
     clamped = true;
   }
   const T = input.period;
-  // Smallest m for which KdV gives a sensible speed (c > ½ √gh); below it the wave is not long
-  // enough for shallow-water theory.
-  const mMax = 1 - 1e-10;
-  let mMin: number;
-  {
-    let lo = 1e-6;
-    let hi = mMax;
-    if (cnoidalGeometry(lo, height, depth, g).c >= 0.5 * Math.sqrt(g * depth)) hi = lo;
-    for (let i = 0; i < 80 && hi > lo; i++) {
-      const mid = Math.sqrt(lo * hi);
-      if (cnoidalGeometry(mid, height, depth, g).c >= 0.5 * Math.sqrt(g * depth)) hi = mid;
-      else lo = mid;
-    }
-    mMin = hi;
-  }
+  const mMin = smallestModulus(height, depth, g);
   const period = (m: number) => {
     const gm = cnoidalGeometry(m, height, depth, g);
     return gm.L / gm.c;
   };
-  let m: number;
-  if (period(mMin) >= T) {
-    m = mMin;
-  } else if (period(mMax) <= T) {
-    m = mMax;
-  } else {
-    let lo = mMin;
-    let hi = mMax;
-    for (let i = 0; i < 200; i++) {
-      // Bisection in log(1 − m), because T grows like log(1/(1 − m)) near m = 1.
-      const mid = 1 - Math.sqrt((1 - lo) * (1 - hi));
-      if (period(mid) > T) hi = mid;
-      else lo = mid;
-    }
-    m = 0.5 * (lo + hi);
-  }
+  const m = modulusForPeriod(period, T, mMin);
   const { K, E, L, c } = cnoidalGeometry(m, height, depth, g);
   const k = (2 * Math.PI) / L;
   const ursell = (height * L * L) / depth ** 3;
@@ -320,13 +338,7 @@ export function solveCnoidal(input: NonlinearInput): CnoidalSolution {
   }
   const f = (th: number) => cnoidalEta(th, m, height, K, E);
   const harmonics = cosineSeries(f, MAX_HARMONICS);
-  let worst = 0;
-  for (let i = 0; i <= 720; i++) {
-    const th = (Math.PI * i) / 720;
-    const approx = harmonics.reduce((a, h, j) => a + h * Math.cos((j + 1) * th), 0);
-    worst = Math.max(worst, Math.abs(approx - f(th)));
-  }
-  const truncationError = worst / height;
+  const truncationError = seriesError(f, harmonics) / height;
   if (truncationError > 0.02) {
     notice =
       (notice ? notice + ' ' : '') +
