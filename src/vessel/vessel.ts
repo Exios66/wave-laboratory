@@ -1074,8 +1074,10 @@ export class Vessel {
       fx += sfx;
       fy += sfy;
       fz += sfz;
-      mx += -z * sfy; // r × f with r = (x, 0, z)
-      my += z * sfx - x * sfz;
+      // No roll moment from the sway force: the effective mass matrix carries the sway added mass
+      // at the CoG (no sway–roll coupling), so the water's push on it has to act there too, or a
+      // long beam wave would hold her half upright instead of leaning her with its surface.
+      my += z * sfx - x * sfz; // r × f with r = (x, 0, z)
       mz += x * sfy;
     }
 
