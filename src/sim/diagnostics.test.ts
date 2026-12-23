@@ -148,3 +148,29 @@ describe('nonlinear wave diagnostics', () => {
     expect(d.warnings.join(' ')).toMatch(/0\.78/);
   });
 });
+
+describe('nonlinear waves beyond what the view draws', () => {
+  it('warns when there are more than four', () => {
+    const waves = Array.from(
+      { length: 5 },
+      (_, i) =>
+        ({
+          id: `r${i}`,
+          name: 'R',
+          kind: 'regular',
+          enabled: true,
+          directionDeg: 270,
+          height: 1,
+          period: 7 + i,
+          phaseDeg: 0,
+          theory: 'stokes5',
+        }) as WaveSystem,
+    );
+    expect(seaDiagnostics(resolveSea(waves, env()), 1).warnings.join(' ')).toMatch(
+      /draws the first 4 of 5 nonlinear waves/,
+    );
+    expect(seaDiagnostics(resolveSea(waves.slice(1), env()), 1).warnings.join(' ')).not.toMatch(
+      /nonlinear waves/,
+    );
+  });
+});

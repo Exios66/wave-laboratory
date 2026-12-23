@@ -5,6 +5,7 @@
  * adding a sea that follows the weather.
  */
 import {
+  MAX_WAVE_SYSTEMS,
   newId,
   type Environment,
   type Experiment,
@@ -92,5 +93,6 @@ export function applyWeatherPreset(draft: Experiment, preset: WeatherPreset): vo
   const windSea = draft.waves.some(
     (w) => w.enabled && (w.kind === 'wind' || (w.kind === 'spectrum' && !w.swell)),
   );
-  if (!windSea) draft.waves.push(weatherFollowingSea());
+  // A full experiment still takes the wind and the weather; the notice says how to make room.
+  if (!windSea && draft.waves.length < MAX_WAVE_SYSTEMS) draft.waves.push(weatherFollowingSea());
 }

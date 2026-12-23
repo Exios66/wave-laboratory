@@ -71,7 +71,7 @@ export function fourierWave(
   const c0 = omega / k0;
   z[iQ] = c0 * d;
   z[iR] = 0.5 * c0 * c0 + g * d;
-  let h = 0;
+  let h: number;
   const residual = (zz: number[], hh: number): number[] => {
     const k = zz[iK]!;
     const U = omega / k;

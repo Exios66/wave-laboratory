@@ -44,6 +44,7 @@ export const HULL_OCEAN_UNIFORMS = [
   'uCoastCells',
   'uCoastDrift',
   'uRegBand',
+  'uNlBand',
 ] as const;
 
 /** Mesh spacing the waterline is low-passed to [m]: smooths ripples, keeps the swell. */

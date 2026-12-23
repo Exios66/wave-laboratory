@@ -122,3 +122,29 @@ describe('a submarine on the coast', () => {
     expect(Math.abs(keel() - 20)).toBeLessThan(2);
   }, 300_000);
 });
+
+describe('a grounded ship', () => {
+  it('rests on the seabed instead of sinking into it', () => {
+    let v: Vessel | undefined;
+    const s = sim('homeReef', 250, 0, false, 'cargo-ship', (made) => (v = made));
+    s.step(steps(s, 2));
+    expect(ship(s).grounded).toBe(true);
+    const p = ship(s).position;
+    const keel = p.z - v!.definition.kg;
+    expect(keel).toBeGreaterThan(-s.field.seabedDepth(p.x, p.y) - 0.5);
+  });
+
+  it('keeps flooding through a breach, and pumps out again', () => {
+    const s = sim('homeReef', 250, 0);
+    s.step(steps(s, 1));
+    expect(ship(s).grounded).toBe(true);
+    s.command('ship', { flood: { compartment: 1 } });
+    s.step(steps(s, 60));
+    const wet = ship(s).flooding.totalVolume;
+    expect(wet).toBeGreaterThan(0);
+    expect(ship(s).grounded).toBe(true);
+    s.command('ship', { pump: true });
+    s.step(steps(s, 60));
+    expect(ship(s).flooding.totalVolume).toBeLessThan(wet);
+  });
+});

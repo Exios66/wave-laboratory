@@ -317,13 +317,16 @@ export type ProbeConfig = z.infer<typeof ProbeSchema>;
 export const OceanQualitySchema = z.enum(['low', 'medium', 'high', 'ultra']);
 export type OceanQuality = z.infer<typeof OceanQualitySchema>;
 
+/** Wave systems one experiment can hold. */
+export const MAX_WAVE_SYSTEMS = 8;
+
 export const ExperimentSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   name: z.string().min(1).max(80),
   description: z.string().max(2000).default(''),
   environment: EnvironmentSchema,
   weather: WeatherSchema.default(DEFAULT_WEATHER),
-  waves: z.array(WaveSystemSchema).max(8),
+  waves: z.array(WaveSystemSchema).max(MAX_WAVE_SYSTEMS),
   vessels: z.array(VesselSchema).max(8),
   probes: z.array(ProbeSchema).max(8),
   /** Fixed physics timestep [s]. */

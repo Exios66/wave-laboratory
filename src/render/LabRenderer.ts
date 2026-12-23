@@ -5,6 +5,7 @@
 import { gfxForcedFull } from '../core/gfxOverride';
 import * as THREE from 'three';
 import { GpuTimer } from './gpuTimer';
+import { coastFocus } from './coastFocus';
 import { ScenePrepass } from './water/ScenePrepass';
 import { SkyEnvironment } from './sky/SkyEnvironment';
 import { cloudDeck } from './sky/clouds';
@@ -46,8 +47,8 @@ import type {
   RideTelemetry,
 } from './api';
 import { buildDuck } from './effects/duck';
+import { WHITECAP_CAL } from './ocean/foamGate';
 import { GpuOcean } from './ocean/GpuOcean';
-import { gateWind } from './ocean/foamSim';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
 import {
@@ -1174,6 +1175,7 @@ export class LabRenderer implements LabRendererApi {
     this.ocean.uniforms.uCloudSteps!.value = b.cloudSteps;
     this.ocean.uniforms.uDetailCascades!.value = b.detail;
     this.ocean.setFoamCascades(b.foam);
+    this.ocean.setWhitecapCal(WHITECAP_CAL[this.quality]);
   }
 
   /** Gust modes for the water's cat's paws (same Fourier modes the vessels feel). */
@@ -1232,11 +1234,10 @@ export class LabRenderer implements LabRendererApi {
     u.uFlash!.value = flash;
     u.uRain!.value = rain;
     u.uWind!.value = wind;
-    // Breaking follows the mean wind over the sea (the squall's own wind inside one); the gusts
-    // at the camera roughen the water (uWind) but do not whiten the whole sea.
-    const whitecap = whitecapFraction(
-      gateWind(wf ? wf.meanSpeed : wind, wind, wf ? this.windSample.squall : 0),
-    );
+    // Breaking follows the mean wind over the sea. Gusts and squalls at the camera roughen the
+    // water (uWind) but do not whiten the whole sea: the shader adds a squall's whitecaps where
+    // its rain falls.
+    const whitecap = whitecapFraction(wf ? wf.meanSpeed : wind);
     if (whitecap !== u.uWhitecap!.value) {
       u.uWhitecap!.value = whitecap;
       this.whitecapPending = true;
@@ -1817,11 +1818,14 @@ export class LabRenderer implements LabRendererApi {
     const crests = this.crestsWanted
       ? { x: this.orbitCentre.x, y: -this.orbitCentre.z }
       : undefined;
+    const probe: CameraProbe = { x: p.x, y: -p.z };
+    if (crests) probe.crests = crests;
+    if (this.env && this.env.coast.kind !== 'none')
+      probe.coast = coastFocus(probe, { x: this.orbitCentre.x, y: -this.orbitCentre.z });
     // Far above the waves nothing else here depends on the surface height: do not ask for it.
-    if (this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6) {
-      return crests ? { x: p.x, y: -p.z, crests } : null;
-    }
-    return crests ? { x: p.x, y: -p.z, crests } : { x: p.x, y: -p.z };
+    const high =
+      this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6;
+    return high && !probe.crests && !probe.coast ? null : probe;
   }
 
   setCameraSurface(surface: CameraSurface | null, t: number): void {

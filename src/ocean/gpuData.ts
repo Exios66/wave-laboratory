@@ -9,6 +9,8 @@ import { resolveSea, type ResolvedNonlinearWave, type ResolvedRegularWave } from
 
 /** Analytic (regular, focused, long-swell) components the renderer's shader has slots for. */
 export const MAX_REGULAR = 48;
+/** Nonlinear steady waves (Stokes 5, cnoidal, solitary) the shader has slots for. */
+export const MAX_NONLINEAR = 4;
 
 /**
  * The analytic waves the view draws: all of them when they fit, otherwise the `max` with the
@@ -70,6 +72,8 @@ export interface GpuOceanData {
    * order): the band whose height factor scales it. All 0 on the open sea.
    */
   regularBand: Uint8Array;
+  /** The same for each nonlinear wave, in {@link nonlinear} order. */
+  nonlinearBand: Uint8Array;
 }
 
 /**
@@ -161,6 +165,9 @@ export function buildGpuOceanData(
     meanPeriod: m1 > 0 ? (2 * Math.PI * m0) / m1 : 0,
     regularBand: Uint8Array.from(gpuRegular(sea.regular, MAX_REGULAR), (r) =>
       coastBands ? regularBand((2 * Math.PI) / r.omega, coastBands) : 0,
+    ),
+    nonlinearBand: Uint8Array.from(sea.nonlinear, (w) =>
+      coastBands ? regularBand((2 * Math.PI) / w.omega, coastBands) : 0,
     ),
   };
 }

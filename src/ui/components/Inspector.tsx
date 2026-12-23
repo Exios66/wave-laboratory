@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { beaufortFromWind, wmoSeaState } from '../../core/units';
 import { wavelengthForPeriod, dispersionFor } from '../../ocean/systems';
-import type {
-  Environment,
-  OceanQuality,
-  ProbeConfig,
-  Spreading,
-  VesselConfig,
-  VesselType,
-  WaveSystem,
-  Weather,
+import {
+  MAX_WAVE_SYSTEMS,
+  type Environment,
+  type OceanQuality,
+  type ProbeConfig,
+  type Spreading,
+  type VesselConfig,
+  type VesselType,
+  type WaveSystem,
+  type Weather,
 } from '../../schema/experiment';
 import { COAST_OPTIONS } from '../coast';
 import { WATER_TYPE_OPTIONS } from '../../ocean/waterTypes';
@@ -361,6 +362,7 @@ function WeatherInspector() {
     (s) => s.experiment.waves.filter((w) => w.kind === 'wind' && w.followWeather).length,
   );
   const reading = useLab((s) => s.frame?.weather);
+  const full = useLab((s) => s.experiment.waves.length >= MAX_WAVE_SYSTEMS);
   const set = (recipe: (w: Weather) => void, reload = true) =>
     lab().updateExperiment((d) => recipe(d.weather), { reload });
   const applyPreset = (id: string) => {
@@ -414,8 +416,9 @@ function WeatherInspector() {
           <>
             <p className="field__hint">
               No wave system follows the weather yet, so the sea will not change with the wind.
+              {full && ` All ${MAX_WAVE_SYSTEMS} wave systems are in use: remove one to add it.`}
             </p>
-            <button type="button" className="btn" onClick={addWeatherSea}>
+            <button type="button" className="btn" onClick={addWeatherSea} disabled={full}>
               <Icon name="wave" size={16} /> Let the wind raise the sea
             </button>
           </>

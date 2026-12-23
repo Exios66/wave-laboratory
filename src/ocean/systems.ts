@@ -491,3 +491,22 @@ export function wavelengthForPeriod(period: number, p: DispersionParams): number
 }
 
 export { omegaOf };
+
+/**
+ * The linear wave of the same energy, period and heading as a nonlinear one, for describing the
+ * sea to a coast (coast/bands.ts). A solitary hump counts as a wave of its own height.
+ */
+export function equivalentWave(w: ResolvedNonlinearWave): ResolvedRegularWave {
+  const energy = w.harmonics.reduce((sum, a) => sum + a * a, 0);
+  return {
+    id: w.id,
+    amplitude: w.kind === 'solitary' ? w.height / 2 : Math.sqrt(energy),
+    omega: w.omega,
+    k: w.k,
+    dirX: w.dirX,
+    dirY: w.dirY,
+    phase: w.phase,
+    cothKh: 1 / Math.tanh(w.k * w.depth),
+    stokes: false,
+  };
+}

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Experiment, WaveSystem } from '../schema/experiment';
+import {
+  ExperimentSchema,
+  MAX_WAVE_SYSTEMS,
+  type Experiment,
+  type WaveSystem,
+} from '../schema/experiment';
 import { presetExperiment } from '../schema/presets';
 import { env, jonswap } from '../test/fixtures';
 import { WEATHER_PRESETS } from '../weather/presets';
@@ -122,5 +127,23 @@ describe('applying a weather preset', () => {
     const n = x.waves.length;
     applyWeatherPreset(x, gale);
     expect(x.waves).toHaveLength(n);
+  });
+});
+
+describe('a full experiment', () => {
+  const full = () => {
+    const x = presetExperiment('moderate-sea');
+    x.waves = Array.from({ length: MAX_WAVE_SYSTEMS }, (_, i) =>
+      jonswap(1, 14, { id: `s${i}`, swell: true }),
+    );
+    return x;
+  };
+  it('takes a weather preset’s wind and weather without a ninth wave system', () => {
+    const x = full();
+    const gale = WEATHER_PRESETS.find((p) => p.wind.windSpeed > 15)!;
+    applyWeatherPreset(x, gale);
+    expect(x.environment.windSpeed).toBe(gale.wind.windSpeed);
+    expect(x.waves).toHaveLength(MAX_WAVE_SYSTEMS);
+    expect(ExperimentSchema.safeParse(x).success).toBe(true);
   });
 });

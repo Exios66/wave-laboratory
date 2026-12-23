@@ -17,8 +17,8 @@ Today the sea does not know the coast exists:
   rolls unchanged across a 2 m lagoon, through an island and out of its lee.
 - **Islands and reefs are scenery only.** They are placed procedurally (`islandsNear`, 1.5 km
   cells, radii 20 to 230 m, lagoons to 1.8 radii, shelves falling 1:8 to 60 m). The home reef
-  under the start (`HOME_REEF`, crest 8 to 14 m) sinks with the deepest hull, so the ships never
-  meet it. The seabed functions (`floorDepthAt`, `reefDepthAt`) are pure and already shared by the
+  under the start (`HOME_REEF`) sinks with the deepest hull, its crest at 21 to 27 m for the
+  default fleet, so the ships never meet it. The seabed functions (`floorDepthAt`, `reefDepthAt`) are pure and already shared by the
   underwater view.
 - **Surf is drawn by eye.** Island shoreline foam and rock rings follow `surfBand(hs)`: a band
   0.8·Hs wide wherever the shore is, not where waves break.
@@ -28,7 +28,7 @@ Today the sea does not know the coast exists:
   below is the owner's.
 
 The aim: near any coast a person can see, waves look and behave as a seafarer would expect. They
-are sheltered in the lee, they steepen and shorten over the shelf, and they break where the water
+are sheltered in the lee, they grow steeper over the shelf, and they break where the water
 is too shallow to carry them, with surf foam on the reef edge and not in deep water.
 
 ## Decided by the owner
@@ -123,7 +123,7 @@ The rest of this document builds option 1.
 - **Visible tiling or seams** where the coastal sea meets the open sea.
 - **Losing determinism.** A seed gives the same coastal sea on every run.
 - **A frame cost without a ceiling.** The budget is +3% on High against the open-sea branch, with
-  islands in view, measured alone. Low quality draws the open sea plus surf, as today.
+  islands in view, measured alone. Low quality draws the same coast (answer 4).
 
 ## Approaches
 

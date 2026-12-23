@@ -28,6 +28,7 @@ uniform vec2 uCoastOrigin;
 uniform float uCoastCells;
 uniform vec2 uCoastDrift;
 uniform vec4 uRegBand[${REG_BAND_VECS}];
+uniform vec4 uNlBand;
 // The four band factors where this point's sea is drawn (set by seaDisplacement).
 vec4 coastF = vec4(1.0);
 // 0 at the window's edge (and outside it), 1 from ${EDGE} m in.
@@ -67,6 +68,9 @@ float coastBand(int band) {
 }
 float coastRegFactor(int i) {
   return coastF[int(uRegBand[i / 4][i - 4 * (i / 4)] + 0.5)];
+}
+float coastNlFactor(int i) {
+  return coastF[int(uNlBand[i] + 0.5)];
 }`;
 
 /**
@@ -130,6 +134,7 @@ export class CoastWater {
       uCoastCells: { value: 1 },
       uCoastDrift: { value: drift },
       uRegBand: { value: Array.from({ length: REG_BAND_VECS }, () => new THREE.Vector4()) },
+      uNlBand: { value: new THREE.Vector4() },
     };
   }
 
@@ -164,6 +169,16 @@ export class CoastWater {
         bands[4 * i + 3] ?? 0,
       );
     }
+  }
+
+  /** Band of each drawn nonlinear wave (at most four). */
+  setNonlinearBands(bands: Uint8Array): void {
+    (this.uniforms.uNlBand!.value as THREE.Vector4).set(
+      bands[0] ?? 0,
+      bands[1] ?? 0,
+      bands[2] ?? 0,
+      bands[3] ?? 0,
+    );
   }
 
   dispose(): void {

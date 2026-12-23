@@ -1,5 +1,5 @@
 /** Sea-state diagnostics and model-validity warnings shown in the inspector. */
-import { MAX_REGULAR } from '../ocean/gpuData';
+import { MAX_NONLINEAR, MAX_REGULAR } from '../ocean/gpuData';
 import { groupVelocity, micheLimit, ursellNumber, wavenumberOf } from '../ocean/dispersion';
 import type { ResolvedSea } from '../ocean/systems';
 import type { SeaDiagnostics } from './types';
@@ -95,6 +95,13 @@ export function seaDiagnostics(
   if (sea.regular.length > MAX_REGULAR) {
     warnings.push(
       `The view draws the ${MAX_REGULAR} largest of ${sea.regular.length} analytic waves; ` +
+        'ships feel all of them.',
+    );
+  }
+
+  if (sea.nonlinear.length > MAX_NONLINEAR) {
+    warnings.push(
+      `The view draws the first ${MAX_NONLINEAR} of ${sea.nonlinear.length} nonlinear waves; ` +
         'ships feel all of them.',
     );
   }

@@ -10,7 +10,7 @@ import type { CoastWindow } from '../ocean/coast/coastField';
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { LabRendererApi } from '../render/api';
 import { SimClient } from '../sim/SimClient';
-import type { FromWorker, SimFrame } from '../sim/types';
+import type { CameraProbe, FromWorker, SimFrame } from '../sim/types';
 import type { VesselCommand } from '../vessel/api';
 import {
   detectDeviceProfile,
@@ -68,7 +68,7 @@ export class LabRuntime {
   private clockHours = useLab.getState().timeOfDay;
   private clockStamp = 0;
   /** Where the sea surface was last asked for (to re-ask while paused when the camera moves). */
-  private surfaceProbe: { x: number; y: number } | null = null;
+  private surfaceProbe: CameraProbe | null = null;
   /** The latest coast window from the worker (null: the open sea). */
   private coast: CoastWindow | null = null;
 
@@ -484,9 +484,11 @@ export class LabRuntime {
   }
 
   /** Paused: the waves stand still but the camera can still move below them. */
-  private probeWhilePaused(probe: { x: number; y: number }): void {
+  private probeWhilePaused(probe: CameraProbe): void {
     const last = this.surfaceProbe;
-    if (last && Math.hypot(probe.x - last.x, probe.y - last.y) < 0.5) return;
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y) < 0.5;
+    if (last && near(probe, last) && near(probe.coast ?? probe, last.coast ?? last)) return;
     if (this.client.probe(probe)) this.surfaceProbe = probe;
   }
 

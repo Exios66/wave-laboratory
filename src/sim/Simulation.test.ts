@@ -309,4 +309,46 @@ describe('the coast window for the view', () => {
     expect(win?.originX).toBe(-768);
     expect(s.coastUpdate({ x: 300, y: 0 })).toBeUndefined();
   });
+
+  it('says when the time budget left a window unfinished, so a paused view still gets it', () => {
+    const s = sim('homeReef');
+    s.coastUpdate({ x: 0, y: 0 }, Infinity);
+    expect(s.coastPending).toBe(false);
+    expect(s.coastUpdate({ x: 1300, y: 0 }, 0)).toBeUndefined();
+    expect(s.coastPending).toBe(true);
+    expect(s.coastUpdate({ x: 1300, y: 0 }, Infinity)).toBeTruthy();
+    expect(s.coastPending).toBe(false);
+  });
+});
+
+describe('crest spray on a transient sea', () => {
+  it('finds the crest of a lone rogue wave', () => {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.waves = [
+      {
+        id: 'g',
+        name: 'Rogue',
+        kind: 'focused',
+        enabled: true,
+        directionDeg: 270,
+        crestHeight: 9,
+        tp: 12,
+        focusX: 0,
+        focusY: 0,
+        focusTime: 0,
+        seed: 1,
+      },
+    ];
+    const s = new Simulation(e, { createVessel: (c) => stubVessel(c.id) });
+    const spots = s.frame({ x: 0, y: 0, crests: { x: 0, y: 0 } }).crests!;
+    expect(spots.length).toBeGreaterThan(0);
+    expect(Math.max(...spots.map((p) => p.eta))).toBeGreaterThan(4);
+  });
+
+  it('finds none on a flat sea', () => {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.waves = [];
+    const s = new Simulation(e, { createVessel: (c) => stubVessel(c.id) });
+    expect(s.frame({ x: 0, y: 0, crests: { x: 0, y: 0 } }).crests).toEqual([]);
+  });
 });

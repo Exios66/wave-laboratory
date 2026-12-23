@@ -50,6 +50,8 @@ export interface CameraProbe {
   y: number;
   /** World-plane point (x east, y north) [m] to find crests round, for spray and spindrift. */
   crests?: { x: number; y: number };
+  /** World-plane point [m] to centre the coast window on; the probe point itself without it. */
+  coast?: { x: number; y: number };
 }
 
 /** One vessel-to-vessel impact. */

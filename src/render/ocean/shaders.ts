@@ -607,6 +607,10 @@ vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
     if (float(i) + 0.5 > uNlCount) break;
     vec4 a = uNlA[i];
     vec4 b = uNlB[i];
+    float shelter = 1.0;
+#ifdef COAST
+    shelter = coastNlFactor(i);
+#endif
     float theta = a.y * dot(b.xy, worldXY) - a.x * uTime + a.z;
     if (a.w < 1.5) {
       for (int q = 0; q < 6; q++) {
@@ -616,7 +620,7 @@ vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
           if (amp0 == 0.0) continue;
           float n = float(q * 4 + c4 + 1);
           float wavelength = 6.2831853 / (n * a.y);
-          float amp = amp0 * smoothstep(2.0 * h, 4.0 * h, wavelength);
+          float amp = shelter * amp0 * smoothstep(2.0 * h, 4.0 * h, wavelength);
           float xk = n * a.y * uNlDepth;
           float coth = xk > 20.0 ? 1.0 : 1.0 / tanh(xk);
           float s = sin(n * theta);
@@ -632,7 +636,7 @@ vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
     } else {
       float spacing = uNlH[i * 6].x;
       float kappa = b.w;
-      float amp = b.z * smoothstep(2.0 * h, 4.0 * h, 4.0 / kappa);
+      float amp = shelter * b.z * smoothstep(2.0 * h, 4.0 * h, 4.0 / kappa);
       float xi = theta / a.y;
       float x = xi - spacing * floor(xi / spacing + 0.5);
       float q = min(kappa * abs(x), 30.0);
@@ -738,6 +742,51 @@ vec4 cascadeVelocity(sampler2D tex, float size, vec2 worldXY, float h) {
   return textureLod(tex, worldXY / size + (0.5 / uN), lod) * w;
 }
 
+// The nonlinear waves' part of seaOrbital (mirror: nonlinearOverlay in ocean/overlays.ts).
+vec4 nonlinearOrbital(vec2 waterXY, float h, float d, float hd) {
+  vec4 o = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) + 0.5 > uNlCount) break;
+    vec4 a = uNlA[i];
+    vec4 b = uNlB[i];
+    float shelter = 1.0;
+#ifdef COAST
+    shelter = coastNlFactor(i);
+#endif
+    float theta = a.y * dot(b.xy, waterXY) - a.x * uTime + a.z;
+    if (a.w < 1.5) {
+      for (int q = 0; q < 6; q++) {
+        vec4 hv = uNlH[i * 6 + q];
+        for (int c4 = 0; c4 < 4; c4++) {
+          if (hv[c4] == 0.0) continue;
+          float n = float(q * 4 + c4 + 1);
+          float k = n * a.y;
+          float amp = shelter * hv[c4] * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / k);
+          float xk = k * uNlDepth;
+          float coth = xk > 20.0 ? 1.0 : 1.0 / tanh(xk);
+          float c = cos(n * theta);
+          o.xy += amp * n * a.x * coth * c * b.xy;
+          o.z += amp * n * a.x * sin(n * theta);
+          o.w += amp * c * depthAtten(k, d, hd);
+        }
+      }
+    } else {
+      float spacing = uNlH[i * 6].x;
+      float kappa = b.w;
+      float amp = shelter * b.z * smoothstep(2.0 * h, 4.0 * h, 4.0 / kappa);
+      float xi = theta / a.y;
+      float x = xi - spacing * floor(xi / spacing + 0.5);
+      float ch = cosh(min(kappa * abs(x), 30.0));
+      float eta = amp / (ch * ch);
+      float speed = a.x / a.y;
+      o.xy += speed * eta / uNlDepth * b.xy;
+      o.z += speed * 2.0 * kappa * eta * tanh(clamp(kappa * x, -20.0, 20.0));
+      o.w += eta;
+    }
+  }
+  return o;
+}
+
 /** (u, v, w, elevation at depth d) */
 vec4 seaOrbital(vec2 waterXY, float h) {
   vec4 o = vec4(0.0);
@@ -764,6 +813,7 @@ vec4 seaOrbital(vec2 waterXY, float h) {
     o.z += amp * a.y * s;
     o.w += amp * c * depthAtten(a.z, d, hd) + a2 * cos(2.0 * theta) * depthAtten(2.0 * a.z, d, hd);
   }
+  if (uNlCount > 0.5) o += nonlinearOrbital(waterXY, h, d, hd);
 #ifdef COAST
   // coastF was set for this point by seaDisplacement.
   if (uCount > 0.5) o += coastBand(0) * cascadeVelocity(uV0, uSize0, waterXY, h);

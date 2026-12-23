@@ -36,6 +36,7 @@ import {
   type NonlinearSurface,
 } from './nonlinearEval';
 import {
+  equivalentWave,
   resolveSea,
   type ResolvedNonlinearWave,
   type ResolvedRegularWave,
@@ -151,6 +152,7 @@ export class OceanField {
   /** Coast band of each physics cascade (its cascade index) and of each analytic wave. */
   private readonly cascadeBand: Int32Array;
   private regBand: Int32Array;
+  private nlBand: Int32Array;
   /** Coast factors at the last label point, per band; all 1 on the open sea. */
   private readonly fac = new Float64Array(4).fill(1);
 
@@ -173,6 +175,7 @@ export class OceanField {
       .filter((c) => c.variance > 0);
     this.cascadeBand = Int32Array.from(this.cascades, (c) => c.spec.index);
     this.regBand = new Int32Array(this.sea.regular.length);
+    this.nlBand = new Int32Array(this.sea.nonlinear.length);
     this.work = Array.from({ length: F.Count / 2 }, () => new Float64Array(2 * this.n * this.n));
     this.kx = new Float64Array(this.n);
     this.ky = new Float64Array(this.n);
@@ -199,6 +202,11 @@ export class OceanField {
     this.regBand = coast
       ? Int32Array.from(this.sea.regular, (r) => regularBand((2 * Math.PI) / r.omega, coast.bands))
       : new Int32Array(this.sea.regular.length);
+    this.nlBand = coast
+      ? Int32Array.from(this.sea.nonlinear, (w) =>
+          regularBand((2 * Math.PI) / w.omega, coast.bands),
+        )
+      : new Int32Array(this.sea.nonlinear.length);
   }
 
   /** Seabed depth [m] at world (x, y): the coast's, or the open sea's `env.depth`. */
@@ -218,9 +226,15 @@ export class OceanField {
     );
     let variance = 0;
     for (const c of cascades) variance += c.variance;
-    // Focused groups are transient, so they shape the bands only when nothing steady does.
-    let steady = this.sea.regular.filter((r) => !r.group);
-    if (!(variance > 0) && steady.length === 0) steady = this.sea.regular;
+    // Focused groups and solitary humps are transient, so they shape the bands only when nothing
+    // steady does.
+    const nonlinear = this.sea.nonlinear;
+    let steady = [
+      ...this.sea.regular.filter((r) => !r.group),
+      ...nonlinear.filter((w) => w.kind === 'harmonic').map(equivalentWave),
+    ];
+    if (!(variance > 0) && steady.length === 0)
+      steady = [...this.sea.regular, ...nonlinear.map(equivalentWave)];
     for (const r of steady) variance += (r.amplitude * r.amplitude) / 2;
     return {
       bands: coastBands(cascades, steady, this.env.depth, this.g),
@@ -416,8 +430,11 @@ export class OceanField {
       dx += s * r.dirX;
       dy += s * r.dirY;
     }
-    for (const nw of this.sea.nonlinear) {
-      const d = lambda * nonlinearSurface(nw, x0, y0, t, this.nlSurface).disp;
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
+      const d = f * lambda * nonlinearSurface(nw, x0, y0, t, this.nlSurface).disp;
       dx += d * nw.dirX;
       dy += d * nw.dirY;
     }
@@ -490,12 +507,15 @@ export class OceanField {
       sy += (-amp * r.k * s - 2 * a2 * r.k * s2) * r.dirY;
       et += amp * r.omega * s + 2 * a2 * r.omega * s2;
     }
-    for (const nw of this.sea.nonlinear) {
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
       const ns = nonlinearSurface(nw, x0, y0, t, this.nlSurface);
-      eta += ns.eta;
-      sx += ns.dEta * nw.dirX;
-      sy += ns.dEta * nw.dirY;
-      et += ns.etaT;
+      eta += f * ns.eta;
+      sx += f * ns.dEta * nw.dirX;
+      sy += f * ns.dEta * nw.dirY;
+      et += f * ns.etaT;
     }
     // Slopes are w.r.t. the Lagrangian label; good to first order in steepness.
     res.eta = eta;
@@ -565,12 +585,15 @@ export class OceanField {
       v += uh * r.dirY;
       wv += amp * r.omega * s * verticalAttenuation(r.k, zeta, h);
     }
-    for (const nw of this.sea.nonlinear) {
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
       const nk = nonlinearKinematics(nw, x0, y0, t, zeta, this.nlKin);
-      head += nk.head;
-      u += nk.uh * nw.dirX;
-      v += nk.uh * nw.dirY;
-      wv += nk.w;
+      head += f * nk.head;
+      u += f * nk.uh * nw.dirX;
+      v += f * nk.uh * nw.dirY;
+      wv += f * nk.w;
     }
     res.pressure = this.rho * this.g * (head - z);
     res.u = u + this.currentX;
@@ -653,13 +676,16 @@ export class OceanField {
         out.w[j]! += amp * r.omega * sn * verticalAttenuation(r.k, zeta, h);
       }
     }
-    for (const nw of this.sea.nonlinear) {
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
       for (let j = 0; j < m; j++) {
         const nk = nonlinearKinematics(nw, x0, y0, t, Math.min(0, zetas[j]!), this.nlKin);
-        out.head[j]! += nk.head;
-        out.u[j]! += nk.uh * nw.dirX;
-        out.v[j]! += nk.uh * nw.dirY;
-        out.w[j]! += nk.w;
+        out.head[j]! += f * nk.head;
+        out.u[j]! += f * nk.uh * nw.dirX;
+        out.v[j]! += f * nk.uh * nw.dirY;
+        out.w[j]! += f * nk.w;
       }
     }
     if (this.currentX !== 0 || this.currentY !== 0) {
@@ -680,6 +706,19 @@ export class OceanField {
     // A solitary hump carries no stationary variance; periodic waves do.
     for (const w of this.sea.nonlinear) for (const a of w.harmonics) v += (a * a) / 2;
     return v;
+  }
+
+  /**
+   * Height scale [m] a crest is judged against: the stationary H_s, or, on a sea of only
+   * transient waves (a rogue group, a solitary hump), the same measure of those.
+   */
+  get crestScale(): number {
+    let v = this.representedVariance;
+    if (!(v > 0)) {
+      for (const r of this.sea.regular) v += (r.amplitude * r.amplitude) / 2;
+      for (const w of this.sea.nonlinear) v += (w.height * w.height) / 8;
+    }
+    return 4 * Math.sqrt(v);
   }
 }
 

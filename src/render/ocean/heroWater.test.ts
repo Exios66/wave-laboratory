@@ -29,7 +29,8 @@ describe('Low and Medium programs', () => {
   // c6e09eb): Low and Medium must not change at all. Re-pinned for the open-sea physics work,
   // whose only changes to these programs are the calibrated, clamped breaking gate with its
   // whitecap onset and stretch floor (foamGate.ts) and the glassy-calm ripple and slope-variance
-  // terms (calmWater.ts).
+  // terms (calmWater.ts). Re-pinned again for the nonlinear waves (Stokes 5, cnoidal, solitary)
+  // and the per-quality whitecap calibration, a uniform in place of a constant.
   it('keeps the Low and Medium ocean programs byte-identical to main before hero water', async () => {
     const plain = (src: string) => sha256(resolveIfdefs(src, new Set(), HERO));
     expect({
@@ -38,8 +39,8 @@ describe('Low and Medium programs', () => {
       sprayVert: await plain(GPU_SPRAY_VERT),
       sprayFrag: await plain(GPU_SPRAY_FRAG),
     }).toEqual({
-      oceanVert: '3f9adac1e60bcf2cb5e0497144dab2e29263d0c88bb7108748ed24b4ab633130',
-      oceanFrag: '356fdd7fdd8c5ffedd8cdc08a14c2fb3aaefa92815e9c2b217060356f4209111',
+      oceanVert: 'de7440e8857aa86a3d476d9e01677967b64f244327bc4e3edb2091e54af4be15',
+      oceanFrag: '90ce484fbd7464262d745941667b81a23d6d921e8191575d273aba46a38bdf53',
       sprayVert: 'dc86f314467a8306c3d0cce20720f980184a6b9c9e5410930d449109ad57159f',
       sprayFrag: '8b49d2c26e3ba041ff2aa5738af75afbeb75ce2267f7f7ec5a8318af79ba4673',
     });

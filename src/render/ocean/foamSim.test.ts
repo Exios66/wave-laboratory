@@ -3,21 +3,8 @@ import RENDERER_SOURCE from '../LabRenderer.ts?raw';
 import SHADER_SOURCE from './shaders.ts?raw';
 import { whitecapFraction } from '../../weather/weather';
 import { FOAM_SIM_FRAG } from './shaders';
-import {
-  glslFloat,
-  WHITECAP_GATE_BASE,
-  WHITECAP_GATE_SLOPE,
-  WHITECAP_ONSET_WIND,
-} from './foamGate';
-import {
-  FOAM_TAU,
-  foamDecay,
-  foamInject,
-  foamShares,
-  foamStep,
-  gateWind,
-  whitecapGate,
-} from './foamSim';
+import { glslFloat, WHITECAP_CAL, WHITECAP_ONSET_WIND } from './foamGate';
+import { FOAM_TAU, foamDecay, foamInject, foamShares, foamStep, whitecapGate } from './foamSim';
 
 describe('foam decay', () => {
   it('is e^{−Δt/τ} for forward steps and 1 for a paused sea', () => {
@@ -121,16 +108,8 @@ describe('the breaking gate', () => {
     expect(FOAM_SIM_FRAG).toContain('min(gate, 1.0)');
   });
 
-  it('follows the mean wind, and the local wind only inside a squall', () => {
-    expect(gateWind(10, 16, 0)).toBe(10);
-    expect(gateWind(10, 16, 1)).toBe(16);
-    expect(gateWind(10, 16, 0.5)).toBe(13);
-    expect(gateWind(10, 16, 2)).toBe(16);
-    expect(gateWind(10, 16, -1)).toBe(10);
-  });
-
-  it('is what the renderer feeds the whitecap uniform', () => {
-    expect(RENDERER_SOURCE).toMatch(/whitecapFraction\(\s*gateWind\(/);
+  it('follows the mean wind: a squall over the camera does not whiten the whole sea', () => {
+    expect(RENDERER_SOURCE).toMatch(/whitecapFraction\(wf \? wf\.meanSpeed : wind\)/);
   });
 });
 
@@ -144,8 +123,7 @@ describe('whitecap onset', () => {
   it('lets nothing break below the onset wind, however steep the sea', () => {
     for (const u of [0, 1, 2, 2.99]) {
       for (const [share, margin] of cases) {
-        // No Jacobian reaches −1, so nothing injects foam.
-        expect(whitecapGate(whitecapFraction(u), 0, share, margin)).toBe(-1);
+        expect(whitecapGate(whitecapFraction(u), 0, share, margin)).toBeLessThan(-100);
         expect(
           foamInject(-0.5, whitecapGate(whitecapFraction(u), 0, share, margin), share, 1),
         ).toBe(0);
@@ -167,11 +145,26 @@ describe('whitecap onset', () => {
     }
   });
 
+  it('reads the calibration of the quality on screen from a uniform', () => {
+    expect(FOAM_SIM_FRAG).toContain('uFoamCal.x + uFoamCal.y * sqrt(w)');
+    expect(RENDERER_SOURCE).toContain('setWhitecapCal(WHITECAP_CAL[this.quality])');
+    expect(whitecapGate(0.04, 0, 1, 0, [0.5, 0.5])).toBeCloseTo(0.6, 12);
+    expect(whitecapGate(0.04, 0, 1)).toBe(whitecapGate(0.04, 0, 1, 0, WHITECAP_CAL.high));
+  });
+
   it('is spliced into the shader from the same constants', () => {
-    expect(FOAM_SIM_FRAG).toContain(glslFloat(WHITECAP_GATE_BASE));
-    expect(FOAM_SIM_FRAG).toContain(glslFloat(WHITECAP_GATE_SLOPE));
     expect(FOAM_SIM_FRAG).toContain(glslFloat(whitecapFraction(WHITECAP_ONSET_WIND[0])));
     expect(FOAM_SIM_FRAG).toContain(glslFloat(whitecapFraction(WHITECAP_ONSET_WIND[1])));
     expect(SHADER_SOURCE).not.toMatch(/0\.(62 \+ 0\.45|72 \+ 0\.62)/);
+  });
+});
+
+describe('calm air', () => {
+  it('makes no new foam however hard the sea folds', () => {
+    // A 20 m, 5 s regular wave at choppiness 1.5 folds to J ≈ −1.4.
+    for (const j of [-0.5, -1.4, -5, -50]) {
+      expect(foamInject(j, whitecapGate(whitecapFraction(0), 0, 1), 1, 1)).toBe(0);
+      expect(foamInject(j, whitecapGate(whitecapFraction(3), 0, 0.5, 0.05), 0.5, 1)).toBe(0);
+    }
   });
 });

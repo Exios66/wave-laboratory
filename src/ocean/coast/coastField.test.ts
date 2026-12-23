@@ -210,3 +210,13 @@ function sampleWindow(win: CoastWindow, x: number, y: number, c: number): number
   const bot = v(i, j + 1) + (v(i + 1, j + 1) - v(i, j + 1)) * tx;
   return top + (bot - top) * ty;
 }
+
+describe('tiles far from the start', () => {
+  it('never share a cache entry', () => {
+    const f = field({ near: () => false });
+    const a = f.tile(0, 65536);
+    const b = f.tile(1, 0);
+    expect([a.i, a.j]).toEqual([0, 65536]);
+    expect([b.i, b.j]).toEqual([1, 0]);
+  });
+});

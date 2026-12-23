@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { WaveSystem } from '../schema/experiment';
 import { env, regular } from '../test/fixtures';
 import {
   BREAKING_JACOBIAN,
   energyDensity,
+  nonlinearOverlay,
   overlayScale,
   regularOverlay,
   sumRegularOverlay,
@@ -97,4 +99,45 @@ describe('overlay scales and energy', () => {
     expect(BREAKING_JACOBIAN).toBeGreaterThan(0);
     expect(BREAKING_JACOBIAN).toBeLessThan(1);
   });
+});
+
+describe('nonlinear-wave overlay mirror of the shader', () => {
+  const waves: [string, WaveSystem, number][] = [
+    ['Stokes 5', { ...regular(3, 8, 270), theory: 'stokes5' } as WaveSystem, 40],
+    ['cnoidal', { ...regular(0.6, 20, 270), theory: 'cnoidal' } as WaveSystem, 3],
+    [
+      'solitary',
+      {
+        id: 's',
+        name: 'S',
+        kind: 'solitary',
+        enabled: true,
+        directionDeg: 270,
+        height: 0.9,
+        spacing: 0,
+        phaseDeg: 0,
+      },
+      3,
+    ],
+  ];
+  for (const [name, wave, depth] of waves) {
+    it(`${name}: surface particle velocity matches OceanField`, () => {
+      const e = env({ depth, choppiness: 0 });
+      const field = new OceanField([wave], e);
+      const nw = field.nonlinearWaves[0]!;
+      for (const [x, y, t] of [
+        [0, 5, 0],
+        [13, -7, 2.2],
+        [-4, 21, 7.9],
+      ] as const) {
+        const m = nonlinearOverlay(nw, x, y, t, 0);
+        const eta = field.surface(x, y, t).eta;
+        const f = field.fluid(x, y, eta - 1e-9, t);
+        expect(m.eta).toBeCloseTo(eta, 9);
+        expect(m.u).toBeCloseTo(f.u, 6);
+        expect(m.w).toBeCloseTo(f.w, 6);
+        expect(m.etaAtt).toBeCloseTo(eta, 6);
+      }
+    });
+  }
 });

@@ -71,7 +71,7 @@
   - ωp = max(ωp,fetch, 0.877 g/U), so Tp is continuous.
   - γ = 1 + 2.3·smoothstep(1, 1.3, ωp,fetch / ωp,PM).
   - Hs before the cap = min(Hs of the fetch-limited JONSWAP at γ = 3.3, Hs of PM) — both already built by `build()`; `alpha` is then whatever normalises the blended-γ shape to that Hs.
-  - `capWindSeaHeight`: Hs' = Hs / (1 + (Hs/HS_MAX)⁴)^¼, Tp' = Tp·√(Hs'/Hs) (constant steepness).
+  - `capWindSeaHeight`: Hs' = Hs / (1 + (Hs/HS_MAX)⁴)^¼; Tp is left as the growth law gives it (changed while building: any shortening tied to the height made the period fall as the wind rose).
 - [ ] **Step 4:** Run the spectra tests, `src/ocean`, and `ocean.validation.ts`. Expected: PASS. If an existing test pins a value across the old γ jump, update it with a ledger ruling naming the old and new value.
 - [ ] **Step 5:** Commit `Hold wind-sea growth to the observed record, with no step at full development`.
 

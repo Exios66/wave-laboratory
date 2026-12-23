@@ -9,6 +9,7 @@ import { FFT } from '../../ocean/fft';
 import { gpuRegular, MAX_REGULAR, type GpuOceanData } from '../../ocean/gpuData';
 import { surfaceDetailTexture } from '../scene/textures';
 import { evolveSpectra, evolveVelocitySpectra } from './evolve';
+import { WHITECAP_CAL, type WhitecapCal } from './foamGate';
 import { FOAM_MARGIN, FoamSim, foamShares, MAX_FOAM_CASCADES } from './foamSim';
 import { gpuVerifyWanted } from './gpuVerify';
 import { CoastWater } from './coastWater';
@@ -198,6 +199,7 @@ export class GpuOcean {
       uF2: { value: this.black },
       uFoamCascades: { value: 0 },
       uFoamShare: { value: new THREE.Vector4() },
+      uFoamCal: { value: new THREE.Vector2(...WHITECAP_CAL.high) },
       uFoamMargin: { value: new THREE.Vector4().fromArray([...FOAM_MARGIN, 0]) },
       uSlopeVar: { value: new THREE.Vector4() },
       uSurfaceTex: { value: this.surfaceTex },
@@ -283,6 +285,7 @@ export class GpuOcean {
     }
     this.uniforms.uRegularCount!.value = drawn.length;
     this.coast.setRegularBands(data.regularBand);
+    this.coast.setNonlinearBands(data.nonlinearBand);
     const nl = packNonlinear(data.nonlinear, data.depth);
     const nlA = this.uniforms.uNlA!.value as THREE.Vector4[];
     const nlB = this.uniforms.uNlB!.value as THREE.Vector4[];
@@ -359,6 +362,11 @@ export class GpuOcean {
       this.disposeVelocities();
       for (let i = 0; i < MAX_CASCADES; i++) this.uniforms[`uV${i}`]!.value = this.black;
     }
+  }
+
+  /** The breaking gate of the quality on screen (foamGate.ts). */
+  setWhitecapCal([base, slope]: WhitecapCal): void {
+    (this.uniforms.uFoamCal!.value as THREE.Vector2).set(base, slope);
   }
 
   /**
@@ -466,6 +474,7 @@ export class GpuOcean {
       hs: this.cascadeHs,
       shares: this.foamShare,
       whitecap: (u.uWhitecap?.value as number | undefined) ?? 0,
+      cal: u.uFoamCal!.value as THREE.Vector2,
     });
     // The shader reads maps for a leading run of cascades; the rest break instantaneously.
     let foamCount = 0;

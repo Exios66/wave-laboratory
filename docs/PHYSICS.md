@@ -293,16 +293,19 @@ foam' = max(foam·e^{−Δt/τ}, inject), with τ = 5, 3.5, 2 s, and a "fresh" c
 tells active breaking from the residue. A cascade injects where its Jacobian falls below a gate
 taken from Monahan's coverage W:
 
-    gate      = min(0.72 + 0.62 √W + 0.15 · squall, 1) · onset(W)
-    gate_i    = 1 − (1 − gate + m_i) s_i,   m = [0.05, 0.02, 0],  s_i = √(mss_i / Σ mss)
+    gate      = min(a + b √W + 0.15 · squall, 1)
+    gate_i    = −1 + (2 − (1 − gate + m_i) s_i) · onset(W),
+                m = [0.05, 0.02, 0],  s_i = √(mss_i / Σ mss)
 
 s_i is the cascade's share of the slope variance and m_i an extra margin, so the long waves
-whiten only their steepest groups instead of every crest. W comes from the mean wind, not the
-gust under the camera: `gateWind(mean, local, squall) = mean + (local − mean)·squall`, so only a
-squall's gust front moves the gate. The gate never passes 1, because a surface that is not
-compressed does not break. Below 3 m/s nothing breaks at all, and the gate ramps in up to
-4.5 m/s (`WHITECAP_ONSET_WIND`), so a swell or a steep sea left over from an earlier wind does not
-whiten in near-calm air. The constants live in `src/render/ocean/foamGate.ts` and are spliced into
+whiten only their steepest groups instead of every crest. a and b are calibrated for each quality
+(`WHITECAP_CAL`; 0.72 and 0.62 at High), because a finer grid resolves more of the short steep
+waves that break. W follows the mean wind only: a gust under the camera never moves the gate, and
+a squall adds its 0.15 where its front is. The gate never passes 1, because a surface that is not
+compressed does not break. onset(W) slides a cascade's gate down to −1 as the wind drops from
+4.5 to 3 m/s (`WHITECAP_ONSET_WIND`), and at or below 3 m/s nothing breaks at all, however folded
+the surface, so a swell or a steep sea left over from an earlier wind does not whiten in calm air.
+The constants live in `src/render/ocean/foamGate.ts` and are spliced into
 both shaders.
 
 What the view draws is more than the maps. OCEAN_FRAG combines the mapped cascades as
@@ -311,23 +314,24 @@ one at ×0.8); left-behind foam thins to 0.4 (`FOAM_STRETCH_FLOOR`) where the wh
 stretching again (J above 1.15); and a crest breaking this instant on the total Jacobian, with the
 whole-sea gate, always shows.
 
-The constants are calibrated so the foam the view draws for a weather sea, at the default High
-quality, covers W within a factor of two. `src/render/ocean/monahan.test.ts` measures it with a CPU
-mirror of that composition (`src/test/foamCoverage.ts`): the share of a 512 m patch drawn with
-foam above ½, averaged over eight instants from 10 to 31 s of a spun-up sea, since a single
-instant varies up to threefold as wave groups pass.
+The constants are calibrated so the foam the view draws for a weather sea covers W within a
+factor of two. `src/render/ocean/monahan.test.ts` (High) and `monahanTiers.test.ts` (the others)
+measure it with a CPU mirror of that composition (`src/test/foamCoverage.ts`): the share of a
+512 m patch drawn with foam above ½, averaged over eight instants from 10 to 31 s of a spun-up sea
+(three at Ultra), since a single instant varies up to threefold as wave groups pass. The mirror
+stops at the combined foam. The shader then breaks it up with a fine texture, which fades out with
+distance, so the measure is the foam seen from far off; close up the same patch has holes in it.
 
 | U₁₀ [m/s]         | 3   | 5    | 10   | 15   | 20   | 25   |
 | ----------------- | --- | ---- | ---- | ---- | ---- | ---- |
+| Low: drawn / W    | 0   | 0.99 | 0.98 | 1.09 | 0.51 | 0.27 |
+| Medium: drawn / W | 0   | 0.81 | 0.58 | 1.24 | 1.18 | 0.75 |
 | High: drawn / W   | 0   | 1.60 | 0.71 | 1.56 | 1.31 | 1.32 |
-| Medium: drawn / W | 0   | 0.40 | 0.27 | 0.71 | 0.64 | 0.75 |
-| Ultra: drawn / W  | 0   | 2.22 | 0.99 | 2.40 | 1.99 | 1.78 |
-| Low: drawn / W    | 0   | 0.00 | 0.00 | 0.05 | 0.12 | 0.27 |
+| Ultra: drawn / W  | 0   | 1.54 | 0.78 | 1.87 | 1.50 | 1.59 |
 
-Medium keeps one map and has a coarser grid, so it draws about half the whitecaps; Ultra keeps
-three and a finer grid, so it draws up to 2.4 times W; Low has no maps and a 64² grid whose slopes
-are too smooth to break below gale force. Calibrating on the foam maps alone (gate 0.62 + 0.45 √W)
-had left the drawn sea at 0.10 to 0.33 of W.
+Low has no foam maps and a 64² grid with gentle slopes. Its gate reaches the limit of 1 near
+20 m/s, so in a storm it draws too little white. Calibrating on the foam maps alone (gate
+0.62 + 0.45 √W) had left the drawn sea at 0.10 to 0.33 of W.
 
 **Spray and spindrift from real crests** (`src/sim/crestSpots.ts`). When the wind is above
 7 m/s or spindrift is on, the renderer asks the simulation for crests round the camera's focus.
@@ -385,9 +389,15 @@ seabed is the open sea's and nothing is upwave within 2 km:
   broken separately: analytic waves share their band's factor. A sea of regular waves alone is
   held by its H_s = √2 H, so a regular wave is cut at H ≈ 0.39 h, about half the 0.78 h at which
   a single wave would break.
+- **Nonlinear waves** (Stokes 5, cnoidal, solitary) follow the same bands: each takes the factor
+  of the band its period falls in, on the CPU and in the shader, and counts toward the total H_s
+  the depth holds. They keep their open-sea shape; only the height changes.
+- **Slopes** of the drawn and felt surface are scaled by the factors but leave out the slope of
+  the factors themselves (η ∂f/∂x). A factor changes over a tile's 8 m samples far more gently than
+  a wave does, and both sides leave it out, so ships and view agree.
 
 **The drawn sea** (`src/render/ocean/coastWater.ts`). The worker posts an 8 × 8-tile window
-(2 km) round the camera; the ocean shaders read it under a `COAST` define, scale the cascades,
+(2 km) round the camera, moved up to 500 m toward what it looks at (`coastFocus.ts`); the ocean shaders read it under a `COAST` define, scale the cascades,
 the analytic waves and the cascade slopes by their bands' factors and lay surf foam where the
 breaking strength passes 0.05 (full at 0.4). The foam maps grow from the open sea's waves, so
 each map's whitecap trails are thinned by its band's factor (never raised), and the wind's foam
@@ -405,7 +415,8 @@ as the lagoon. Under `none` and `islands` the home reef is the sinking scenery i
 **Grounding** (`src/vessel/grounding.ts`). With a coast, five stations along the keel line are
 checked against the seabed under them after each step. When one is below it the ship stops dead
 for the rest of the run (velocities and thrust zeroed, position held) and its telemetry reads
-`grounded` (the inspector shows "Aground"). A submarine never sticks: her depth order is held
+`grounded` (the inspector shows "Aground"). A holed ship goes on flooding and pumping there, and
+her keel rests on the seabed instead of in it. A submarine never sticks: her depth order is held
 10 m above the seabed under her, and if her keel still meets it she is lifted clear and stops
 sinking, aground only while she touches, and free to rise. A ship that founders settles on the
 seabed under her (the coast's, not the experiment's depth) as a wreck, not aground.

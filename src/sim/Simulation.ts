@@ -124,6 +124,8 @@ export class Simulation {
   /** Tile the last coast window was centred on; `null` before the first. */
   private coastSent: { i: number; j: number } | null = null;
   private openSeaSent = false;
+  /** Whether the last `coastUpdate` ran out of time with tiles of its window still to bake. */
+  coastPending = false;
 
   /**
    * The coast window round the camera at `focus`, when the view needs a new one: on the first
@@ -132,6 +134,7 @@ export class Simulation {
    * tile never stalls the physics. `null` once for an open sea; `undefined` when nothing changed.
    */
   coastUpdate(focus: { x: number; y: number }, budgetMs = 6): CoastWindow | null | undefined {
+    this.coastPending = false;
     const coast = this.field.coast;
     if (!coast) {
       if (this.openSeaSent) return undefined;
@@ -149,7 +152,10 @@ export class Simulation {
     for (let tj = 0; tj < COAST_WINDOW_TILES; tj++) {
       for (let ti = 0; ti < COAST_WINDOW_TILES; ti++) {
         if (coast.has(i0 + ti, j0 + tj)) continue;
-        if (baked > 0 && performance.now() - start > budgetMs) return undefined;
+        if (baked > 0 && performance.now() - start > budgetMs) {
+          this.coastPending = true;
+          return undefined;
+        }
         coast.tile(i0 + ti, j0 + tj);
         baked++;
       }
@@ -245,7 +251,7 @@ export class Simulation {
     const slot = Math.floor(t / CREST_SPOT_SLOT);
     const c = this.crestCache;
     if (c && c.slot === slot && Math.hypot(c.x - x, c.y - y) < 20) return c.spots;
-    const hs = 4 * Math.sqrt(this.field.representedVariance);
+    const hs = this.field.crestScale;
     const spots = crestSpots((px, py) => this.field.surface(px, py, t), x, y, hs, slot);
     this.crestCache = { slot, x, y, spots };
     return spots;

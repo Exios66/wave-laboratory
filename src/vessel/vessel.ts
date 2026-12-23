@@ -709,6 +709,8 @@ export class Vessel {
     if (!(dt > 0)) return;
     if (this.grounded && !this.diver) {
       this.holdAground(t + dt);
+      // The hull is held, but water still comes in through a breach and goes out by the pumps.
+      this.stepFlooding(dt, false, 0);
       return;
     }
     const def = this.definition;
@@ -852,6 +854,7 @@ export class Vessel {
         this.grounded = false;
       } else if (clearance < 0) {
         this.grounded = true;
+        this.s.pz -= clearance; // rest on the seabed, not in it
         this.holdAground(t + dt);
         return;
       }

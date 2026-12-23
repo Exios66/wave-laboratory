@@ -11,6 +11,7 @@
  * The maths here mirrors FOAM_GLSL in shaders.ts; the unit tests check this copy.
  */
 import * as THREE from 'three';
+import { WHITECAP_CAL } from './foamGate';
 import { FOAM_SIM_FRAG, FFT_VERT } from './shaders';
 
 /** Cascades that carry a foam map (the 1024, 256 and 64 m patches). */
@@ -23,7 +24,7 @@ export const FOAM_TAU: readonly number[] = [5, 3.5, 2];
  * waves would whiten every crest in a broad sheet; only their steepest groups break.
  */
 export const FOAM_MARGIN: readonly number[] = [0.05, 0.02, 0];
-export { WHITECAP_GATE_BASE, WHITECAP_GATE_SLOPE, whitecapGate } from './foamGate';
+export { whitecapGate } from './foamGate';
 /** e-folding time of the "fresh" (actively breaking) foam channel [s]. */
 export const FOAM_FRESH_TAU = 0.8;
 
@@ -45,14 +46,6 @@ export function foamDecay(dt: number, tau: number): number {
 export function foamShares(slopeVariance: readonly number[]): number[] {
   const total = slopeVariance.reduce((s, v) => s + Math.max(v, 0), 0);
   return slopeVariance.map((v) => (total > 0 ? Math.sqrt(Math.max(v, 0) / total) : 0));
-}
-
-/**
- * Wind [m/s] that sets the breaking gate: the mean wind over the whole sea, or the squall's own
- * wind inside one (`squall` 0…1). Gusts at the camera do not whiten the whole sea.
- */
-export function gateWind(mean: number, local: number, squall: number): number {
-  return mean + (local - mean) * Math.min(Math.max(squall, 0), 1);
 }
 
 function smoothstep(a: number, b: number, x: number): number {
@@ -108,6 +101,8 @@ export interface FoamStepInput {
   shares: readonly number[];
   /** Monahan whitecap fraction W [-]. */
   whitecap: number;
+  /** Breaking gate (base, slope) of the quality on screen. */
+  cal: THREE.Vector2;
 }
 
 /** Ping-pong foam maps for the first `count` cascades. */
@@ -134,6 +129,7 @@ export class FoamSim {
         uDecay: { value: 0 },
         uFreshDecay: { value: 0 },
         uWhitecap: { value: 0 },
+        uFoamCal: { value: new THREE.Vector2(...WHITECAP_CAL.high) },
         uShare: { value: 1 },
         uMargin: { value: 0 },
         uCascadeHs: { value: 1 },
@@ -175,6 +171,7 @@ export class FoamSim {
   step(input: FoamStepInput): void {
     const u = this.material.uniforms;
     u.uWhitecap!.value = input.whitecap;
+    (u.uFoamCal!.value as THREE.Vector2).copy(input.cal);
     for (let i = 0; i < this.targets.length; i++) {
       const pair = this.targets[i]!;
       const slope = input.slopes[i];

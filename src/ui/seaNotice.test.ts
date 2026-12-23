@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_WAVE_SYSTEMS } from '../schema/experiment';
+import { jonswap } from '../test/fixtures';
 import { presetExperiment } from '../schema/presets';
 import { seaNotice } from './seaNotice';
 
@@ -20,5 +22,16 @@ describe('the sea-and-wind notice', () => {
         'Turn on “Follow the weather wind” or lower its wind speed.',
     );
     expect(n.action).toEqual({ kind: 'select', label: 'Show it', systemId: w.id });
+  });
+});
+
+describe('the notice when every wave slot is used', () => {
+  it('asks for a system to be removed instead of offering one that cannot be added', () => {
+    const waves = Array.from({ length: MAX_WAVE_SYSTEMS }, (_, i) =>
+      jonswap(1, 14, { id: `s${i}` }),
+    );
+    const n = seaNotice({ kind: 'sea-too-low', expectedHs: 3.07, seaHs: 0.4 }, waves, 12);
+    expect(n.text).toMatch(/Remove a wave system/);
+    expect(n.action).toBeNull();
   });
 });

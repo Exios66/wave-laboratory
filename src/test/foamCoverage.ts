@@ -18,7 +18,7 @@ import {
   MAX_FOAM_CASCADES,
   whitecapGate,
 } from '../render/ocean/foamSim';
-import { FOAM_STRETCH_FLOOR } from '../render/ocean/foamGate';
+import { FOAM_STRETCH_FLOOR, WHITECAP_CAL, type WhitecapCal } from '../render/ocean/foamGate';
 import { whitecapFraction } from '../weather/weather';
 import { env } from './fixtures';
 
@@ -60,7 +60,14 @@ interface CascadeState {
  * displacement by central differences in texel space), plus the foam map of the first `maps`
  * cascades, at each of the snapshot `times`.
  */
-function spinUp(u10: number, quality: FoamQuality, maps: number, times: number[], dt: number) {
+function spinUp(
+  u10: number,
+  quality: FoamQuality,
+  maps: number,
+  times: number[],
+  dt: number,
+  cal: WhitecapCal,
+) {
   const n = GRID[quality];
   const e = env({ windSpeed: u10, depth: 4000 });
   const sea: WaveSystem = {
@@ -86,7 +93,7 @@ function spinUp(u10: number, quality: FoamQuality, maps: number, times: number[]
     const mapped = i < maps && c.variance > 0;
     const share = shares[i] ?? 1;
     const margin = FOAM_MARGIN[i] ?? 0;
-    const gate = whitecapGate(whitecap, 0, share, margin);
+    const gate = whitecapGate(whitecap, 0, share, margin, cal);
     const cascadeHs = Math.max(4 * Math.sqrt(c.variance), 0.05);
     const decay = foamDecay(dt, FOAM_TAU[i] ?? FOAM_TAU[FOAM_TAU.length - 1]!);
     const st: CascadeState = { size: c.size, n, share, margin, frames: [] };
@@ -170,11 +177,12 @@ export function drawnFoamCoverage(
   times: readonly number[] = COVERAGE_TIMES,
   dt = 0.25,
   samples = 300,
+  cal: WhitecapCal = WHITECAP_CAL[quality],
 ): number {
   const budget = BUDGET[quality];
-  const { states, whitecap, hs } = spinUp(u10, quality, budget.foam, [...times], dt);
+  const { states, whitecap, hs } = spinUp(u10, quality, budget.foam, [...times], dt, cal);
   const count = Math.min(states.length, budget.detail);
-  const wholeGate = whitecapGate(whitecap, 0, 1, 0);
+  const wholeGate = whitecapGate(whitecap, 0, 1, 0, cal);
   // An irrational spacing keeps the points from locking onto the small cascades' tiles.
   const spacing = 512 / samples / 1.00731;
   let white = 0;
@@ -212,7 +220,7 @@ export function drawnFoamCoverage(
             else if (i > 0)
               f = foamInject(
                 jacs[i]!,
-                whitecapGate(whitecap, 0, st.share, st.margin),
+                whitecapGate(whitecap, 0, st.share, st.margin, cal),
                 st.share,
                 onCrest,
               );

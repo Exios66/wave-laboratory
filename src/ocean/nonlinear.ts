@@ -277,7 +277,7 @@ export function solveCnoidal(input: NonlinearInput): CnoidalSolution {
   // Smallest m for which KdV gives a sensible speed (c > ½ √gh); below it the wave is not long
   // enough for shallow-water theory.
   const mMax = 1 - 1e-10;
-  let mMin = 1e-6;
+  let mMin: number;
   {
     let lo = 1e-6;
     let hi = mMax;

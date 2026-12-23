@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WaveSystem } from '../schema/experiment';
 import { env, regular } from '../test/fixtures';
 import { makeVessel, run } from '../vessel/testUtil';
-import { OceanField } from './oceanField';
+import { CoastField } from './coast/coastField';
+import { createColumnSample, OceanField } from './oceanField';
 import { solveStokes5 } from './nonlinear';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -141,4 +142,59 @@ describe('vessels in nonlinear seas', () => {
       expect(Number.isFinite(t.heave + t.rollDeg + t.pitchDeg)).toBe(true);
     });
   });
+});
+
+describe('nonlinear waves near a coast', () => {
+  /** A coast that halves every band everywhere. */
+  class HalfCoast extends CoastField {
+    override factorsAt(_x: number, _y: number, out: Float64Array): void {
+      out.fill(0.5);
+    }
+  }
+  const waves = {
+    stokes5: reg('stokes5', 2, 8),
+    cnoidal: reg('cnoidal', 0.6, 20),
+    solitary: solitary(0.9),
+  };
+  for (const [name, wave] of Object.entries(waves)) {
+    it(`shelters a ${name} wave's height, pressure and particle speed alike`, () => {
+      const e = env({ depth: name === 'stokes5' ? 40 : 3, choppiness: 0 });
+      const open = new OceanField([wave], e);
+      const coastal = new OceanField([wave], e);
+      const { bands, hsOpen } = coastal.openSeaBands();
+      expect(hsOpen).toBeGreaterThan(0);
+      expect(bands.reduce((a, b) => (b.energy > a.energy ? b : a)).dirX).toBeCloseTo(1, 6);
+      coastal.setCoast(
+        new HalfCoast({
+          depthAt: () => e.depth,
+          envDepth: e.depth,
+          g: e.gravity,
+          bands,
+          hsOpen,
+          wind: 0,
+        }),
+      );
+      const zetas = [0, -0.5, -2];
+      const a = createColumnSample(3);
+      const b = createColumnSample(3);
+      for (const [x, t] of [
+        [0, 0],
+        [3, 1.3],
+        [-7, 4],
+      ] as const) {
+        const so = open.surface(x, 0, t);
+        const sc = coastal.surface(x, 0, t);
+        expect(sc.eta).toBeCloseTo(0.5 * so.eta, 9);
+        expect(sc.slopeX).toBeCloseTo(0.5 * so.slopeX, 9);
+        expect(sc.etaT).toBeCloseTo(0.5 * so.etaT, 9);
+        open.column(x, 0, t, zetas, a);
+        coastal.column(x, 0, t, zetas, b);
+        for (let j = 0; j < 3; j++) {
+          expect(b.head[j]).toBeCloseTo(0.5 * a.head[j]!, 9);
+          expect(b.u[j]).toBeCloseTo(0.5 * a.u[j]!, 9);
+          expect(b.w[j]).toBeCloseTo(0.5 * a.w[j]!, 9);
+        }
+      }
+    });
+  }
 });

@@ -11,9 +11,10 @@
  * plus uNlCount and uNlDepth (the mean depth, for coth(n k h) and the solitary displacement).
  * Amplitudes are float32 on the GPU: the quantisation error is ≈ 1e-7 of H.
  */
+import { MAX_NONLINEAR } from '../../ocean/gpuData';
 import type { ResolvedNonlinearWave } from '../../ocean/systems';
 
-export const MAX_NONLINEAR = 4;
+export { MAX_NONLINEAR };
 /** vec4s of harmonic amplitudes per wave: 24 harmonics. */
 export const NL_HARMONIC_VECS = 6;
 export const NL_HARMONICS = NL_HARMONIC_VECS * 4;

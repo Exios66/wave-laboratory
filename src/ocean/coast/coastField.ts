@@ -88,8 +88,9 @@ export function windowCorner(cx: number, cy: number, tiles: number): [number, nu
   ];
 }
 
+/** A key unique to each tile within 2²⁴ tiles of the start (more than four million km). */
 function key(i: number, j: number): number {
-  return (i + 0x8000) * 0x10000 + (j + 0x8000);
+  return (i + 0x1000000) * 0x2000000 + (j + 0x1000000);
 }
 
 function fade(s: number): number {

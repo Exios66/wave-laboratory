@@ -152,7 +152,7 @@ export function ScenePanel() {
   );
   const notice = mismatch && seaNotice(mismatch, exp.waves, exp.environment.windSpeed);
   const onNotice = () => {
-    if (!notice) return;
+    if (!notice?.action) return;
     if (notice.action.kind === 'select') {
       lab().select({ kind: 'wave', id: notice.action.systemId });
       return;
@@ -256,9 +256,11 @@ export function ScenePanel() {
           {notice && (
             <div className="callout callout--info sea-notice" role="note">
               <p>{notice.text}</p>
-              <button type="button" className="btn" onClick={onNotice}>
-                {notice.action.label}
-              </button>
+              {notice.action && (
+                <button type="button" className="btn" onClick={onNotice}>
+                  {notice.action.label}
+                </button>
+              )}
             </div>
           )}
         </section>
