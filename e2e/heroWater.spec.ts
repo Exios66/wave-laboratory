@@ -123,7 +123,7 @@ test('hero water follows each quality and Cinematic switch, and frees what it le
 
   expectWater((await settled(page)).water, MEDIUM);
   // The first rounds also build what the scene caches on its first visits to High and Ultra, and a
-  // few pieces of scenery are first drawn minutes in, in whichever round that falls on a slow
+  // few more objects are first built minutes in (on main too), in whichever round that is on a slow
   // machine. Each is built once, so the counts level off; a switch that leaked would add to them
   // every round, and no two rounds in a row would ever match.
   const counts = ({ geometries, textures }: Stats) => ({ geometries, textures });
