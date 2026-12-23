@@ -30,6 +30,11 @@ export const HULL_OCEAN_UNIFORMS = [
   'uRegA',
   'uRegB',
   'uRegularCount',
+  'uNlA',
+  'uNlB',
+  'uNlH',
+  'uNlCount',
+  'uNlDepth',
   'uDrift',
   'uHs',
   // The coast window (render/ocean/coastWater.ts), read under the COAST define.
