@@ -41,6 +41,9 @@ const BRIDGE_CULL = 16;
 /** Height of a person [m] and the readability upscale applied to the billboards. */
 export const SAILOR_HEIGHT = 1.8;
 export const SAILOR_UPSCALE = 1.3;
+/** Names a look among the crew figures. */
+const lookKey = (outfit: number, variant: number): string => `${outfit}:${variant}`;
+
 /** The sculpted figures read well with less. */
 const FIGURE_UPSCALE = 1.12;
 /** Clearance kept from the deck edge and from superstructure [m]. */
@@ -1571,10 +1574,23 @@ export class SailorLayer implements SceneryLayer {
         });
       });
     });
+    this.castFigures();
     this.hidden = this.vessels.map(() => false);
     if (this.sailors.length > 0) this.ensureGpu(this.sailors.length, this.vessels.length);
     if (this.mesh) this.mesh.count = 0;
     for (const g of this.glows) g.visible = false;
+  }
+
+  /** A figure for every look among the crews, and no others. */
+  private castFigures(): void {
+    this.figures?.cast(
+      new Map(
+        this.sailors.map(({ member: { outfit, variant } }) => [
+          lookKey(outfit, variant),
+          () => crewLook(outfit, variant),
+        ]),
+      ),
+    );
   }
 
   setEnabled(enabled: boolean): void {
@@ -1591,6 +1607,7 @@ export class SailorLayer implements SceneryLayer {
       if (pack) {
         this.figures = new CrewFigures(pack);
         this.object.add(this.figures.object);
+        this.castFigures();
       }
     }
     const figures = this.figures;
@@ -1783,7 +1800,7 @@ export class SailorLayer implements SceneryLayer {
     this.world.multiplyMatrices(group.matrixWorld, this.spin);
     const { outfit, variant } = s.member;
     const lamp = carrying ? night : 0;
-    figures.add(`${outfit}:${variant}`, () => crewLook(outfit, variant), this.world, s.pose, lamp);
+    figures.add(lookKey(outfit, variant), this.world, s.pose, lamp);
     if (!carrying) return false;
     // The lantern hangs from the hand, along the deck's own up.
     leftGrip(s.pose, this.grip);

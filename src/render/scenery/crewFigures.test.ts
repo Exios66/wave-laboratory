@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { braced, dress, hipDrop, JOINTS, leftGrip, standing, walking } from './crewFigures';
+import {
+  braced,
+  CrewFigures,
+  dress,
+  hipDrop,
+  JOINTS,
+  leftGrip,
+  standing,
+  walking,
+} from './crewFigures';
 import type { SpritePack } from './sprites';
 
 /** How far below the hip a foot is, and how far ahead. */
@@ -52,6 +61,48 @@ describe('crew poses', () => {
 
   it('describe every joint', () => {
     expect(Object.keys(standing()).sort()).toEqual([...JOINTS].sort());
+  });
+});
+
+describe('CrewFigures', () => {
+  it('keeps a mesh for each look aboard and frees those of ships that left', () => {
+    const shape = () => {
+      const g = new THREE.BoxGeometry(1, 1, 1);
+      g.setAttribute('aRig', new THREE.BufferAttribute(new Float32Array(3 * 24), 3));
+      return g;
+    };
+    const pack: SpritePack = {
+      models: new Map([
+        ['body', shape()],
+        ['lantern', shape()],
+      ]),
+      map: null,
+      normalMap: null,
+    };
+    const look = () => ({ parts: ['body'], skin: '', hair: '', top: '', legs: '', hat: '' });
+    const crew = new CrewFigures(pack);
+    const people = () =>
+      crew.object.children.filter((o): o is THREE.InstancedMesh => o.name === 'crew-figure');
+    crew.cast(
+      new Map([
+        ['a', look],
+        ['b', look],
+      ]),
+    );
+    const [a, b] = people();
+    const freed: string[] = [];
+    a!.geometry.addEventListener('dispose', () => freed.push('a'));
+    b!.geometry.addEventListener('dispose', () => freed.push('b'));
+    crew.cast(
+      new Map([
+        ['b', look],
+        ['c', look],
+      ]),
+    );
+    expect(freed).toEqual(['a']);
+    expect(people()).toHaveLength(2);
+    expect(people()).toContain(b);
+    crew.dispose();
   });
 });
 

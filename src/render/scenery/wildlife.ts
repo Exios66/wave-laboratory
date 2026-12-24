@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { deriveSeed, Pcg32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
 import { foamRingTexture, SPRAY_SPRITE_GLSL, sprayTexture } from '../scene/effects';
-import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
+import { modelsOf, packMaps, showInstances, type SpriteLibrary, type SpritePack } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
 const G = 9.81;
@@ -2020,7 +2020,7 @@ export class WildlifeLayer implements SceneryLayer {
         k++;
       }
       cm.mesh.count = k;
-      cm.mesh.visible = k > 0;
+      showInstances(cm.mesh);
       if (k > 0) {
         cm.mesh.instanceMatrix.needsUpdate = true;
         if (cm.mesh.instanceColor) cm.mesh.instanceColor.needsUpdate = true;

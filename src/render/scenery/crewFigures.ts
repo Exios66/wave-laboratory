@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { modelsOf, packMaps, type SpritePack } from './sprites';
+import { modelsOf, packMaps, showInstances, type SpritePack } from './sprites';
 
 // ============================================================================ poses
 
@@ -306,12 +306,28 @@ export class CrewFigures {
   }
 
   /**
-   * @param key names the look: people with the same key wear the same thing.
+   * Set who can appear: a mesh is made for each look, and those of looks no longer here are freed.
+   * People with the same key wear the same thing.
+   */
+  cast(looks: ReadonlyMap<string, () => CrewLook>): void {
+    for (const [key, { mesh }] of this.troupes) {
+      if (looks.has(key)) continue;
+      this.object.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.dispose();
+      this.troupes.delete(key);
+    }
+    for (const [key, look] of looks)
+      if (!this.troupes.has(key)) this.troupes.set(key, this.troupe(look()));
+  }
+
+  /**
+   * @param key the person's look, one of those given to `cast`.
    * @param lamp how strongly their own lantern lights them, 0–1.
    */
-  add(key: string, look: () => CrewLook, at: THREE.Matrix4, pose: Pose, lamp = 0): void {
-    let t = this.troupes.get(key);
-    if (!t) this.troupes.set(key, (t = this.troupe(look())));
+  add(key: string, at: THREE.Matrix4, pose: Pose, lamp = 0): void {
+    const t = this.troupes.get(key);
+    if (!t) return;
     const n = t.mesh.count;
     if (n >= ROOM) return;
     t.mesh.setMatrixAt(n, at);
@@ -332,14 +348,14 @@ export class CrewFigures {
 
   end(): void {
     for (const t of this.troupes.values()) {
-      t.mesh.visible = t.mesh.count > 0;
-      if (!t.mesh.visible) continue;
+      showInstances(t.mesh);
+      if (t.mesh.count === 0) continue;
       t.mesh.instanceMatrix.needsUpdate = true;
       for (const a of t.pose) a.needsUpdate = true;
       t.lamp.needsUpdate = true;
     }
     for (const m of [this.lanterns, this.shades]) {
-      m.visible = m.count > 0;
+      showInstances(m);
       m.instanceMatrix.needsUpdate = true;
     }
   }

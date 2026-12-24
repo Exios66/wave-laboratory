@@ -15,7 +15,7 @@ import { LIFE_LOOKS } from '../underwater/lifeModels';
 import { SEABED_LOOKS } from '../underwater/scenery';
 import { BUSH_LOOKS, PALM_LOOKS } from './islands';
 import { SHIP_LOOKS } from './traffic';
-import { modelsOf, packFromScene, SpriteLibrary } from './sprites';
+import { modelsOf, packFromScene, showInstances, SpriteLibrary } from './sprites';
 
 /** The names in a committed pack: a .glb opens with a JSON chunk that lists its meshes. */
 const namesIn = (file: string): Set<string> =>
@@ -39,6 +39,26 @@ function scene(): THREE.Group {
   }
   return root;
 }
+
+describe('showInstances', () => {
+  it('draws an empty mesh once, so that its shape is on the graphics card before it is needed', () => {
+    const m = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.Material(), 4);
+    m.count = 0;
+    showInstances(m);
+    showInstances(m);
+    // Still waiting: the layer may be hidden and not drawn yet.
+    expect(m.visible).toBe(true);
+    (m.onAfterRender as () => void)();
+    showInstances(m);
+    expect(m.visible).toBe(false);
+    m.count = 2;
+    showInstances(m);
+    expect(m.visible).toBe(true);
+    m.count = 0;
+    showInstances(m);
+    expect(m.visible).toBe(false);
+  });
+});
 
 describe('sprite packs', () => {
   it('bakes node transforms and normalized rigs into plain geometry with shared maps', () => {

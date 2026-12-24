@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { ModelInstances, type ModelLibrary, type ModelName } from './models';
-import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
+import { modelsOf, packMaps, showInstances, type SpriteLibrary, type SpritePack } from './sprites';
 import { SURF_MIN_WIDTH_M, surfBand, swashSpeed } from './surf';
 import type { SurfAnchor, SurfSource } from './surfRings';
 import type { SceneryFrame, SceneryLayer } from './types';
@@ -1409,11 +1409,13 @@ gl_Position = projectionMatrix * mvPosition;`,
     }
     this.placeProps();
     for (const m of [...this.palmMeshes, ...this.bushMeshes]) {
-      m.visible = m.count > 0 || !this.pack;
+      showInstances(m);
       m.instanceMatrix.needsUpdate = true;
       m.computeBoundingSphere();
       // Room for the wind's sway.
       if (m.boundingSphere) m.boundingSphere.radius += 3;
+      // An empty mesh has no bounds to be culled by, and has to reach the graphics card.
+      m.frustumCulled = m.count > 0;
     }
     this.lagoonMesh.count = l;
     this.lagoonMesh.instanceMatrix.needsUpdate = true;

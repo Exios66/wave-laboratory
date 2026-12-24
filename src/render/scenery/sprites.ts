@@ -118,6 +118,23 @@ function disposePack(p: SpritePack): void {
   p.normalMap?.dispose();
 }
 
+/** Instanced meshes that have been drawn, and so are on the graphics card. */
+const uploaded = new WeakSet<THREE.InstancedMesh>();
+
+/**
+ * Show a mesh while it has instances. An empty one is shown too until it has been drawn once: that
+ * draws nothing but sends its shape, maps and shader to the graphics card, so the picture does not
+ * catch when the first of its kind turns up later.
+ */
+export function showInstances(mesh: THREE.InstancedMesh): void {
+  mesh.visible = mesh.count > 0 || !uploaded.has(mesh);
+  if (uploaded.has(mesh)) return;
+  mesh.onAfterRender = () => {
+    uploaded.add(mesh);
+    mesh.onAfterRender = () => {};
+  };
+}
+
 /** The pack's models with these names, in order; throws on a name the pack does not hold. */
 export function modelsOf(pack: SpritePack, names: readonly string[]): THREE.BufferGeometry[] {
   return names.map((n) => {

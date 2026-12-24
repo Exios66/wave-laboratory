@@ -37,7 +37,7 @@ import { loftHull } from '../../vessel/mesh';
 import type { WakeSource } from '../scene/wakes';
 import { ISLAND_CLEAR_RADIUS, islandsNear } from './islands';
 import { fitLength, ModelInstances, type ModelLibrary, type ModelName } from './models';
-import { modelsOf, packMaps, type SpriteLibrary } from './sprites';
+import { modelsOf, packMaps, showInstances, type SpriteLibrary } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryTier } from './types';
 import type { SurfAnchor, SurfSource } from './surfRings';
 import { KN, type WildVessel } from './wildlife';
@@ -1324,8 +1324,8 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
       if (this.shipMeshes[k].count > 0) this.shipMeshes[k].instanceMatrix.needsUpdate = true;
     }
     for (const m of this.spriteShips.values()) {
-      m.visible = m.count > 0;
-      if (m.visible) m.instanceMatrix.needsUpdate = true;
+      showInstances(m);
+      if (m.count > 0) m.instanceMatrix.needsUpdate = true;
     }
 
     // With structures off, empty the model markers too (traffic may keep this group shown).

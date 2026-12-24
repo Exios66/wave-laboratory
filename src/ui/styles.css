@@ -1418,13 +1418,14 @@ input[type='range'] {
     margin-left: 0;
     flex: 1 1 320px;
     min-width: 0;
+    gap: 0;
     justify-content: space-between;
     /* Narrower still (a dragged splitter): the row scrolls rather than cutting a label short. */
     overflow-x: auto;
   }
   .tabs [role='tab'] {
     flex: 0 0 auto;
-    padding: 6px 4px;
+    padding: 6px 3px;
     font-size: 13px;
     line-height: 1.2;
   }

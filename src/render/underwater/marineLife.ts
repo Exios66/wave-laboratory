@@ -24,7 +24,13 @@ import {
   type UwUniforms,
 } from './uwMaterials';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from '../scenery/sprites';
+import {
+  modelsOf,
+  packMaps,
+  showInstances,
+  type SpriteLibrary,
+  type SpritePack,
+} from '../scenery/sprites';
 import type { SceneryFrame, SceneryLayer } from '../scenery/types';
 import {
   fishPose,
@@ -526,7 +532,7 @@ export class MarineLifeLayer implements SceneryLayer {
       }
     }
     for (const m of this.meshes) {
-      m.mesh.visible = m.mesh.count > 0;
+      showInstances(m.mesh);
       if (m.mesh.instanceColor) m.mesh.instanceColor.needsUpdate = true;
     }
   }
