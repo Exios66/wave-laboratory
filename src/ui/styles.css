@@ -1875,3 +1875,93 @@ kbd {
   flex: 1 0 160px;
   height: auto;
 }
+
+/* Script tab: the editor beside its results; one above the other where it is narrow. */
+.script {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 180px;
+}
+/* An editor needs more height than a chart: the dock grows while this tab is open. */
+@media (min-width: 901px) {
+  .app:not([data-dock-collapsed='true']):has(#panel-script) {
+    grid-template-rows: var(--header-h) minmax(220px, 1fr) 6px max(var(--dock-h), 40vh);
+  }
+}
+.script__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.script .response__bar .select {
+  max-width: 190px;
+}
+.script__code {
+  flex: 1 1 auto;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font:
+    12.5px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+}
+.script__out {
+  min-height: 0;
+  overflow: auto;
+}
+.script__problem {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.script__log {
+  margin: 8px 0 0;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.script__help {
+  font-size: 13px;
+}
+.script__help summary {
+  cursor: pointer;
+}
+.script__help dl {
+  margin: 8px 0 0;
+}
+.script__help dd {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+}
+.script__chart {
+  height: 190px;
+  margin-top: 8px;
+}
+@container dock (max-width: 640px) {
+  .script {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .script__code {
+    min-height: 200px;
+  }
+}

@@ -20,6 +20,7 @@ import { HidePanelButton } from './Splitters';
 
 /** uPlot and the chart code load on first use, not with the app shell. */
 const Chart = lazy(() => import('./Chart'));
+const Script = lazy(() => import('./Script'));
 
 const TABS: { id: DockTab; label: string; short?: string }[] = [
   { id: 'gauges', label: 'Wave gauges', short: 'Gauges' },
@@ -27,6 +28,7 @@ const TABS: { id: DockTab; label: string; short?: string }[] = [
   { id: 'spectrum', label: 'Spectrum' },
   { id: 'statistics', label: 'Statistics' },
   { id: 'response', label: 'Response' },
+  { id: 'script', label: 'Script' },
 ];
 
 const WINDOW_S = 120;
@@ -122,6 +124,7 @@ export function Dock() {
             {tab === 'spectrum' && <SpectrumChart />}
             {tab === 'statistics' && <Statistics />}
             {tab === 'response' && <Response vessel={vessel} />}
+            {tab === 'script' && <Script />}
           </Suspense>
         </ErrorBoundary>
       </div>

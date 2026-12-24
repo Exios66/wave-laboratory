@@ -22,6 +22,7 @@
     "test:e2e": "playwright test",
     "validate": "vitest run --project validation",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build && node scripts/check-bundle.mjs && node scripts/check-models.mjs",
+    "lab": "node scripts/lab.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs"
   },
   "dependencies": {

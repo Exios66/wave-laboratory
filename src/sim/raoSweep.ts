@@ -1,7 +1,7 @@
 /**
  * Response sweep: how strongly one ship answers waves of each period (her response amplitude
  * operators, RAOs). For every period she runs alone through small regular waves, with no wind,
- * current or coast, until she has settled; heave, pitch and roll are then fitted at the wave's own
+ * current, coast or basin, until she has settled; heave, pitch and roll are then fitted at the wave's own
  * phase at the ship, so neither her speed nor its wobble matters.
  *
  * Results are dimensionless: heave over the wave amplitude a, pitch and roll over the wave slope
@@ -108,6 +108,8 @@ export function raoExperiment(
       { ...ship, x: 0, y: 0, speedKn: sweepSpeedKn(ship), autopilot: true, mooring: undefined },
     ],
     probes: [],
+    events: [],
+    basin: undefined,
   };
 }
 
