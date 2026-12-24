@@ -24,8 +24,10 @@ interface Stats {
 }
 type LabHook = { __waveLab: { stats: () => Stats | null } };
 
-/** The full-tier underwater draw budget (`UNDERWATER_BUDGET.full`). */
-const FULL_BUDGET = 7;
+/** The full-tier underwater draw budget with the sculpted models (`UNDERWATER_SPRITE_BUDGET.full`). */
+const FULL_BUDGET = 26;
+/** The same for the medium tier (`UNDERWATER_SPRITE_BUDGET.mid`). */
+const MID_BUDGET = 11;
 const slow = { timeout: 300_000 };
 
 /** Stats as of at least `renders` fresh renders from now (they only refresh inside render()). */
@@ -170,7 +172,7 @@ test('Ultra → Medium → Ultra under water on a glow night leaves Medium and t
     expect(ultra.underwaterDraws).toBeLessThanOrEqual(FULL_BUDGET);
     await select('medium');
     const medium = await settled(page);
-    expect(medium.underwaterDraws).toBe(base.underwaterDraws);
+    expect(medium.underwaterDraws).toBeLessThanOrEqual(MID_BUDGET);
     expect(medium.reefLife).toBe(0);
     return medium;
   };

@@ -27,3 +27,4 @@ code in `scripts/sprites/` and written by `scripts/build-sprites.mjs`. They use 
 | `crew.glb`   | Ships' crews: outfits, faces, hair, beards, hats and what they carry      |
 | `reef.glb`   | Reef fish, shoaling fish, tuna, barracuda, sharks, rays and jellyfish     |
 | `seabed.glb` | Rocks, corals, sponges, kelp, seagrass, sea-floor animals and two wrecks  |
+| `shore.glb`  | Palms, bushes and the ships that pass in the distance                     |

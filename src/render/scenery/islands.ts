@@ -20,6 +20,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { ModelInstances, type ModelLibrary, type ModelName } from './models';
+import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
 import { SURF_MIN_WIDTH_M, surfBand, swashSpeed } from './surf';
 import type { SurfAnchor, SurfSource } from './surfRings';
 import type { SceneryFrame, SceneryLayer } from './types';
@@ -359,6 +360,8 @@ interface IslandBuild {
   maxH: number;
   /** Palm placements, island-local: x, ground y, z, yaw, scale. */
   palms: number[];
+  /** Bush placements, island-local: x, ground y, z, yaw, size, look (0–1). */
+  bushes: number[];
   /** Lighthouse lamp, island-local, or null. */
   lamp: THREE.Vector3 | null;
   /** Rocks standing in the sea, island-local: x, z, radius [m] (the surf breaks around them). */
@@ -371,13 +374,15 @@ function uniform(k: number): { sx: number; sy: number; sz: number } {
 
 /**
  * Build one island's merged mesh. With `props`, boulders are not baked into the
- * mesh but listed there for the instanced scenery models, and shore rocks are added;
+ * mesh but listed there for the instanced scenery models, and shore rocks are added; with
+ * `bakeBushes` off the bushes are only listed, for the sprite pack's models;
  * the rest of the island (and its random layout) is the same either way.
  */
 function buildIsland(
   b: MeshBuilder,
   spec: IslandSpec,
   props: IslandProp[] | null = null,
+  bakeBushes = true,
 ): IslandBuild & { shape: IslandShape } {
   const T = TEMPLATES();
   const rnd = mulberry32(spec.seed ^ ISLAND_SHAPE_SALT);
@@ -583,8 +588,9 @@ function buildIsland(
   }
 
   // Bushes with tiny flowers on the grass.
-  const bushes = Math.floor((sh.r0 / 10) * (0.5 + rnd()));
-  for (let i = 0; i < bushes; i++) {
+  const bushes: number[] = [];
+  const bushCount = Math.floor((sh.r0 / 10) * (0.5 + rnd()));
+  for (let i = 0; i < bushCount; i++) {
     const theta = rnd() * Math.PI * 2;
     const s = sh.sb * (0.15 + 0.8 * rnd());
     const [x, z] = polar(sh, s, theta);
@@ -592,18 +598,21 @@ function buildIsland(
     if (!clear(spots, x, z, size)) continue;
     const g = heightAt(sh, x, z);
     const c = rnd() < 0.5 ? C.bush : C.bushLight;
-    b.add(
-      T.blob,
-      trs(x, g + size * 0.45, z, rnd(), rnd() * 3, 0, size, size * 0.8, size),
-      shade(c, 0.08),
-    );
+    const tilt = rnd();
+    const yaw = rnd() * 3;
+    const tint = shade(c, 0.08);
+    if (bakeBushes) {
+      b.add(T.blob, trs(x, g + size * 0.45, z, tilt, yaw, 0, size, size * 0.8, size), tint);
+    }
+    bushes.push(x, g, z, yaw * 2, size, tilt);
     const fc = [C.flowerPink, C.flowerYellow, C.flowerWhite][Math.floor(rnd() * 3)]!;
     const flowers = 2 + Math.floor(rnd() * 3);
     for (let f = 0; f < flowers; f++) {
       const a = rnd() * Math.PI * 2;
       const fx = x + Math.cos(a) * size * 0.75;
       const fz = z + Math.sin(a) * size * 0.75;
-      b.add(T.rock, trs(fx, g + size * (0.55 + 0.35 * rnd()), fz, 0, a, 0, 0.22, 0.22, 0.22), fc);
+      const fy = g + size * (0.55 + 0.35 * rnd());
+      if (bakeBushes) b.add(T.rock, trs(fx, fy, fz, 0, a, 0, 0.22, 0.22, 0.22), fc);
     }
   }
 
@@ -628,7 +637,7 @@ function buildIsland(
   }
 
   if (props) addShoreModels(sh, spec, props);
-  return { maxH, palms, lamp, surf, shape: sh };
+  return { maxH, palms, bushes, lamp, surf, shape: sh };
 }
 
 /**
@@ -739,6 +748,20 @@ function buildPalmGeometry(): THREE.BufferGeometry {
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
+}
+
+/** Palms and bushes of the shore sprite pack. */
+export const PALM_LOOKS = ['palm-coconut', 'palm-queen', 'palm-fan'] as const;
+export const BUSH_LOOKS = ['bush-green', 'bush-hibiscus', 'bush-allamanda', 'bush-agave'] as const;
+/** Most bushes of one look per island on average (instance capacity). */
+const MAX_BUSHES = 24;
+/** Plants farther than this [m] use the pack's half-detail models. */
+const PLANT_LOD_RANGE = 220;
+
+/** A number in 0–1 for plant `i` of an island, apart from the stream that places it. */
+function plantRoll(seed: number, i: number): number {
+  const s = Math.sin((seed % 9973) * 12.9898 + i * 78.233) * 43758.5453;
+  return s - Math.floor(s);
 }
 
 const PALM_HEIGHT = 7.5;
@@ -889,6 +912,7 @@ interface Slot {
   vCap: number;
   iCap: number;
   palms: number[];
+  bushes: number[];
   shape: IslandShape | null;
   lamp: THREE.Vector3 | null;
   halo: THREE.Sprite | null;
@@ -918,7 +942,14 @@ export class IslandLayer implements SceneryLayer, SurfSource {
   };
   private readonly palmGeometry: THREE.BufferGeometry;
   private readonly palmMaterial: THREE.MeshStandardMaterial;
-  private readonly palmMesh: THREE.InstancedMesh;
+  /** One simple palm until the shore sprite pack has loaded, then one mesh per `PALM_LOOKS`. */
+  private palmMeshes: THREE.InstancedMesh[];
+  private bushMeshes: THREE.InstancedMesh[] = [];
+  private bushMaterial: THREE.MeshStandardMaterial | null = null;
+  private sprites: SpriteLibrary | null = null;
+  private pack: SpritePack | null = null;
+  /** Camera position the detail levels were last chosen from (Three.js axes). */
+  private readonly lodAt = new THREE.Vector2(Number.NaN, Number.NaN);
 
   private readonly lagoonGeometry: THREE.BufferGeometry;
   private readonly lagoonMaterial: THREE.ShaderMaterial;
@@ -1015,14 +1046,9 @@ gl_Position = projectionMatrix * mvPosition;`,
         );
     };
     this.palmMaterial.customProgramCacheKey = () => 'wave-lab-island-palm';
-    this.palmMesh = new THREE.InstancedMesh(
-      this.palmGeometry,
-      this.palmMaterial,
-      POOL_SIZE * MAX_PALMS,
-    );
-    this.palmMesh.name = 'island-palms';
-    this.palmMesh.count = 0;
-    this.object.add(this.palmMesh);
+    this.palmMeshes = [
+      this.addInstanced(this.palmGeometry, this.palmMaterial, POOL_SIZE * MAX_PALMS, 'palms'),
+    ];
 
     this.lagoonGeometry = buildLagoonGeometry();
     const lagoonCount = POOL_SIZE;
@@ -1074,6 +1100,55 @@ gl_Position = projectionMatrix * mvPosition;`,
 
   setEnabled(enabled: boolean): void {
     this.object.visible = enabled;
+  }
+
+  private addInstanced(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    max: number,
+    name: string,
+  ): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geometry, material, max);
+    mesh.name = `island-${name}`;
+    mesh.count = 0;
+    this.object.add(mesh);
+    return mesh;
+  }
+
+  /** Take palms and bushes from here once their pack has loaded. */
+  setSprites(sprites: SpriteLibrary): void {
+    this.sprites = sprites;
+  }
+
+  /** Swap the simple palm and the baked bushes for the pack's models once it is here. */
+  private adoptSprites(): void {
+    const pack = this.pack ? null : this.sprites?.get('shore');
+    if (!pack) return;
+    const both = (names: readonly string[]) => [...names, ...names.map((n) => `${n}-far`)];
+    const palms = both(PALM_LOOKS);
+    const bushes = both(BUSH_LOOKS);
+    const palmShapes = modelsOf(pack, palms);
+    const bushShapes = modelsOf(pack, bushes);
+    this.pack = pack;
+    for (const m of this.palmMeshes) {
+      this.object.remove(m);
+      m.dispose();
+    }
+    Object.assign(this.palmMaterial, packMaps(pack), { vertexColors: false, flatShading: false });
+    this.palmMaterial.needsUpdate = true;
+    this.palmMeshes = palms.map((n, i) =>
+      this.addInstanced(palmShapes[i]!, this.palmMaterial, POOL_SIZE * MAX_PALMS, n),
+    );
+    this.bushMaterial = new THREE.MeshStandardMaterial({
+      ...packMaps(pack),
+      roughness: 0.85,
+      side: THREE.DoubleSide,
+    });
+    this.bushMeshes = bushes.map((n, i) =>
+      this.addInstanced(bushShapes[i]!, this.bushMaterial!, POOL_SIZE * MAX_BUSHES, n),
+    );
+    for (const slot of this.active.values()) this.assign(slot, slot.spec!);
+    this.rebuildInstances();
   }
 
   /** Use scenery models where the tier allows (see scenery/models.ts). */
@@ -1140,6 +1215,12 @@ gl_Position = projectionMatrix * mvPosition;`,
       this.refresh(wx, wy);
     }
     this.updateModelMode(frame);
+    this.adoptSprites();
+    // The models' detail follows the camera (NaN-safe).
+    if (this.pack && !(Math.hypot(cam.x - this.lodAt.x, cam.z - this.lodAt.y) < 60)) {
+      this.lodAt.set(cam.x, cam.z);
+      this.rebuildInstances();
+    }
 
     const night = THREE.MathUtils.smoothstep(1 - frame.daylight, 0.35, 0.85);
     this.glow.value = 0.12 + 2.6 * night;
@@ -1208,6 +1289,7 @@ gl_Position = projectionMatrix * mvPosition;`,
       vCap: 0,
       iCap: 0,
       palms: [],
+      bushes: [],
       shape: null,
       lamp: null,
       halo: null,
@@ -1221,7 +1303,7 @@ gl_Position = projectionMatrix * mvPosition;`,
   private assign(slot: Slot, spec: IslandSpec): void {
     const b = this.builder;
     const props: IslandProp[] | null = this.modelMode ? [] : null;
-    const built = buildIsland(b, spec, props);
+    const built = buildIsland(b, spec, props, !this.pack);
     slot.props = props ?? [];
     const nV = b.vertexCount;
     const nI = b.idx.length;
@@ -1260,6 +1342,7 @@ gl_Position = projectionMatrix * mvPosition;`,
     slot.spec = spec;
     slot.shape = built.shape;
     slot.palms = built.palms;
+    slot.bushes = built.bushes;
     slot.lamp = built.lamp;
     slot.surf = built.surf;
     slot.mesh.position.set(spec.x, 0, -spec.y);
@@ -1280,7 +1363,13 @@ gl_Position = projectionMatrix * mvPosition;`,
   }
 
   private rebuildInstances(): void {
-    let p = 0;
+    for (const m of [...this.palmMeshes, ...this.bushMeshes]) m.count = 0;
+    /** Add an instance at `tmpM` to a look's near or far mesh. */
+    const put = (list: THREE.InstancedMesh[], look: number, x: number, z: number) => {
+      const near = Math.hypot(x - this.lodAt.x, z - this.lodAt.y) < PLANT_LOD_RANGE;
+      const mesh = list[this.pack ? (near ? look : look + list.length / 2) : 0]!;
+      if (mesh.count < mesh.instanceMatrix.count) mesh.setMatrixAt(mesh.count++, tmpM);
+    };
     let l = 0;
     const shape = this.lagoonShape.array as Float32Array;
     const shape2 = this.lagoonShape2.array as Float32Array;
@@ -1297,7 +1386,20 @@ gl_Position = projectionMatrix * mvPosition;`,
           tmpQ,
           tmpS.set(s, s, s),
         );
-        this.palmMesh.setMatrixAt(p++, tmpM);
+        // Coconut palms mostly, with the other two among them.
+        const pick = plantRoll(spec.seed, i);
+        put(this.palmMeshes, pick < 0.6 ? 0 : pick < 0.82 ? 1 : 2, tmpP.x, tmpP.z);
+      }
+      for (let i = 0; this.pack && i < slot.bushes.length; i += 6) {
+        const s = slot.bushes[i + 4]! * 0.95;
+        tmpQ.setFromAxisAngle(tmpV.set(0, 1, 0), slot.bushes[i + 3]!);
+        tmpM.compose(
+          tmpP.set(cx + slot.bushes[i]!, slot.bushes[i + 1]! - 0.05, cz + slot.bushes[i + 2]!),
+          tmpQ,
+          tmpS.set(s, s, s),
+        );
+        const look = Math.min(BUSH_LOOKS.length - 1, Math.floor(slot.bushes[i + 5]! * 4));
+        put(this.bushMeshes, look, tmpP.x, tmpP.z);
       }
       tmpM.compose(tmpP.set(cx, 0, cz), tmpQ.identity(), tmpS.set(sh.r0, 1, sh.r0));
       this.lagoonMesh.setMatrixAt(l, tmpM);
@@ -1305,8 +1407,6 @@ gl_Position = projectionMatrix * mvPosition;`,
       shape2.set([sh.a[2], sh.p[2], (spec.seed % 1000) / 1000, 0], l * 4);
       l++;
     }
-    this.palmMesh.count = p;
-    this.palmMesh.instanceMatrix.needsUpdate = true;
     const counts = new Map<IslandModel, number>();
     for (const slot of this.modelMode ? this.active.values() : []) {
       const cx = slot.spec!.x;
@@ -1326,8 +1426,13 @@ gl_Position = projectionMatrix * mvPosition;`,
       }
     }
     for (const [name, inst] of this.modelInstances) inst.commit(counts.get(name) ?? 0);
-    this.palmMesh.computeBoundingSphere();
-    if (this.palmMesh.boundingSphere) this.palmMesh.boundingSphere.radius += 3;
+    for (const m of [...this.palmMeshes, ...this.bushMeshes]) {
+      m.visible = m.count > 0 || !this.pack;
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+      // Room for the wind's sway.
+      if (m.boundingSphere) m.boundingSphere.radius += 3;
+    }
     this.lagoonMesh.count = l;
     this.lagoonMesh.instanceMatrix.needsUpdate = true;
     this.lagoonShape.needsUpdate = true;
@@ -1359,8 +1464,11 @@ gl_Position = projectionMatrix * mvPosition;`,
     this.landMaterial.dispose();
     this.palmGeometry.dispose();
     this.palmMaterial.dispose();
-    this.palmMesh.dispose();
-    this.object.remove(this.palmMesh);
+    for (const m of [...this.palmMeshes, ...this.bushMeshes]) {
+      m.dispose();
+      this.object.remove(m);
+    }
+    this.bushMaterial?.dispose();
     this.lagoonGeometry.dispose();
     this.lagoonMaterial.dispose();
     this.lagoonMesh.dispose();

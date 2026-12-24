@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  BUSH_LOOKS,
+  PALM_LOOKS,
   ISLAND_CELL,
   ISLAND_CLEAR_RADIUS,
   ISLAND_FOOTPRINT,
@@ -18,6 +20,7 @@ import {
 import { ModelLibrary } from './models';
 import { surfBand, swashSpeed } from './surf';
 import type { SurfAnchor } from './surfRings';
+import type { SpriteLibrary } from './sprites';
 import type { SceneryFrame } from './types';
 
 function scan(range: number, keys = true): IslandSpec[] {
@@ -190,6 +193,63 @@ describe('IslandLayer', () => {
     layer.update(frame(camera));
     expect(layer.visibleIslands).toEqual([]);
     layer.dispose();
+  });
+});
+
+describe('island plants from the sprite pack', () => {
+  const names = [...PALM_LOOKS, ...BUSH_LOOKS];
+  const pack = {
+    models: new Map(
+      names.flatMap((n) => [n, `${n}-far`]).map((n) => [n, new THREE.BoxGeometry()] as const),
+    ),
+    map: new THREE.Texture(),
+    normalMap: null,
+  };
+
+  it('swaps in the palms and bushes, near and far, without moving a palm', () => {
+    let ready = false;
+    const layer = new IslandLayer();
+    layer.setSprites({ get: () => (ready ? pack : null) } as unknown as SpriteLibrary);
+    const camera = new THREE.PerspectiveCamera();
+    const spec = islandsNear(-3_100, 900, ISLAND_VIEW_RANGE).find((s) => s.palms > 6)!;
+    camera.position.set(spec.x, 20, -spec.y);
+    const palmsAt = (match: RegExp) => {
+      const m = new THREE.Matrix4();
+      const out: string[] = [];
+      for (const o of layer.object.children as THREE.InstancedMesh[])
+        if (o.isInstancedMesh && match.test(o.name))
+          for (let i = 0; i < o.count; i++) {
+            o.getMatrixAt(i, m);
+            out.push([12, 13, 14].map((k) => m.elements[k]!.toFixed(2)).join());
+          }
+      return out.sort();
+    };
+    layer.update(frame(camera));
+    const before = palmsAt(/^island-palms$/);
+    const baked = () =>
+      layer.object.children
+        .filter((o) => o.name === 'island' && o.visible)
+        .reduce((n, o) => n + (o as THREE.Mesh).geometry.drawRange.count, 0);
+    const land = baked();
+    expect(before.length).toBeGreaterThan(6);
+
+    ready = true;
+    layer.update(frame(camera));
+    expect(palmsAt(/^island-palm-/)).toEqual(before);
+    expect(palmsAt(/^island-palm-.*[^r]$/).length).toBeGreaterThan(0);
+    expect(palmsAt(/^island-palm-.*-far$/).length).toBeGreaterThan(0);
+    // The bushes leave the island's own mesh for the instanced ones.
+    expect(palmsAt(/^island-bush-/).length).toBeGreaterThan(0);
+    expect(baked()).toBeLessThan(land);
+
+    // A palm changes to its near model as the camera comes to another island.
+    const other = layer.visibleIslands.find((s) => s.key !== spec.key && s.palms > 6)!;
+    camera.position.set(other.x, 20, -other.y);
+    layer.update(frame(camera));
+    const near = palmsAt(/^island-palm-(coconut|queen|fan)$/).map((p) => p.split(',').map(Number));
+    expect(near.some((p) => Math.hypot(p[0]! - other.x, p[2]! + other.y) < 200)).toBe(true);
+    layer.dispose();
+    expect(layer.object.children).toHaveLength(0);
   });
 });
 

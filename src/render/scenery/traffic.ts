@@ -37,6 +37,7 @@ import { loftHull } from '../../vessel/mesh';
 import type { WakeSource } from '../scene/wakes';
 import { ISLAND_CLEAR_RADIUS, islandsNear } from './islands';
 import { fitLength, ModelInstances, type ModelLibrary, type ModelName } from './models';
+import { modelsOf, packMaps, type SpriteLibrary } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryTier } from './types';
 import type { SurfAnchor, SurfSource } from './surfRings';
 import { KN, type WildVessel } from './wildlife';
@@ -972,6 +973,29 @@ function lightSpriteTexture(): THREE.DataTexture {
   return tex;
 }
 
+/** Models of the shore sprite pack each kind of ship may be. The pirate has its own (tall ship). */
+export const SHIP_LOOKS: Record<TrafficKind, readonly string[]> = {
+  trawler: ['ship-trawler-blue', 'ship-trawler-red', 'ship-trawler-green'],
+  cargo: ['ship-container', 'ship-bulker'],
+  patrol: ['ship-patrol', 'ship-cutter'],
+  liner: ['ship-liner'],
+  tanker: ['ship-tanker'],
+  carrier: ['ship-carrier'],
+  pirate: [],
+};
+/** Ships farther than this many of their own lengths are drawn with the half-detail model. */
+const SHIP_FAR_LENGTHS = 9;
+
+/** The model for a ship: always the same one for the same id. Escorts of a carrier are grey. */
+export function shipLook(id: string, kind: TrafficKind): string | null {
+  const looks = SHIP_LOOKS[kind];
+  if (looks.length === 0) return null;
+  if (id.startsWith('escort:')) return looks[0]!;
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return looks[((h ^ (h >>> 15)) >>> 0) % looks.length]!;
+}
+
 export class TrafficLayer implements SceneryLayer, SurfSource {
   readonly object = new THREE.Group();
   private trafficEnabled = true;
@@ -989,6 +1013,10 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
   /** Sea buoys and the pirate drawn from CC0 models once loaded (see scenery/models.ts). */
   private library: ModelLibrary | null = null;
   private readonly markerModels = new Map<MarkerModel, ModelInstances>();
+  /** Sculpted ships by model name (`-far` for the half-detail ones), once their pack is here. */
+  private sprites: SpriteLibrary | null = null;
+  private readonly spriteShips = new Map<string, THREE.InstancedMesh>();
+  private spriteMaterial: THREE.MeshStandardMaterial | null = null;
   /** The buoys drawn this frame, as surf anchors (Three.js axes). */
   private readonly buoyAnchors: SurfAnchor[] = [];
   private tallShip: { inst: ModelInstances; scale: number } | null = null;
@@ -1050,6 +1078,43 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
   /** Use scenery models where the tier allows. */
   setModels(library: ModelLibrary | null): void {
     this.library = library;
+  }
+
+  /** Take the ships from here once their pack has loaded; until then they are simple hulls. */
+  setSprites(sprites: SpriteLibrary): void {
+    this.sprites = sprites;
+  }
+
+  private adoptSprites(): void {
+    const pack = this.spriteMaterial ? null : this.sprites?.get('shore');
+    if (!pack) return;
+    const names = Object.values(SHIP_LOOKS)
+      .flat()
+      .flatMap((n) => [n, `${n}-far`]);
+    const shapes = modelsOf(pack, names);
+    this.spriteMaterial = new THREE.MeshStandardMaterial({
+      ...packMaps(pack),
+      roughness: 0.6,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+    names.forEach((n, i) => {
+      const m = new THREE.InstancedMesh(shapes[i]!, this.spriteMaterial!, 14);
+      m.name = `traffic-${n}`;
+      m.frustumCulled = false;
+      m.count = 0;
+      m.visible = false;
+      this.spriteShips.set(n, m);
+      this.object.add(m);
+    });
+  }
+
+  /** The mesh for a ship: its sculpted model at the right detail, or the simple hull. */
+  private shipMesh(s: TrafficShipPose, camX: number, camY: number): THREE.InstancedMesh {
+    const look = this.spriteMaterial ? shipLook(s.id, s.kind) : null;
+    if (!look) return this.shipMeshes[s.kind];
+    const far = Math.hypot(s.x - camX, s.y - camY) > SHIP_FAR_LENGTHS * s.length + 120;
+    return this.spriteShips.get(far ? `${look}-far` : look)!;
   }
 
   /**
@@ -1160,7 +1225,9 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
     const camX = frame.camera.position.x;
     const camY = -frame.camera.position.z;
 
+    this.adoptSprites();
     for (const k of TRAFFIC_KINDS) this.shipMeshes[k].count = 0;
+    for (const m of this.spriteShips.values()) m.count = 0;
     for (const k of STRUCTURE_KINDS) this.structMeshes[k].count = 0;
 
     const poses = this.trafficEnabled
@@ -1209,7 +1276,7 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
     const tallShip = poses.some((s) => s.kind === 'pirate') ? this.tallShipInstances(tier) : null;
     let tallShips = 0;
     for (const s of poses) {
-      const mesh = this.shipMeshes[s.kind];
+      const mesh = this.shipMesh(s, camX, camY);
       const idx = mesh.count;
       if (idx >= 14) continue;
       this.tmpP.set(s.x, s.heave, -s.y);
@@ -1255,6 +1322,10 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
     this.tallShip?.inst.commit(tallShips);
     for (const k of TRAFFIC_KINDS) {
       if (this.shipMeshes[k].count > 0) this.shipMeshes[k].instanceMatrix.needsUpdate = true;
+    }
+    for (const m of this.spriteShips.values()) {
+      m.visible = m.count > 0;
+      if (m.visible) m.instanceMatrix.needsUpdate = true;
     }
 
     // With structures off, empty the model markers too (traffic may keep this group shown).
@@ -1329,6 +1400,10 @@ export class TrafficLayer implements SceneryLayer, SurfSource {
       this.structMeshes[k].geometry.dispose();
       this.structMeshes[k].dispose();
     }
+    // The sculpted ships' geometries belong to the sprite library.
+    for (const m of this.spriteShips.values()) m.dispose();
+    this.spriteShips.clear();
+    this.spriteMaterial?.dispose();
     for (const inst of this.markerModels.values()) inst.dispose();
     this.markerModels.clear();
     this.tallShip?.inst.dispose();

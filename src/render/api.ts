@@ -123,7 +123,7 @@ export interface RendererStats {
   seabedLife: number;
   /** Of `seabedLife`, the reef's fans, sponges, corals and rock (High and Ultra). */
   reefLife: number;
-  /** Draw calls the underwater scenery makes (at most `UNDERWATER_BUDGET` for its tier). */
+  /** Draw calls the underwater scenery makes (at most `UNDERWATER_SPRITE_BUDGET` for its tier). */
   underwaterDraws: number;
   /** Shader programs compiled and alive (three's `renderer.info.programs`). */
   programs: number;

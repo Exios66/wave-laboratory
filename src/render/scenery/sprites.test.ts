@@ -4,6 +4,7 @@ import birdsFile from '../../../public/models/birds.glb?raw';
 import crewFile from '../../../public/models/crew.glb?raw';
 import reefFile from '../../../public/models/reef.glb?raw';
 import seabedFile from '../../../public/models/seabed.glb?raw';
+import shoreFile from '../../../public/models/shore.glb?raw';
 import seaFile from '../../../public/models/sea.glb?raw';
 import { crewLook } from './crewLooks';
 import { LOOKS } from './wildlife';
@@ -12,6 +13,8 @@ import { CAPTAIN_VARIANTS, OUTFITS, SAILOR_VARIANTS } from './sailors';
 import { MARINE_LOOKS } from '../underwater/marineLifeModel';
 import { LIFE_LOOKS } from '../underwater/lifeModels';
 import { SEABED_LOOKS } from '../underwater/scenery';
+import { BUSH_LOOKS, PALM_LOOKS } from './islands';
+import { SHIP_LOOKS } from './traffic';
 import { modelsOf, packFromScene, SpriteLibrary } from './sprites';
 
 /** The names in a committed pack: a .glb opens with a JSON chunk that lists its meshes. */
@@ -94,6 +97,9 @@ describe('sprite packs', () => {
     const life = Object.values(LIFE_LOOKS).flat();
     for (const n of [...life.map((l) => l.model), ...Object.values(SEABED_LOOKS).flat()])
       for (const name of [n, `${n}-far`]) expect(seabed).toContain(name);
+    const shore = namesIn(shoreFile);
+    for (const n of [...PALM_LOOKS, ...BUSH_LOOKS, ...Object.values(SHIP_LOOKS).flat()])
+      for (const name of [n, `${n}-far`]) expect(shore).toContain(name);
     const birds = namesIn(birdsFile);
     for (const slot of createBirdSlots(20260)) expect(birds).toContain(birdLook(slot).model);
   });
