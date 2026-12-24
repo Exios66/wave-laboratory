@@ -1,11 +1,12 @@
 /**
  * Little sailors walking the decks.
  *
- * Purely decorative: crew members are pixel-art billboards drawn into one procedurally painted
- * sprite sheet and rendered as a single instanced mesh (one draw call, one material, one
- * texture). They stand on the hull's deck (found from the render hull's up-facing triangles),
- * keep clear of the superstructure, stroll short patrols, look out and wave. In heavy weather
- * they brace and hold on; at night one of each crew carries a lantern.
+ * Purely decorative: crew members are sculpted figures from the crew sprite pack
+ * (`crewFigures.ts`, dressed by `crewLooks.ts`). They stand on the hull's deck (found from the
+ * render hull's up-facing triangles), keep clear of the superstructure, stroll short patrols,
+ * look out and wave. In heavy weather they brace and hold on; at night one of each crew carries a
+ * lantern. Until the pack has loaded, or if it cannot, they are pixel-art billboards from one
+ * procedurally painted sprite sheet, drawn as a single instanced mesh.
  *
  * The placement maths (deck surface, crew size, spots and patrols) is pure and exported so it
  * can be unit-tested in node without WebGL; the sprite sheet canvas is created lazily.
@@ -15,18 +16,33 @@ import { mulberry32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
 import type { VesselType } from '../../schema/experiment';
 import type { VesselDefinition, VisualBox } from '../../vessel/api';
+import {
+  braced,
+  CrewFigures,
+  hipDrop,
+  JOINTS,
+  leftGrip,
+  standing,
+  STRIDE,
+  walking,
+} from './crewFigures';
+import type { Pose as FigurePose } from './crewFigures';
+import { crewLook } from './crewLooks';
+import type { SpriteLibrary } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
 // ============================================================================ placement maths
 
-/** Height of a person [m] and the readability upscale applied to the sprites. */
 /** Sailors closer than this to the camera are not drawn [m]. */
 const NEAR_CULL = 6;
 /** …and from a bridge camera, where a sailor a few metres ahead filled a third of the view. */
 const BRIDGE_CULL = 16;
 
+/** Height of a person [m] and the readability upscale applied to the billboards. */
 export const SAILOR_HEIGHT = 1.8;
 export const SAILOR_UPSCALE = 1.3;
+/** The sculpted figures read well with less. */
+const FIGURE_UPSCALE = 1.12;
 /** Clearance kept from the deck edge and from superstructure [m]. */
 export const SAILOR_MARGIN = 0.35;
 /** Free height a box must leave above the deck to be walked under [m]. */
@@ -1398,6 +1414,13 @@ interface Sailor {
   anim: number;
   flip: boolean;
   lantern: boolean;
+  /** Which of several gestures this spell of standing about uses. */
+  gesture: number;
+  /** Walking cycle [rad] and the way the figure faces about the body's up axis [rad]. */
+  gait: number;
+  yaw: number;
+  /** The figure's joints, easing toward what it is doing. */
+  pose: FigurePose;
 }
 
 interface CrewVessel {
@@ -1406,6 +1429,77 @@ interface CrewVessel {
 }
 
 const WALK_SPEED = 1.1; // [m/s]
+
+/** What a sailor's joints should be doing now. */
+function poseOf(s: Sailor, carrying: boolean): FigurePose {
+  const t = s.anim;
+  const breath = 0.02 * Math.sin(1.7 * t);
+  let p: FigurePose;
+  switch (s.mode) {
+    case Mode.Walk:
+      p = walking(s.gait);
+      break;
+    case Mode.Wave: {
+      const beat = Math.sin(9 * t);
+      p = standing(
+        s.gesture % 3 === 0
+          ? // Both arms, to be seen from far off.
+            {
+              armRSpread: 2.5 + 0.3 * beat,
+              armLSpread: 2.5 - 0.3 * beat,
+              armRElbow: 0.3,
+              armLElbow: 0.3,
+            }
+          : { armRSwing: 0.35, armRSpread: 2.35 + 0.28 * beat, armRElbow: 0.55 },
+      );
+      p.headPitch = 0.1;
+      break;
+    }
+    case Mode.Look: {
+      const scan = 0.55 * Math.sin(0.7 * t);
+      p =
+        s.gesture % 3 === 0
+          ? standing({ armRSwing: 1.45, armRSpread: 0.15, armRElbow: 0.08 }) // pointing
+          : standing({ armRSwing: 1.5, armRSpread: -0.3, armRElbow: 2.05 }); // shading the eyes
+      p.headYaw = scan;
+      break;
+    }
+    case Mode.Brace:
+      p = braced(Math.sin(1.7 * t));
+      break;
+    default:
+      switch (s.gesture % 5) {
+        case 0: // hands behind the back
+          p = standing({
+            armRSwing: -0.42,
+            armLSwing: -0.42,
+            armRSpread: -0.02,
+            armLSpread: -0.02,
+            armRElbow: 0.35,
+            armLElbow: 0.35,
+          });
+          break;
+        case 1: // weight on one leg
+          p = standing({ legRSwing: 0.16, legRKnee: 0.22, armRSwing: 0.12, armRElbow: 0.5 });
+          break;
+        case 2: // hands together in front
+          p = standing({ armRSwing: 0.3, armLSwing: 0.3, armRElbow: 1.25, armLElbow: 1.25 });
+          break;
+        default:
+          p = standing();
+      }
+      p.headYaw = 0.45 * Math.sin(0.5 * t + s.gesture);
+      p.headPitch = 0.05 * Math.sin(0.8 * t);
+  }
+  p.armRSpread += breath;
+  p.armLSpread += breath;
+  if (carrying) {
+    p.armLSwing = s.mode === Mode.Walk ? 0.2 + 0.25 * p.armLSwing : 0.35;
+    p.armLSpread = 0.16;
+    p.armLElbow = 0.35;
+  }
+  return p;
+}
 
 export class SailorLayer implements SceneryLayer {
   readonly object = new THREE.Group();
@@ -1418,6 +1512,8 @@ export class SailorLayer implements SceneryLayer {
   private mesh: THREE.InstancedMesh | null = null;
   private spriteAttr: THREE.InstancedBufferAttribute | null = null;
   private readonly glows: THREE.Sprite[] = [];
+  private sprites: SpriteLibrary | null = null;
+  private figures: CrewFigures | null = null;
   private vessels: CrewVessel[] = [];
   private sailors: Sailor[] = [];
   /** Per vessel, per frame: hidden (capsized / far away). */
@@ -1431,9 +1527,16 @@ export class SailorLayer implements SceneryLayer {
   private readonly feet = new THREE.Vector3();
   private readonly toCam = new THREE.Vector3();
   private readonly tint = new THREE.Color();
+  private readonly spin = new THREE.Matrix4();
+  private readonly grip = new THREE.Vector3();
 
   constructor() {
     this.object.name = 'sailors';
+  }
+
+  /** Take the figures from here once their pack has loaded. */
+  setSprites(sprites: SpriteLibrary): void {
+    this.sprites = sprites;
   }
 
   setVessels(vessels: readonly SceneryVessel[]): void {
@@ -1461,6 +1564,10 @@ export class SailorLayer implements SceneryLayer {
           anim: Math.random() * 10,
           flip: Math.random() < 0.5,
           lantern: k === (lanternIndex >= 0 ? lanternIndex : 0),
+          gesture: Math.floor(Math.random() * 60),
+          gait: 0,
+          yaw: Math.random() * 2 * Math.PI,
+          pose: standing(),
         });
       });
     });
@@ -1479,6 +1586,14 @@ export class SailorLayer implements SceneryLayer {
     const mesh = this.mesh;
     const attr = this.spriteAttr;
     if (!this.enabled || !mesh || !attr || !this.material) return;
+    if (!this.figures && this.sailors.length > 0) {
+      const pack = this.sprites?.get('crew');
+      if (pack) {
+        this.figures = new CrewFigures(pack);
+        this.object.add(this.figures.object);
+      }
+    }
+    const figures = this.figures;
     const dt = frame.dt;
     const calm = frame.calm;
     const storm = 1 - calm;
@@ -1519,6 +1634,7 @@ export class SailorLayer implements SceneryLayer {
     const arr = attr.array as Float32Array;
     let n = 0;
     let glows = 0;
+    figures?.begin(frame.daylight, night);
     for (const sailor of this.sailors) {
       this.step(sailor, dt, calm, storm, night);
       if (this.hidden[sailor.vessel]) continue;
@@ -1543,6 +1659,19 @@ export class SailorLayer implements SceneryLayer {
       const cy = w[13]! - cam.position.y;
       const cz = w[14]! - cam.position.z;
       if (cx * cx + cy * cy + cz * cz < cull * cull) continue;
+      if (figures) {
+        this.local.setPosition(px, py + 0.02, pz);
+        figures.addShade(this.world.multiplyMatrices(group.matrixWorld, this.local));
+        const glow = this.drawFigure(figures, sailor, group, frame, night, sc);
+        if (glow && glows < this.glows.length) {
+          const g = this.glows[glows++]!;
+          this.toCam.copy(cam.position).sub(this.feet).normalize();
+          g.position.copy(this.feet).addScaledVector(this.toCam, 0.35);
+          g.scale.setScalar(2 * sc);
+          g.visible = true;
+        }
+        continue;
+      }
       mesh.setMatrixAt(n, this.world);
       const lit = sailor.lantern ? night * 0.75 : 0;
       const [col, row] = sheetCell(
@@ -1574,6 +1703,7 @@ export class SailorLayer implements SceneryLayer {
         glow.visible = true;
       }
     }
+    figures?.end();
     mesh.count = n;
     mesh.instanceMatrix.needsUpdate = true;
     attr.needsUpdate = true;
@@ -1582,6 +1712,8 @@ export class SailorLayer implements SceneryLayer {
   }
 
   dispose(): void {
+    this.figures?.dispose();
+    this.figures = null;
     if (this.mesh) {
       this.object.remove(this.mesh);
       this.mesh.geometry.dispose();
@@ -1603,6 +1735,65 @@ export class SailorLayer implements SceneryLayer {
     this.vessels = [];
   }
 
+  // ---------------------------------------------------------------------- figures
+
+  /** Pose and place one figure. True when it carries a lit lantern, whose place is in `feet`. */
+  private drawFigure(
+    figures: CrewFigures,
+    s: Sailor,
+    group: THREE.Group,
+    frame: SceneryFrame,
+    night: number,
+    sc: number,
+  ): boolean {
+    const dt = frame.dt;
+    const carrying = s.lantern && night > 0.02;
+    const target = poseOf(s, carrying);
+    const ease = 1 - Math.exp(-dt * (s.mode === Mode.Walk ? 14 : 7));
+    for (const j of JOINTS) s.pose[j] += (target[j] - s.pose[j]) * ease;
+
+    // Walk the way they are going, wave at the camera, look out over the rail; else stay put.
+    let want = s.yaw;
+    if (s.mode === Mode.Walk) want = Math.atan2(-(s.bz - s.az) * s.dir, (s.bx - s.ax) * s.dir);
+    else if (s.mode === Mode.Wave) {
+      this.dirW.copy(frame.camera.position);
+      group.worldToLocal(this.dirW);
+      const z = s.az + (s.bz - s.az) * s.s;
+      const x = s.ax + (s.bx - s.ax) * s.s;
+      want = Math.atan2(-(this.dirW.z - z), this.dirW.x - x);
+    } else if (s.mode === Mode.Look) {
+      // Port or starboard, whichever rail is nearer, turned a little fore or aft.
+      const out = s.az > 0 || (s.az === 0 && s.gesture % 2 === 0) ? -1 : 1;
+      want = out * (Math.PI / 2 + 0.5 * ((s.gesture % 5) / 2 - 1));
+    }
+    const turn = Math.atan2(Math.sin(want - s.yaw), Math.cos(want - s.yaw));
+    s.yaw += turn * (1 - Math.exp(-dt * 5));
+
+    const person = personFor(s.member.outfit, s.member.variant);
+    const h = sc * FIGURE_UPSCALE;
+    const girth = h * (person.broad ? 1.05 : 0.95);
+    this.spin
+      .makeRotationY(s.yaw)
+      .scale(this.upW.set(girth, h, girth))
+      .setPosition(
+        s.ax + (s.bx - s.ax) * s.s,
+        s.ay + (s.by - s.ay) * s.s - h * hipDrop(s.pose),
+        s.az + (s.bz - s.az) * s.s,
+      );
+    this.world.multiplyMatrices(group.matrixWorld, this.spin);
+    const { outfit, variant } = s.member;
+    const lamp = carrying ? night : 0;
+    figures.add(`${outfit}:${variant}`, () => crewLook(outfit, variant), this.world, s.pose, lamp);
+    if (!carrying) return false;
+    // The lantern hangs from the hand, along the deck's own up.
+    leftGrip(s.pose, this.grip);
+    this.local.makeTranslation(this.grip);
+    this.world.multiply(this.local);
+    figures.addLantern(this.world);
+    this.feet.set(0, -0.22, 0).applyMatrix4(this.world);
+    return true;
+  }
+
   // ---------------------------------------------------------------------- behaviour
 
   private step(s: Sailor, dt: number, calm: number, storm: number, night: number): void {
@@ -1614,6 +1805,7 @@ export class SailorLayer implements SceneryLayer {
     }
     if (s.mode === Mode.Walk) {
       const speed = WALK_SPEED * (0.55 + 0.45 * calm);
+      s.gait += (speed * dt * 2 * Math.PI) / STRIDE;
       s.s += (s.dir * speed * dt) / Math.max(0.1, s.len);
       if (s.s >= 1 || s.s <= 0) {
         s.s = Math.min(1, Math.max(0, s.s));
@@ -1636,6 +1828,7 @@ export class SailorLayer implements SceneryLayer {
     const wBrace = 3 * storm * storm;
     let r = Math.random() * (wWalk + wWave + wLook + wIdle + wBrace);
     s.anim = 0;
+    s.gesture = Math.floor(Math.random() * 60);
     if ((r -= wWalk) < 0) {
       s.mode = Mode.Walk;
       s.dir = s.s >= 0.5 ? -1 : 1;

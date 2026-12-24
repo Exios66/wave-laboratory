@@ -110,16 +110,23 @@ for (const a of ASSETS) {
   );
   credits.push(`| \`${a.name}.glb\` | [${a.id}](https://polyhaven.com/a/${a.id}) |`);
 }
+// The sprite packs' own section stays as it is.
+const creditsFile = path.join(outDir, 'CREDITS.md');
+const before = fs.existsSync(creditsFile) ? fs.readFileSync(creditsFile, 'utf8') : '';
+const packs = before.includes('## Sprite packs')
+  ? before.slice(before.indexOf('## Sprite packs'))
+  : '';
 fs.writeFileSync(
-  path.join(outDir, 'CREDITS.md'),
+  creditsFile,
   `# Scenery models
 
-All models are from [Poly Haven](https://polyhaven.com) and released under
+The models in this table are from [Poly Haven](https://polyhaven.com) and released under
 [CC0](https://polyhaven.com/license) (public domain). They were simplified, their textures resized
 and re-encoded, and their meshes compressed by \`scripts/fetch-models.mjs\`.
 
 | File | Source |
 |---|---|
 ${credits.join('\n')}
-`,
+
+${packs}`,
 );

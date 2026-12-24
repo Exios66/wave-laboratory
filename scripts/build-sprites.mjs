@@ -4,14 +4,14 @@
 //   node scripts/build-sprites.mjs [--draft] [pack…]
 //
 // Every pack is original work made by the code in scripts/sprites/, so nothing is downloaded. The
-// output is committed; run this again only after changing a sculpture. Packs build in parallel. `--draft` paints at half size, four times
-// as fast, for looking at a shape; never commit a draft.
+// output is committed; run this again only after changing a sculpture. Packs build in parallel.
+// `--draft` paints at half size, four times as fast, for looking at a shape; never commit a draft.
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** Pack → atlas edge [px]. */
-const PACKS = { sea: 1536, birds: 1024 };
+const PACKS = { sea: 1536, birds: 1024, crew: 1536 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.resolve(here, '..', 'public', 'models');

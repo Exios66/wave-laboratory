@@ -172,6 +172,25 @@ export function hull(sections) {
   return g;
 }
 
+/**
+ * A standing shape: rings stacked up the y axis. `rings` are [y, half depth, half width, extra?],
+ * bottom to top, with extra { x, z, e }. v = 0.5 is the front (+x), so the seam runs down the back.
+ */
+export function column(rings) {
+  const y0 = rings[0][0];
+  const y1 = rings.at(-1)[0];
+  const c = curve(
+    rings.map(([y, d, w, k]) => [(y - y0) / (y1 - y0), [k?.x ?? 0, y, k?.z ?? 0, d, w, k?.e ?? 2]]),
+  );
+  return (t, v) => {
+    // Rings crowd towards the ends, so crowns, hems and fingertips stay round.
+    const [x, y, z, d, w, e] = c(mix(t, 0.5 - 0.5 * Math.cos(Math.PI * t), 0.7));
+    const a = v * TAU;
+    const s = (t) => Math.sign(t) * Math.pow(Math.abs(t), 2 / e);
+    return [x - d * s(Math.cos(a)), y, z + w * s(Math.sin(a))];
+  };
+}
+
 /** Limb or stalk: a round tube through the points of `path` ([t, [x, y, z]]) with radius r(t). */
 export function tube(path, radius, squash = 1) {
   const c = curve(path);
@@ -279,6 +298,7 @@ export class Pack {
     this.name = name;
     this.size = size;
     this.models = [];
+    this.shared = new Map();
   }
 
   model(name) {
@@ -288,10 +308,29 @@ export class Pack {
       /**
        * Add a surface. `seg` = [along u, around v]; `paint(ctx)` gets { p, n, u, v } and returns
        * { c: [r, g, b], h?: relief [m] }; `tex` scales the share of the atlas; `rig`: up to three
-       * values in 0–1 the app's shaders animate and tint by, as an array or (p, u, v) → array.
+       * values in 0–1 the app's shaders animate and tint by, as an array or (p, u, v) → array;
+       * `share`: patches given the same key are painted once and use the same picture.
        */
-      patch: (fn, seg, paint, { tex = 1, rig = null, inside = false, twin = null } = {}) => {
-        m.patches.push({ fn, seg, paint, tex, rig, inside, twin });
+      patch: (
+        fn,
+        seg,
+        paint,
+        { tex = 1, rig = null, inside = false, twin = null, share = null } = {},
+      ) => {
+        const like = share ? this.shared.get(share) : undefined;
+        const d = this.detail ?? 1;
+        const patch = {
+          fn,
+          seg: seg.map((n) => Math.max(4, Math.round(n * d))),
+          paint,
+          tex,
+          rig,
+          inside,
+          twin,
+          like,
+        };
+        if (share && !like) this.shared.set(share, patch);
+        m.patches.push(patch);
         return api;
       },
       /** The same surface on both sides (z and −z), sharing one piece of the atlas. */
@@ -317,7 +356,7 @@ export class Pack {
     for (const m of this.models) {
       const bvh = occluder(m);
       for (const p of m.patches)
-        if (!p.twin) this.paintPatch(p, id++, color, height, texel, owner, bvh);
+        if (!p.twin && !p.like) this.paintPatch(p, id++, color, height, texel, owner, bvh);
     }
     const normal = normals(height, texel, owner, S);
     const io = new NodeIO()
@@ -365,9 +404,7 @@ export class Pack {
       if (g.rig) prim.setAttribute('_RIG', acc('VEC3', g.rig).setNormalized(true));
       scene.addChild(doc.createNode(m.name).setMesh(doc.createMesh(m.name).addPrimitive(prim)));
     }
-    await doc.transform(
-      meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 14 }),
-    );
+    await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 13 }));
     const file = `${dir}/${this.name}.glb`;
     await io.write(file, doc);
     return `${this.name}: ${this.models.length} models, ${total} triangles, atlas ${S} px filled ${Math.round(100 * scale.fill)} %`;
@@ -377,10 +414,10 @@ export class Pack {
   layout() {
     const S = this.size;
     const all = this.models.flatMap((m) => {
-      const r = Math.max(...m.patches.map((p) => Math.max(p.du, p.dv)));
+      const r = this.span ?? Math.max(...m.patches.map((p) => Math.max(p.du, p.dv)));
       // Every model gets about the same detail whatever its size: texels per model length.
       return m.patches
-        .filter((p) => !p.twin)
+        .filter((p) => !p.twin && !p.like)
         .map((p) => ({ p, w: (p.du / r) * p.tex, h: (p.dv / r) * p.tex }));
     });
     const fit = (k) => {
@@ -421,7 +458,11 @@ export class Pack {
     if (!best) throw new Error(`${this.name}: the atlas is too small`);
     for (const r of best.rects)
       r.p.rect = { x: r.x + PAD, y: r.y + PAD, w: r.w - 2 * PAD, h: r.h - 2 * PAD };
-    for (const m of this.models) for (const p of m.patches) if (p.twin) p.rect = p.twin.rect;
+    for (const m of this.models)
+      for (const p of m.patches) {
+        if (p.like) p.rect = p.like.rect;
+        else if (p.twin) p.rect = (p.twin.like ?? p.twin).rect;
+      }
     return best;
   }
 
