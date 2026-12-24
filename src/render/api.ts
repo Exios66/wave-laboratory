@@ -3,6 +3,7 @@
  * `LabRenderer.ts`; nothing outside `src/render` may import Three.js directly.
  */
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
 import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
@@ -187,6 +188,8 @@ export interface LabRendererApi {
   setOcean(data: GpuOceanData): void;
   /** The coast window round the camera (sim worker), or null for the open sea. */
   setCoast(window: CoastWindow | null): void;
+  /** Second-order bound waves round the current time, as the physics steps on (SimFrame.bound). */
+  setBoundWaves(bound: readonly BoundSnapshot[]): void;
   setEnvironment(env: Environment): void;
   /** Viewer preferences: day:night cycle, islands, sea life, sailors. */
   setAmbience(settings: AmbienceSettings): void;

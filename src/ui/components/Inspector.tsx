@@ -177,6 +177,7 @@ function EnvironmentInspector({
   damage: boolean;
 }) {
   const lab = useLab.getState;
+  const secondOrder = useLab((s) => s.diagnostics?.secondOrder);
   const set = <K extends keyof Environment>(key: K, value: Environment[K], reload = true) =>
     lab().updateExperiment(
       (d) => {
@@ -230,6 +231,16 @@ function EnvironmentInspector({
           step={0.05}
           onCommit={(v) => set('choppiness', v)}
           hint="1 = physical first-order Lagrangian motion (sharp crests). Other values are artistic."
+        />
+        <Switch
+          label="Second-order waves"
+          checked={env.secondOrder ?? false}
+          onChange={(v) => set('secondOrder', v)}
+          hint={
+            secondOrder
+              ? `Waves in the irregular sea force each other: higher crests, flatter troughs. Counts ${Math.round(100 * secondOrder.share)} % of the sea's energy; adds ${(100 * secondOrder.ratio).toFixed(1)} % of its height.`
+              : 'Waves in an irregular sea force each other: higher crests, flatter troughs, a lower level under wave groups.'
+          }
         />
       </fieldset>
       <fieldset className="fieldset">

@@ -68,6 +68,8 @@ export interface GpuOceanData {
   depth: number;
   gravity: number;
   choppiness: number;
+  /** Whether the frames bring second-order bound waves to add (OceanField.boundSnapshots). */
+  secondOrder?: boolean;
   /** Expected significant wave height of everything represented [m]. */
   hs: number;
   /** Spectral mean period Tm01 = 2π m0 / m1 of everything represented [s]; 0 for a flat sea. */
@@ -174,6 +176,7 @@ export function buildGpuOceanData(
     depth: env.depth,
     gravity: env.gravity,
     choppiness: env.choppiness,
+    ...(env.secondOrder ? { secondOrder: true } : {}),
     hs: 4 * Math.sqrt(variance),
     meanPeriod: m1 > 0 ? (2 * Math.PI * m0) / m1 : 0,
     mainDirection: mainWaveDirection(sea),

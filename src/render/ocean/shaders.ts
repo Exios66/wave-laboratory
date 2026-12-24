@@ -90,6 +90,10 @@ uniform float uLambda;
 uniform int uField;
 // Overlay fields only (uField 3): metres under the mean surface the elevation is attenuated to.
 uniform float uDepthBelow;
+// Second-order bound waves (ocean/secondOrder.ts): their elevation spectrum on a uBoundN² grid of
+// this same patch, natural FFT order. uBoundN = 0: none.
+uniform sampler2D uBound;
+uniform int uBoundN;
 
 int wrapNeg(int i, int n) {
   return i == 0 ? 0 : n - i;
@@ -114,12 +118,19 @@ void main() {
   float e2i = br * s - bi * c;
   float hr = e1r + e2r;
   float hi = e1i + e2i;
+  int mx = ix < n / 2 ? ix : ix - n;
+  int my = iy < n / 2 ? iy : iy - n;
   if (uField == 0) {
+    int half_ = min(n, uBoundN) / 2;
+    if (abs(mx) < half_ && abs(my) < half_) {
+      ivec2 cell = ivec2(mx < 0 ? mx + uBoundN : mx, my < 0 ? my + uBoundN : my);
+      vec2 b2 = texelFetch(uBound, cell, 0).rg;
+      hr += b2.x;
+      hi += b2.y;
+    }
     gl_FragColor = vec4(hr, hi, 0.0, 1.0);
     return;
   }
-  int mx = ix < n / 2 ? ix : ix - n;
-  int my = iy < n / 2 ? iy : iy - n;
   float dk = 6.283185307179586 / uSize;
   float kx = float(mx) * dk;
   float ky = float(my) * dk;

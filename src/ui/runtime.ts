@@ -7,6 +7,7 @@
  * and the waves you see are the same state.
  */
 import type { CoastWindow } from '../ocean/coast/coastField';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { LabRendererApi } from '../render/api';
 import { SimClient } from '../sim/SimClient';
@@ -71,6 +72,8 @@ export class LabRuntime {
   private surfaceProbe: CameraProbe | null = null;
   /** The latest coast window from the worker (null: the open sea). */
   private coast: CoastWindow | null = null;
+  /** The latest second-order bound waves, for a renderer that attaches while paused. */
+  private bound: readonly BoundSnapshot[] = [];
 
   constructor() {
     this.client = new SimClient();
@@ -80,6 +83,7 @@ export class LabRuntime {
       useLab.getState().setOceanHs(msg.ocean.hs);
       this.lastLoaded = msg;
       this.coast = msg.coast;
+      this.bound = [];
       this.pushSceneToRenderer();
     });
     this.client.on('ocean', (ocean) => {
@@ -95,6 +99,10 @@ export class LabRuntime {
       if (frame.samples) telemetry.append(frame.samples);
       this.simT = frame.t;
       if (frame.t + 1e-4 < this.displayT) this.displayT = frame.t;
+      if (frame.bound) {
+        this.bound = frame.bound;
+        this.renderer?.setBoundWaves(frame.bound);
+      }
       this.renderer?.setFrame(frame);
       this.renderer?.setCameraSurface(frame.cameraSurface ?? null, frame.t);
       const now = performance.now();
@@ -461,6 +469,7 @@ export class LabRuntime {
     const exp = useLab.getState().experiment;
     r.setOcean(loaded.ocean);
     r.setCoast(this.coast);
+    r.setBoundWaves(this.bound);
     r.setWeather(exp.weather);
     r.setEnvironment(exp.environment);
     r.setVessels(loaded.vessels);

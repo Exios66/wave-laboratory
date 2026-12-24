@@ -210,6 +210,11 @@ export const EnvironmentSchema = z.object({
   currentDirectionDeg: finite().min(0).max(360).default(0),
   /** Horizontal choppiness λ. 1 = first-order Lagrangian (physical). */
   choppiness: finite().min(0).max(1.5).default(1),
+  /**
+   * Add the second-order bound waves of the spectral sea (ocean/secondOrder.ts): sharper crests,
+   * flatter troughs and a set-down under wave groups. Absent = off, as in every earlier version.
+   */
+  secondOrder: z.boolean().optional(),
   /** Sun elevation/azimuth for rendering [deg]. */
   sunElevationDeg: finite().min(-10).max(90).default(28),
   sunAzimuthDeg: finite().min(0).max(360).default(220),

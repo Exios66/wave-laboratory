@@ -20,6 +20,7 @@ import { shaftStrength, sunScreen, type SunOnScreen } from './post/sunShafts';
 import { smoothstep } from '../core/mathUtil';
 import { rotate, type Quat, type Vec3 } from '../core/vec';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import { currentVelocity } from '../ocean/current';
 import { overlayScale } from '../ocean/overlays';
@@ -995,6 +996,11 @@ export class LabRenderer implements LabRendererApi {
     this.wavePeriod = data.meanPeriod > 0 ? data.meanPeriod : Number.NaN;
     this.mainDirection = data.mainDirection;
     this.hasOcean = true;
+  }
+
+  /** Second-order bound waves of the sea, as the physics steps on (SimFrame.bound). */
+  setBoundWaves(bound: readonly BoundSnapshot[]): void {
+    this.ocean.addBound(bound);
   }
 
   /** The coast window round the camera from the sim worker, or null for the open sea. */

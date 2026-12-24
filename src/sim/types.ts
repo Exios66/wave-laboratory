@@ -2,6 +2,7 @@
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import type { SampleBlock } from './recorder';
 import type { SectionRequest, SectionSlice } from './section';
 import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
@@ -37,6 +38,8 @@ export interface SimFrame {
    * throws breaking-crest spray and spindrift from.
    */
   crests?: CrestSpot[];
+  /** Second-order bound waves round time t that no earlier frame carried (absent when off). */
+  bound?: BoundSnapshot[];
   /** The cross-section the probe asked for (absent unless it did). */
   section?: SectionSlice;
 }
@@ -94,6 +97,13 @@ export interface SeaDiagnostics {
   systems: { id: string; hs: number; tp: number; wavelength: number; note?: string }[];
   /** Validity warnings (e.g. steepness beyond the breaking limit). */
   warnings: string[];
+  /** The second-order bound waves, when they are on (ocean/secondOrder.ts). */
+  secondOrder?: {
+    /** Share of the spectral sea's energy whose interactions are summed, 0–1. */
+    share: number;
+    /** rms of the second-order part against the linear sea's, as added. */
+    ratio: number;
+  };
 }
 
 /** Messages main thread → worker. */

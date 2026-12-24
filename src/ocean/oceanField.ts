@@ -29,6 +29,7 @@ import type { CoastBand } from './coast/bands';
 import { coastBands, regularBand } from './coast/bands';
 import type { CoastField } from './coast/coastField';
 import { FFT, signedIndex } from './fft';
+import { SecondOrder } from './secondOrder';
 import {
   nonlinearKinematics,
   nonlinearSurface,
@@ -120,6 +121,20 @@ interface CascadeFields {
 interface Snapshot {
   t: number;
   cascades: CascadeFields[];
+  /** Second-order part of the elevation spectrum, or null (see {@link BoundSnapshot}). */
+  bound: Float32Array | null;
+}
+
+/**
+ * The second-order part of the sea at one instant, for the view: its elevation spectrum on the
+ * n² grid of one cascade (interleaved complex, natural FFT order), added before the inverse FFT.
+ */
+export interface BoundSnapshot {
+  t: number;
+  /** Index of the cascade (CascadeSpec.index) it belongs to. */
+  cascade: number;
+  n: number;
+  h: Float32Array;
 }
 
 export interface OceanFieldOptions {
@@ -156,6 +171,8 @@ export class OceanField {
   private nlBand: Int32Array;
   /** Coast factors at the last label point, per band; all 1 on the open sea. */
   private readonly fac = new Float64Array(4).fill(1);
+  /** Second-order bound waves of the spectral sea, when the environment asks for them. */
+  readonly secondOrder: SecondOrder | null;
 
   constructor(waves: readonly WaveSystem[], env: Environment, opts: OceanFieldOptions = {}) {
     this.env = env;
@@ -174,6 +191,9 @@ export class OceanField {
     this.cascades = specs
       .map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
       .filter((c) => c.variance > 0);
+    this.secondOrder = env.secondOrder
+      ? SecondOrder.of(this.cascades, env.gravity, env.depth, env.choppiness)
+      : null;
     this.cascadeBand = Int32Array.from(this.cascades, (c) => c.spec.index);
     this.regBand = new Int32Array(this.sea.regular.length);
     this.nlBand = new Int32Array(this.sea.nonlinear.length);
@@ -280,8 +300,24 @@ export class OceanField {
   }
 
   private computeSnapshot(t: number, reuse: Snapshot | null): Snapshot {
+    this.secondOrder?.evaluate(t);
     const cascades = this.cascades.map((c, i) => this.evaluateCascade(c, t, reuse?.cascades[i]));
-    return { t, cascades };
+    let bound: Float32Array | null = null;
+    if (this.secondOrder) {
+      bound = reuse?.bound ?? new Float32Array(this.secondOrder.h.length);
+      bound.set(this.secondOrder.h);
+    }
+    return { t, cascades, bound };
+  }
+
+  /** The second-order spectra at the two instants round the current time (none when off). */
+  boundSnapshots(): BoundSnapshot[] {
+    const so = this.secondOrder;
+    if (!so) return [];
+    const cascade = this.cascades[so.base]!.spec.index;
+    return [this.snapA, this.snapB].flatMap((s) =>
+      s?.bound ? [{ t: s.t, cascade, n: so.n, h: s.bound }] : [],
+    );
   }
 
   private evaluateCascade(c: CascadeSpectrum, t: number, reuse?: CascadeFields): CascadeFields {
@@ -305,6 +341,8 @@ export class OceanField {
     ];
     for (const w of this.work) w.fill(0);
     const h0 = c.h0;
+    const so =
+      this.secondOrder && this.cascades[this.secondOrder.base] === c ? this.secondOrder : null;
     for (let iy = 0; iy < n; iy++) {
       const ky = this.ky[iy]! * dk;
       const iyNeg = (n - iy) % n;
@@ -317,7 +355,10 @@ export class OceanField {
         const ai = h0[2 * cell + 1]!;
         const br = h0[2 * neg]!;
         const bi = h0[2 * neg + 1]!;
-        if (ar === 0 && ai === 0 && br === 0 && bi === 0) continue;
+        // Second-order part of the elevation spectrum here, and its rate of change.
+        const sr = so ? so.h[2 * cell]! : 0;
+        const si = so ? so.h[2 * cell + 1]! : 0;
+        if (ar === 0 && ai === 0 && br === 0 && bi === 0 && sr === 0 && si === 0) continue;
         const kx = this.kx[ix]! * dk;
         const k = Math.hypot(kx, ky);
         const cos = Math.cos(omega * t);
@@ -333,20 +374,24 @@ export class OceanField {
         const htr = omega * (e1i - e2i);
         const hti = omega * (-e1r + e2r);
         const coth = 1 / tanhKh(k, depth);
-        const ux = (kx / k) * coth;
-        const uy = (ky / k) * coth;
+        // The mean level (k = 0) of the second order has no displacement or flow.
+        const ux = k > 0 ? (kx / k) * coth : 0;
+        const uy = k > 0 ? (ky / k) * coth : 0;
         const a1 = pressureAttenuation(k, levels[0], depth);
         const a2 = pressureAttenuation(k, levels[1], depth);
         const a3 = pressureAttenuation(k, levels[2], depth);
         const j = 2 * cell;
         // Pack two real fields A, B as Â + i·B̂. Multiplying by i: (r, i) → (−i, r).
+        // Bound waves move the surface and the pressure, not the labels or the horizontal flow.
+        const er = hr + sr;
+        const ei = hi + si;
         // w0: η + i·ηx       ηx = i kx h
-        w0[j] = hr - kx * hr;
-        w0[j + 1] = hi - kx * hi;
+        w0[j] = er - kx * er;
+        w0[j + 1] = ei - kx * ei;
         // NB: i·(i kx h) = −kx h  → contributes (−kx·hr, −kx·hi)
         // w1: ηy + i·ηxy     ηy = i ky h, ηxy = −kx ky h
-        w1[j] = -ky * hi + -(-kx * ky * hi);
-        w1[j + 1] = ky * hr + -kx * ky * hr;
+        w1[j] = -ky * ei + -(-kx * ky * ei);
+        w1[j + 1] = ky * er + -kx * ky * er;
         // w2: Dx + i·Dy      D = λ i (k/|k|) coth(kh) h
         const dxr = -lambda * ux * hi;
         const dxi = lambda * ux * hr;
@@ -357,16 +402,16 @@ export class OceanField {
         // w3: ηt + i·Ux      Ux = i (kx/k) coth ∂h/∂t
         const uxr = -ux * hti;
         const uxi = ux * htr;
-        w3[j] = htr - uxi;
-        w3[j + 1] = hti + uxr;
+        w3[j] = htr + (so ? so.ht[2 * cell]! : 0) - uxi;
+        w3[j + 1] = hti + (so ? so.ht[2 * cell + 1]! : 0) + uxr;
         // w4: Uy + i·P1
         const uyr = -uy * hti;
         const uyi = uy * htr;
-        w4[j] = uyr - a1 * hi;
-        w4[j + 1] = uyi + a1 * hr;
+        w4[j] = uyr - a1 * ei;
+        w4[j + 1] = uyi + a1 * er;
         // w5: P2 + i·P3
-        w5[j] = a2 * hr - a3 * hi;
-        w5[j + 1] = a2 * hi + a3 * hr;
+        w5[j] = a2 * er - a3 * ei;
+        w5[j + 1] = a2 * ei + a3 * er;
       }
     }
     const fields: Float64Array[] =

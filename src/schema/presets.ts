@@ -405,6 +405,36 @@ export const PRESETS: readonly Preset[] = [
     ),
   },
   {
+    id: 'second-order-storm',
+    title: 'Crest heights in a storm',
+    summary:
+      'A storm sea in 60 m of water with second-order waves: crests stand higher than troughs lie deep.',
+    experiment: experiment(
+      'Crest heights in a storm',
+      'Waves in a real sea force each other. Pairs of them add small waves at twice the frequency, ' +
+        'which lift the crests and flatten the troughs, and long ones that lower the sea under each ' +
+        'wave group. Offshore platforms are built for these crests. Switch "Second-order waves" off ' +
+        'in the environment inspector and compare the highest crests at the gauge.',
+      env({ depth: 60, windSpeed: 20, windDirectionDeg: 270, secondOrder: true }),
+      [
+        {
+          id: 'wind-1',
+          name: 'Storm sea',
+          kind: 'wind',
+          enabled: true,
+          followWeather: false,
+          windSpeed: 20,
+          fetchKm: 300,
+          directionDeg: 270,
+          spreading: spreading(12),
+          seed: 1995,
+        },
+      ],
+      [vessel('ship-1', 'cargo-ship', 'MV Meridian', { headingDeg: 270, speedKn: 6 })],
+      [gauge(0, 120)],
+    ),
+  },
+  {
     id: 'wave-tank-wigley',
     title: 'Wave tank: Wigley hull in regular waves',
     summary:

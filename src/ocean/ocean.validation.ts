@@ -83,6 +83,46 @@ describe('V3 — wave statistics', () => {
   });
 });
 
+describe('V3b — second-order crests', () => {
+  /** Skewness of the elevation over the whole patch at a few instants. */
+  function skewness(choppiness: number, secondOrder: boolean): number {
+    const f = new OceanField(
+      [jonswap(6, 11, { swell: true, spreading: { model: 'none', s: 10 } })],
+      env({ choppiness, secondOrder }),
+    );
+    const v: number[] = [];
+    for (const t of [0, 40, 80, 120, 160, 200])
+      for (let i = 0; i < 2048; i++) v.push(f.surface(i * 0.5, 0, t).eta);
+    const mean = v.reduce((s, x) => s + x, 0) / v.length;
+    const sd = Math.sqrt(v.reduce((s, x) => s + (x - mean) ** 2, 0) / v.length);
+    return v.reduce((s, x) => s + ((x - mean) / sd) ** 3, 0) / v.length;
+  }
+
+  it('raises the skewness of a long-crested deep sea to the theoretical value', () => {
+    // Longuet-Higgins (1963), one direction, deep water: λ₃ = 3 Σ_ij e_i e_j min(k_i, k_j) / σ³,
+    // from the frequency spectrum itself.
+    const f = new OceanField([jonswap(6, 11, { swell: true })], env());
+    const s = f.sea.spectral[0]!.spectrum;
+    const n = 400;
+    const dw = 2.4 / n;
+    const e = Array.from({ length: n }, (_, i) => s.density((i + 0.5) * dw) * dw);
+    const k = Array.from({ length: n }, (_, i) => ((i + 0.5) * dw) ** 2 / 9.80665);
+    const m0 = e.reduce((a, b) => a + b, 0);
+    let sum = 0;
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < n; j++) sum += e[i]! * e[j]! * Math.min(k[i]!, k[j]!);
+    const theory = (3 * sum) / m0 ** 1.5;
+    expect(theory).toBeGreaterThan(0.1);
+    // The same waves with and without it, so the chance skewness of the sample drops out.
+    const linear = skewness(0, false);
+    expect((skewness(0, true) - linear) / theory).toBeGreaterThan(0.8);
+    expect((skewness(0, true) - linear) / theory).toBeLessThan(1.2);
+    // Choppiness plus what it lacks reaches the same crests.
+    expect((skewness(1, true) - linear) / theory).toBeGreaterThan(0.75);
+    expect((skewness(1, true) - linear) / theory).toBeLessThan(1.25);
+  });
+});
+
 describe('V4 — wind-sea growth', () => {
   it('stays under the record height and never falls as wind and fetch grow', () => {
     for (const km of [20, 200, 2000]) {

@@ -86,6 +86,8 @@ export class Simulation {
   private pendingCollisions: CollisionEvent[] = [];
   private crestCache: { slot: number; x: number; y: number; spots: CrestSpot[] } | null = null;
   private readonly lastPairEvent = new Map<string, number>();
+  /** Times of the second-order spectra the last frames carried. */
+  private boundSent: number[] = [];
   private readonly sectionScratch = createColumnSample(SECTION_LEVELS);
 
   constructor(experiment: Experiment, options: SimulationOptions) {
@@ -167,10 +169,12 @@ export class Simulation {
   }
 
   diagnostics(): SeaDiagnostics {
-    return seaDiagnostics(this.field.sea, 4 * Math.sqrt(this.field.representedVariance), {
-      x: this.field.currentX,
-      y: this.field.currentY,
-    });
+    return seaDiagnostics(
+      this.field.sea,
+      4 * Math.sqrt(this.field.representedVariance),
+      { x: this.field.currentX, y: this.field.currentY },
+      this.field.env.secondOrder ? this.field.secondOrder : undefined,
+    );
   }
 
   /** Run exactly one fixed step. */
@@ -240,6 +244,11 @@ export class Simulation {
     const focus = cameraProbe?.crests;
     if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.y)) {
       frame.crests = this.crestsNear(focus.x, focus.y);
+    }
+    const bound = this.field.boundSnapshots().filter((b) => !this.boundSent.includes(b.t));
+    if (bound.length > 0) {
+      this.boundSent = this.field.boundSnapshots().map((b) => b.t);
+      frame.bound = bound;
     }
     const section = cleanSectionRequest(cameraProbe?.section);
     if (section) {
