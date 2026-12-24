@@ -1,3 +1,4 @@
+import { COAST_GLSL } from './coastWater';
 import {
   FINE_NEAR,
   FINE_TILE_C,
@@ -16,6 +17,8 @@ const glf = (v: number): string => v.toFixed(4);
  */
 
 import { BREAKING_JACOBIAN } from '../../ocean/overlays';
+import { FOAM_GATE_GLSL, FOAM_STRETCH_FLOOR, glslFloat } from './foamGate';
+import { RIPPLE_ROUGHNESS_GLSL, SUBGRID_SLOPE_VARIANCE_GLSL } from './calmWater';
 
 export const FFT_VERT = /* glsl */ `
 varying vec2 vUv;
@@ -518,10 +521,7 @@ void main() {
  * 'share' is a cascade's share of the surface compression (1 for the whole sea).
  */
 const FOAM_GLSL = /* glsl */ `
-float foamGate(float whitecap, float squall, float share, float margin) {
-  float gate = 0.5 + 0.7 * sqrt(max(whitecap, 0.0)) + 0.15 * squall;
-  return 1.0 - (1.0 - gate + margin) * share;
-}
+${FOAM_GATE_GLSL}
 float foamInject(float jacobian, float gate, float share, float onCrest) {
   float width = max(0.25 * share, 1.0e-3);
   return (1.0 - smoothstep(gate - width, gate, jacobian)) * (0.35 + 0.65 * onCrest);
@@ -579,6 +579,15 @@ uniform float uHasMips;
 uniform vec4 uRegA[48];
 uniform vec4 uRegB[48];
 uniform float uRegularCount;
+#ifdef COAST
+${COAST_GLSL}
+#endif
+// Nonlinear steady waves (Stokes 5, cnoidal, solitary); layout in render/ocean/nonlinearMirror.ts.
+uniform vec4 uNlA[4];
+uniform vec4 uNlB[4];
+uniform vec4 uNlH[24];
+uniform float uNlCount;
+uniform float uNlDepth;
 // Displacement of one cascade, low-passed to the local vertex spacing h: the mip level whose
 // texels are about as large as the mesh cells (or a fade when mips are unavailable).
 vec3 cascadeSample(sampler2D tex, float size, vec2 worldXY, float h) {
@@ -587,6 +596,88 @@ vec3 cascadeSample(sampler2D tex, float size, vec2 worldXY, float h) {
   vec4 t = textureLod(tex, worldXY / size + (0.5 / uN), lod);
   float w = uHasMips > 0.5 ? 1.0 : 1.0 - smoothstep(0.5, 2.0, lod);
   return vec3(t.g, t.b, t.r) * w;
+}
+
+// Nonlinear waves: a cosine series of the elevation (harmonic n has wavenumber n k and the
+// orbital ratio coth(n k h)), or an analytic sech2 hump. Mirrored by mirrorNonlinearSample().
+// Peregrine breather (ocean/breather.ts): (η, quadrature, ∂η/∂s, ∂quadrature/∂s) for a unit fade.
+vec4 breatherSample(vec4 a, vec4 b, vec2 focus, float theta, vec2 worldXY) {
+  float eps = a.y * b.z;
+  float xs = 2.8284271 * eps * a.y;
+  float t = uTime - focus.y;
+  float X = xs * (dot(b.xy, worldXY) - focus.x - b.w * t);
+  float T = eps * eps * a.x * t;
+  float D = 1.0 + X * X + T * T;
+  float f = 4.0 / D;
+  float fs = -f / D * 2.0 * X * xs;
+  vec2 env = vec2(f - 1.0, -T * f);
+  vec2 envS = vec2(fs, -T * fs);
+  float c = b.z * cos(theta - 0.5 * T);
+  float s = b.z * sin(theta - 0.5 * T);
+  float re = c * env.x - s * env.y;
+  float im = s * env.x + c * env.y;
+  return vec4(re, im, -a.y * im + c * envS.x - s * envS.y, a.y * re + s * envS.x + c * envS.y);
+}
+
+vec3 nonlinearSample(vec2 worldXY, float h, out vec4 slope) {
+  vec3 d = vec3(0.0);
+  slope = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) + 0.5 > uNlCount) break;
+    vec4 a = uNlA[i];
+    vec4 b = uNlB[i];
+    float shelter = 1.0;
+#ifdef COAST
+    shelter = coastNlFactor(i);
+#endif
+    float theta = a.y * dot(b.xy, worldXY) - a.x * uTime + a.z;
+    if (a.w < 1.5) {
+      for (int q = 0; q < 6; q++) {
+        vec4 hv = uNlH[i * 6 + q];
+        for (int c4 = 0; c4 < 4; c4++) {
+          float amp0 = hv[c4];
+          if (amp0 == 0.0) continue;
+          float n = float(q * 4 + c4 + 1);
+          float wavelength = 6.2831853 / (n * a.y);
+          float amp = shelter * amp0 * smoothstep(2.0 * h, 4.0 * h, wavelength);
+          float xk = n * a.y * uNlDepth;
+          float coth = xk > 20.0 ? 1.0 : 1.0 / tanh(xk);
+          float s = sin(n * theta);
+          float c = cos(n * theta);
+          float horiz = -uLambda * amp * coth * s;
+          d.xy += horiz * b.xy;
+          d.z += amp * c;
+          float deta = -amp * n * a.y * s;
+          float dd = -uLambda * amp * coth * n * a.y * c;
+          slope += vec4(deta * b.x, deta * b.y, dd * b.x * b.x, dd * b.y * b.y);
+        }
+      }
+    } else if (a.w > 2.5) {
+      vec4 e = shelter * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / a.y)
+        * breatherSample(a, b, uNlH[i * 6].xy, theta, worldXY);
+      d.xy -= uLambda * e.y * b.xy;
+      d.z += e.x;
+      slope += vec4(e.z * b.xy, -uLambda * e.w * b.xy * b.xy);
+    } else {
+      float spacing = uNlH[i * 6].x;
+      float kappa = b.w;
+      float amp = shelter * b.z * smoothstep(2.0 * h, 4.0 * h, 4.0 / kappa);
+      float xi = theta / a.y;
+      float x = xi - spacing * floor(xi / spacing + 0.5);
+      float q = min(kappa * abs(x), 30.0);
+      float ch = cosh(q);
+      float sech2 = 1.0 / (ch * ch);
+      float th = tanh(clamp(kappa * x, -20.0, 20.0));
+      float thHalf = tanh(min(0.5 * kappa * spacing, 20.0));
+      float disp = -(amp / (uNlDepth * kappa)) * (th - 2.0 * x / spacing * thHalf);
+      d.xy += uLambda * disp * b.xy;
+      d.z += amp * sech2;
+      float deta = -2.0 * amp * kappa * sech2 * th;
+      float dd = uLambda * (-(amp / uNlDepth) * sech2 + amp / (uNlDepth * kappa) * (2.0 / spacing) * thHalf);
+      slope += vec4(deta * b.x, deta * b.y, dd * b.x * b.x, dd * b.y * b.y);
+    }
+  }
+  return d;
 }
 
 vec3 regularSample(vec2 worldXY, float h, out vec4 slope) {
@@ -599,6 +690,9 @@ vec3 regularSample(vec2 worldXY, float h, out vec4 slope) {
     float wavelength = 6.2831853 / max(a.z, 1.0e-6);
     float fade = smoothstep(2.0 * h, 4.0 * h, wavelength);
     float amp = a.x * fade;
+#ifdef COAST
+    amp *= coastRegFactor(i);
+#endif
     float theta = a.z * dot(b.xy, worldXY) - a.y * uTime + a.w;
     float s = sin(theta);
     float c = cos(theta);
@@ -616,16 +710,32 @@ vec3 regularSample(vec2 worldXY, float h, out vec4 slope) {
     float dd = -uLambda * amp * coth * a.z * c;
     slope += vec4(deta * b.x, deta * b.y, dd * b.x * b.x, dd * b.y * b.y);
   }
+  if (uNlCount > 0.5) {
+    vec4 nlSlope;
+    d += nonlinearSample(worldXY, h, nlSlope);
+    slope += nlSlope;
+  }
   return d;
 }
 
 /** Total displacement (x, y, z-up) at a water-frame point; h is the local mesh spacing [m]. */
 vec3 seaDisplacement(vec2 waterXY, float h, out vec4 regSlope) {
+#ifdef COAST
+  // The coast's shelter, shoaling and breaking where this water is now (coastWater.ts).
+  coastF = coastFactors(waterXY + uCoastDrift);
+#endif
   vec3 d = regularSample(waterXY, h, regSlope);
+#ifdef COAST
+  if (uCount > 0.5) d += coastBand(0) * cascadeSample(uC0, uSize0, waterXY, h);
+  if (uCount > 1.5) d += coastBand(1) * cascadeSample(uC1, uSize1, waterXY, h);
+  if (uCount > 2.5) d += coastBand(2) * cascadeSample(uC2, uSize2, waterXY, h);
+  if (uCount > 3.5) d += coastBand(3) * cascadeSample(uC3, uSize3, waterXY, h);
+#else
   if (uCount > 0.5) d += cascadeSample(uC0, uSize0, waterXY, h);
   if (uCount > 1.5) d += cascadeSample(uC1, uSize1, waterXY, h);
   if (uCount > 2.5) d += cascadeSample(uC2, uSize2, waterXY, h);
   if (uCount > 3.5) d += cascadeSample(uC3, uSize3, waterXY, h);
+#endif
   return d;
 }
 `;
@@ -637,7 +747,7 @@ vec3 seaDisplacement(vec2 waterXY, float h, out vec4 regSlope) {
  * components are summed analytically (mirror: `regularOverlay` in ocean/overlays.ts).
  * uOverlayP = (depth d under the mean surface [m], water depth [m], elevation scale [m], speed scale [m/s]).
  */
-const OCEAN_OVERLAY_GLSL = /* glsl */ `
+export const OCEAN_OVERLAY_GLSL = /* glsl */ `
 uniform sampler2D uV0;
 uniform sampler2D uV1;
 uniform sampler2D uV2;
@@ -657,6 +767,57 @@ vec4 cascadeVelocity(sampler2D tex, float size, vec2 worldXY, float h) {
   return textureLod(tex, worldXY / size + (0.5 / uN), lod) * w;
 }
 
+// The nonlinear waves' part of seaOrbital (mirror: nonlinearOverlay in ocean/overlays.ts).
+vec4 nonlinearOrbital(vec2 waterXY, float h, float d, float hd) {
+  vec4 o = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) + 0.5 > uNlCount) break;
+    vec4 a = uNlA[i];
+    vec4 b = uNlB[i];
+    float shelter = 1.0;
+#ifdef COAST
+    shelter = coastNlFactor(i);
+#endif
+    float theta = a.y * dot(b.xy, waterXY) - a.x * uTime + a.z;
+    if (a.w < 1.5) {
+      for (int q = 0; q < 6; q++) {
+        vec4 hv = uNlH[i * 6 + q];
+        for (int c4 = 0; c4 < 4; c4++) {
+          if (hv[c4] == 0.0) continue;
+          float n = float(q * 4 + c4 + 1);
+          float k = n * a.y;
+          float amp = shelter * hv[c4] * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / k);
+          float xk = k * uNlDepth;
+          float coth = xk > 20.0 ? 1.0 : 1.0 / tanh(xk);
+          float c = cos(n * theta);
+          o.xy += amp * n * a.x * coth * c * b.xy;
+          o.z += amp * n * a.x * sin(n * theta);
+          o.w += amp * c * depthAtten(k, d, hd);
+        }
+      }
+    } else if (a.w > 2.5) {
+      vec4 e = shelter * smoothstep(2.0 * h, 4.0 * h, 6.2831853 / a.y)
+        * breatherSample(a, b, uNlH[i * 6].xy, theta, waterXY);
+      o.xy += a.x * e.x * b.xy;
+      o.z += a.x * e.y;
+      o.w += e.x * depthAtten(a.y, d, hd);
+    } else {
+      float spacing = uNlH[i * 6].x;
+      float kappa = b.w;
+      float amp = shelter * b.z * smoothstep(2.0 * h, 4.0 * h, 4.0 / kappa);
+      float xi = theta / a.y;
+      float x = xi - spacing * floor(xi / spacing + 0.5);
+      float ch = cosh(min(kappa * abs(x), 30.0));
+      float eta = amp / (ch * ch);
+      float speed = a.x / a.y;
+      o.xy += speed * eta / uNlDepth * b.xy;
+      o.z += speed * 2.0 * kappa * eta * tanh(clamp(kappa * x, -20.0, 20.0));
+      o.w += eta;
+    }
+  }
+  return o;
+}
+
 /** (u, v, w, elevation at depth d) */
 vec4 seaOrbital(vec2 waterXY, float h) {
   vec4 o = vec4(0.0);
@@ -668,6 +829,9 @@ vec4 seaOrbital(vec2 waterXY, float h) {
     vec4 b = uRegB[i];
     float wavelength = 6.2831853 / max(a.z, 1.0e-6);
     float amp = a.x * smoothstep(2.0 * h, 4.0 * h, wavelength);
+#ifdef COAST
+    amp *= coastRegFactor(i);
+#endif
     float theta = a.z * dot(b.xy, waterXY) - a.y * uTime + a.w;
     float s = sin(theta);
     float c = cos(theta);
@@ -680,10 +844,19 @@ vec4 seaOrbital(vec2 waterXY, float h) {
     o.z += amp * a.y * s;
     o.w += amp * c * depthAtten(a.z, d, hd) + a2 * cos(2.0 * theta) * depthAtten(2.0 * a.z, d, hd);
   }
+  if (uNlCount > 0.5) o += nonlinearOrbital(waterXY, h, d, hd);
+#ifdef COAST
+  // coastF was set for this point by seaDisplacement.
+  if (uCount > 0.5) o += coastBand(0) * cascadeVelocity(uV0, uSize0, waterXY, h);
+  if (uCount > 1.5) o += coastBand(1) * cascadeVelocity(uV1, uSize1, waterXY, h);
+  if (uCount > 2.5) o += coastBand(2) * cascadeVelocity(uV2, uSize2, waterXY, h);
+  if (uCount > 3.5) o += coastBand(3) * cascadeVelocity(uV3, uSize3, waterXY, h);
+#else
   if (uCount > 0.5) o += cascadeVelocity(uV0, uSize0, waterXY, h);
   if (uCount > 1.5) o += cascadeVelocity(uV1, uSize1, waterXY, h);
   if (uCount > 2.5) o += cascadeVelocity(uV2, uSize2, waterXY, h);
   if (uCount > 3.5) o += cascadeVelocity(uV3, uSize3, waterXY, h);
+#endif
   return o;
 }
 `;
@@ -698,6 +871,10 @@ varying float vEta;
 varying vec4 vRegSlope;
 varying float vCell;
 varying vec4 vOrbital;
+#ifdef COAST
+varying vec4 vCoast;
+varying float vCoastBreak;
+#endif
 ${OCEAN_DISPLACEMENT_GLSL}
 ${OCEAN_OVERLAY_GLSL}
 
@@ -710,6 +887,10 @@ void main() {
   float h = max(aCell * uMeshScale, 0.02);
   vec4 regSlope;
   vec3 d = seaDisplacement(waterXY, h, regSlope);
+#ifdef COAST
+  vCoast = coastF;
+  vCoastBreak = coastBreaking(worldXY);
+#endif
   vec3 p = vec3(worldXY.x + d.x, d.z, -(worldXY.y + d.y));
   vThreePos = p;
   vLabel = waterXY;
@@ -882,6 +1063,11 @@ varying float vEta;
 varying vec4 vRegSlope;
 varying float vCell;
 varying vec4 vOrbital;
+#ifdef COAST
+// The coast's band factors and breaking strength at this point (OCEAN_VERT, coastWater.ts).
+varying vec4 vCoast;
+varying float vCoastBreak;
+#endif
 // (depth under the mean surface [m], water depth [m], elevation scale [m], speed scale [m/s])
 uniform vec4 uOverlayP;
 
@@ -1305,6 +1491,12 @@ void main() {
   if (uCount > 1.5) s1 = slopeSample(uS1, uSize1, label);
   if (uCount > 2.5 && uDetailCascades > 2.5) s2 = slopeSample(uS2, uSize2, label);
   if (uCount > 3.5 && uDetailCascades > 3.5) s3 = slopeSample(uS3, uSize3, label);
+#ifdef COAST
+  s0 *= vCoast.x;
+  s1 *= vCoast.y;
+  s2 *= vCoast.z;
+  s3 *= vCoast.w;
+#endif
   vec4 sl = vRegSlope + s0 + s1 + s2 + s3;
   float jx = 1.0 + sl.z;
   float jy = 1.0 + sl.w;
@@ -1325,7 +1517,7 @@ void main() {
   vec2 world = label + uDrift;
   float gust = uGustCount > 0.5 ? gustAt(world) : 0.0;
   float squall = squallAt(world);
-  float rough = clamp(0.35 + uWind * 0.05, 0.2, 2.5) * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
+  float rough = ${RIPPLE_ROUGHNESS_GLSL} * (1.0 + 2.5 * max(gust, 0.0)) * (1.0 + squall);
 
   // Close-range ripples: two octaves of the tileable slope texture, aligned with and drifting
   // down the wind. Their mip chains low-pass them with distance; what is filtered away turns
@@ -1373,7 +1565,7 @@ void main() {
 
   // Slope variance the pixel does not resolve [-]: the filtered-away part of every cascade,
   // all of the cascades this quality level skips, the filtered ripples and a capillary floor.
-  float mss = 0.002 + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
+  float mss = ${SUBGRID_SLOPE_VARIANCE_GLSL} + 0.0011 * uWind * (1.0 + 1.5 * max(gust, 0.0));
   float sizes[4] = float[4](uSize0, uSize1, uSize2, uSize3);
   for (int i = 0; i < 4; i++) {
     if (float(i) + 0.5 > uCount) break;
@@ -1557,10 +1749,16 @@ void main() {
   float fresh = 0.0;
   if (uFoamCascades > 0.5) {
     vec2 f = foamSample(uF0, uSize0, foamAt);
+#ifdef COAST
+    f *= min(vCoast.x, 1.0); // the maps grow from the open sea: shelter thins their trails
+#endif
     foamAcc = f.r;
     fresh = f.g;
     if (uFoamCascades > 1.5) {
       f = foamSample(uF1, uSize1, foamAt);
+#ifdef COAST
+      f *= min(vCoast.y, 1.0);
+#endif
       foamAcc = 1.0 - (1.0 - foamAcc) * (1.0 - f.r);
       fresh = max(fresh, f.g);
     } else if (uCount > 1.5) {
@@ -1570,6 +1768,9 @@ void main() {
     }
     if (uFoamCascades > 2.5) {
       f = foamSample(uF2, uSize2, foamAt);
+#ifdef COAST
+      f *= min(vCoast.z, 1.0);
+#endif
       foamAcc = 1.0 - (1.0 - foamAcc) * (1.0 - f.r * 0.8);
       fresh = max(fresh, f.g * 0.8);
     } else if (uCount > 2.5 && uDetailCascades > 2.5) {
@@ -1579,7 +1780,7 @@ void main() {
     }
     // Left-behind foam thins where the surface is stretching again and stays dense where the
     // fine waves still compress it, which gives a 4 m foam texel its metre-scale structure.
-    foamAcc *= mix(0.4, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
+    foamAcc *= mix(${glslFloat(FOAM_STRETCH_FLOOR)}, 1.0, 1.0 - smoothstep(0.8, 1.15, jacobian));
     // Crests breaking this instant show at once, before the maps have built up their trails.
     float instAll = foamInject(jacobian, foamGate(uWhitecap, squall, 1.0, 0.0), 1.0, onCrest);
     foamAcc = max(foamAcc, instAll);
@@ -1605,9 +1806,16 @@ void main() {
       // Streaks come and go along their length instead of running unbroken for kilometres.
       * smoothstep(0.25, 0.65, vnoise(vec2(alongW * 0.004, acrossW * 0.015 + 7.0)));
   }
+#ifdef COAST
+  streaks *= min(1.0, dot(vCoast, vec4(0.25))); // sheltered water keeps fewer wind streaks
+#endif
   float lace = max(fa1.b, fa2.b * 0.85);
   float pattern = clamp(lace * 0.7 + (fa1.a * 0.6 + fa2.a * 0.4) * 0.4, 0.0, 1.0);
   float wake = wakeFoam(label, foot);
+#ifdef COAST
+  // Surf: the coast breaks the sea here (coastField.ts breaking strength).
+  foamAcc = max(foamAcc, smoothstep(0.05, 0.4, vCoastBreak));
+#endif
   float coverage = clamp(foamAcc + streaks * (0.6 + 0.4 * fa1.a) + wake + contact * 0.55, 0.0, 1.0);
   // As foam ages its sheet breaks up into lace: erode the texture by the coverage. Where the
   // texture is filtered away (distance), the coverage itself is the mean.

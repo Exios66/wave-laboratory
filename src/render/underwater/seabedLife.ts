@@ -95,10 +95,45 @@ function cellSeed(ix: number, iy: number): number {
 function onReef(x: number, y: number, reefs: readonly ReefSource[]): boolean {
   for (const r of reefs) {
     const d = Math.hypot(x - r.x, y - r.y);
-    const reach = r.kind === 'seamount' ? r.radius : r.radius * REEF_LAGOON * 1.15;
+    const reach =
+      r.kind === 'seamount' || r.kind === 'ring' ? r.radius : r.radius * REEF_LAGOON * 1.15;
     if (d <= reach) return true;
   }
   return false;
+}
+
+/** How many of each creature a cell holds, drawn in a fixed order so positions never shift. */
+function creatureCounts(rnd: () => number, reef: boolean): [LifeKind, number][] {
+  if (reef) {
+    return [
+      ['urchin', Math.floor(rnd() * 4) + (rnd() < 0.5 ? 1 : 0)],
+      ['anemone', Math.floor(rnd() * 3) + (rnd() < 0.5 ? 1 : 0)],
+      ['starfish', rnd() < 0.6 ? 1 + Math.floor(rnd() * 2) : 0],
+      ['cucumber', rnd() < 0.35 ? 1 : 0],
+      ['crab', rnd() < 0.45 ? 1 + (rnd() < 0.3 ? 1 : 0) : 0],
+    ];
+  }
+  return [
+    ['urchin', rnd() < 0.25 ? 1 : 0],
+    ['anemone', rnd() < 0.12 ? 1 : 0],
+    ['starfish', rnd() < 0.5 ? 1 + Math.floor(rnd() * 2) : 0],
+    ['cucumber', rnd() < 0.5 ? 1 + (rnd() < 0.3 ? 1 : 0) : 0],
+    ['crab', rnd() < 0.35 ? 1 : 0],
+  ];
+}
+
+/** How many corals and rocks a cell holds, drawn in a fixed order. */
+function reefCounts(rnd: () => number, reef: boolean): [LifeKind, number][] {
+  if (!reef) return [['outcrop', rnd() < 0.05 ? 1 : 0]];
+  return [
+    ['fan', Math.floor(rnd() * 3)],
+    ['tube', Math.floor(rnd() * 3)],
+    ['brain', rnd() < 0.5 ? 1 : 0],
+    ['table', rnd() < 0.5 ? 1 : 0],
+    ['softcoral', Math.floor(rnd() * 3)],
+    ['outcrop', rnd() < 0.3 ? 1 : 0],
+    ['arch', rnd() < 0.04 ? 1 : 0],
+  ];
 }
 
 /** The creatures in cell `(ix, iy)`, for a still-water depth and the reefs around. */
@@ -114,64 +149,30 @@ export function seabedLifeInCell(
   const centre = floorDepthAt(cx, cy, envDepth, reefs);
   // Nothing in blue water, nor anywhere near the edge of the shelf.
   if (centre === null || centre > SHELF_MAX_DEPTH + 10) return out;
-  const rnd = mulberry32(cellSeed(ix, iy));
   const reef = onReef(cx, cy, reefs);
-  // How many of each, drawn in a fixed order so the counts never shift the positions.
-  const counts: [LifeKind, number][] = reef
-    ? [
-        ['urchin', Math.floor(rnd() * 4) + (rnd() < 0.5 ? 1 : 0)],
-        ['anemone', Math.floor(rnd() * 3) + (rnd() < 0.5 ? 1 : 0)],
-        ['starfish', rnd() < 0.6 ? 1 + Math.floor(rnd() * 2) : 0],
-        ['cucumber', rnd() < 0.35 ? 1 : 0],
-        ['crab', rnd() < 0.45 ? 1 + (rnd() < 0.3 ? 1 : 0) : 0],
-      ]
-    : [
-        ['urchin', rnd() < 0.25 ? 1 : 0],
-        ['anemone', rnd() < 0.12 ? 1 : 0],
-        ['starfish', rnd() < 0.5 ? 1 + Math.floor(rnd() * 2) : 0],
-        ['cucumber', rnd() < 0.5 ? 1 + (rnd() < 0.3 ? 1 : 0) : 0],
-        ['crab', rnd() < 0.35 ? 1 : 0],
-      ];
-  for (const [kind, n] of counts) {
-    for (let k = 0; k < n; k++) {
-      const x = (ix + rnd()) * LIFE_CELL;
-      const y = (iy + rnd()) * LIFE_CELL;
-      const yaw = rnd() * Math.PI * 2;
-      // Twice life size, like the plants, so they read from the Underwater camera 7-40 m off.
-      const scale = 1.9 + 0.7 * rnd();
-      const phase = rnd();
-      const d = floorDepthAt(x, y, envDepth, reefs);
-      if (d === null || d > SHELF_MAX_DEPTH) continue;
-      out.push({ kind, x, y, yaw, scale, phase });
-    }
+
+  const scatter = (rnd: () => number, kind: LifeKind) => {
+    const x = (ix + rnd()) * LIFE_CELL;
+    const y = (iy + rnd()) * LIFE_CELL;
+    const yaw = rnd() * Math.PI * 2;
+    // Life is drawn at twice its size, like the plants, so it reads from the Underwater camera
+    // 7-40 m off; rock is built to its true size.
+    const grow = 1.9 + 0.7 * rnd();
+    const scale = kind === 'outcrop' || kind === 'arch' ? 1 : grow;
+    const phase = rnd();
+    const d = floorDepthAt(x, y, envDepth, reefs);
+    if (d === null || d > SHELF_MAX_DEPTH) return;
+    if (kind === 'table' && d >= TABLE_MAX_DEPTH) return;
+    out.push({ kind, x, y, yaw, scale, phase });
+  };
+  const rnd = mulberry32(cellSeed(ix, iy));
+  for (const [kind, n] of creatureCounts(rnd, reef)) {
+    for (let k = 0; k < n; k++) scatter(rnd, kind);
   }
-  // The reef: its own stream, drawn in a fixed order, so the creatures above never move.
+  // The reef: its own stream, so the creatures above never move.
   const rr = mulberry32(cellSeed(ix, iy) ^ REEF_SALT);
-  const reefCounts: [LifeKind, number][] = reef
-    ? [
-        ['fan', Math.floor(rr() * 3)],
-        ['tube', Math.floor(rr() * 3)],
-        ['brain', rr() < 0.5 ? 1 : 0],
-        ['table', rr() < 0.5 ? 1 : 0],
-        ['softcoral', Math.floor(rr() * 3)],
-        ['outcrop', rr() < 0.3 ? 1 : 0],
-        ['arch', rr() < 0.04 ? 1 : 0],
-      ]
-    : [['outcrop', rr() < 0.05 ? 1 : 0]];
-  for (const [kind, n] of reefCounts) {
-    for (let k = 0; k < n; k++) {
-      const x = (ix + rr()) * LIFE_CELL;
-      const y = (iy + rr()) * LIFE_CELL;
-      const yaw = rr() * Math.PI * 2;
-      // Corals at twice life size like the creatures; rock is built to its true size.
-      const grow = 1.9 + 0.7 * rr();
-      const scale = kind === 'outcrop' || kind === 'arch' ? 1 : grow;
-      const phase = rr();
-      const d = floorDepthAt(x, y, envDepth, reefs);
-      if (d === null || d > SHELF_MAX_DEPTH) continue;
-      if (kind === 'table' && d >= TABLE_MAX_DEPTH) continue;
-      out.push({ kind, x, y, yaw, scale, phase });
-    }
+  for (const [kind, n] of reefCounts(rr, reef)) {
+    for (let k = 0; k < n; k++) scatter(rr, kind);
   }
   return out;
 }

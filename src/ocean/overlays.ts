@@ -5,7 +5,8 @@
  * ranges so the legend and the shader can never disagree.
  */
 import { pressureAttenuation, stokesSecondAmplitude } from './dispersion';
-import type { ResolvedRegularWave } from './systems';
+import { nonlinearKinematics, nonlinearSurface } from './nonlinearEval';
+import type { ResolvedNonlinearWave, ResolvedRegularWave } from './systems';
 
 /**
  * J = (1 + dDx/dx)(1 + dDy/dy) below this is flagged as breaking. Geometric folding is J < 0;
@@ -80,6 +81,27 @@ export function regularOverlay(
     a2 * Math.cos(2 * theta) * pressureAttenuation(2 * r.k, z, waterDepth);
   const uh = r.amplitude * r.omega * r.cothKh * c;
   return { eta, u: uh * r.dirX, v: uh * r.dirY, w: r.amplitude * r.omega * s, etaAtt };
+}
+
+/** One nonlinear wave (Stokes 5, cnoidal, solitary), mirroring the shader's `nonlinearOrbital`. */
+export function nonlinearOverlay(
+  w: ResolvedNonlinearWave,
+  x: number,
+  y: number,
+  t: number,
+  depthBelow: number,
+): RegularOverlay {
+  const s = nonlinearSurface(w, x, y, t, { eta: 0, dEta: 0, etaT: 0, disp: 0 });
+  const top = nonlinearKinematics(w, x, y, t, 0, { head: 0, uh: 0, w: 0 });
+  const z = -Math.min(Math.max(depthBelow, 0), w.depth);
+  const deep = nonlinearKinematics(w, x, y, t, z, { head: 0, uh: 0, w: 0 });
+  return {
+    eta: s.eta,
+    u: top.uh * w.dirX,
+    v: top.uh * w.dirY,
+    w: top.w,
+    etaAtt: deep.head,
+  };
 }
 
 export function sumRegularOverlay(

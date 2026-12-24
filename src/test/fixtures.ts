@@ -20,6 +20,7 @@ export function jonswap(
     gamma: 3.3,
     directionDeg: 270,
     depthLimited: true,
+    swell: false,
     spreading: { model: 'mitsuyasu', s: 10 },
     seed: 1234,
     ...overrides,

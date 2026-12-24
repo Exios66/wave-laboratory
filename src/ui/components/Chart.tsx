@@ -15,6 +15,8 @@ export interface ChartSeries {
   colorVar: string;
   unit: string;
   dash?: number[];
+  /** Mark every sample with a dot (few, separately measured points). */
+  points?: boolean;
 }
 
 interface ChartProps {
@@ -26,6 +28,8 @@ interface ChartProps {
   yLabel: string;
   logX?: boolean;
   logY?: boolean;
+  /** Redraw when this changes, for data that does not come from the telemetry. */
+  revision?: number;
   /** Text summary for assistive tech. */
   summary: string;
 }
@@ -54,6 +58,7 @@ export default function Chart({
   yLabel,
   logX,
   logY,
+  revision,
   summary,
 }: ChartProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -97,7 +102,7 @@ export default function Chart({
           stroke: cssVar(s.colorVar),
           width: 1.6,
           ...(s.dash ? { dash: s.dash } : {}),
-          points: { show: false },
+          points: { show: s.points ?? false, size: 6 },
         })),
       ],
     };
@@ -128,6 +133,10 @@ export default function Chart({
     };
     // Rebuild when the series set, axes or theme change.
   }, [seriesKey, xLabel, yLabel, logX, logY, theme, series]);
+
+  useEffect(() => {
+    if (revision !== undefined) plotRef.current?.setData(getDataRef.current() as uPlot.AlignedData);
+  }, [revision]);
 
   return (
     <figure className="chart" aria-label={`${title}. ${summary}`}>

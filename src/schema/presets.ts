@@ -129,6 +129,7 @@ export const PRESETS: readonly Preset[] = [
           gamma: 3.3,
           directionDeg: 0,
           depthLimited: true,
+          swell: false,
           spreading: spreading(10),
           seed: 20240,
         },
@@ -160,6 +161,7 @@ export const PRESETS: readonly Preset[] = [
           gamma: 3.3,
           directionDeg: 0,
           depthLimited: true,
+          swell: false,
           spreading: spreading(12),
           seed: 1995,
         },
@@ -187,12 +189,14 @@ export const PRESETS: readonly Preset[] = [
     title: 'Agulhas Current · light bulk carrier',
     summary:
       'A ballasted ship runs down the Agulhas Current off South Africa against a Southern Ocean ' +
-      'swell: the current sets it along and Doppler shortens the waves it meets.',
+      'swell and the wind sea of a Bf 6 wind: the current sets it along and Doppler shortens ' +
+      'the waves it meets.',
     experiment: experiment(
       'Agulhas Current · light bulk carrier',
       'The Agulhas Current flows south-west at up to 2 m/s, straight into the swell arriving ' +
         'from the Southern Ocean, and is notorious for freak waves. Here a 1.8 m/s current runs ' +
-        'against a 12 s swell and a ship loaded to 60 % of its design displacement (high ' +
+        'against a 12 s swell, under a 12 m/s wind that raises its own sea over 300 km, and a ' +
+        'ship loaded to 60 % of its design displacement (high ' +
         'freeboard, red bottom paint showing) heads down-current. The current is uniform: the ' +
         'waves are Doppler shifted, but the steepening on the current edge is not modelled.',
       env({
@@ -215,9 +219,11 @@ export const PRESETS: readonly Preset[] = [
           gamma: 5,
           directionDeg: 225,
           depthLimited: true,
+          swell: true,
           spreading: spreading(40),
           seed: 1858,
         },
+        weatherSea('agulhas-sea', 'Wind sea', 300, 1866, 8),
       ],
       [
         vessel('ship-1', 'cargo-ship', 'MV Cape Agulhas', {
@@ -298,6 +304,7 @@ export const PRESETS: readonly Preset[] = [
           gamma: 3.3,
           directionDeg: 315,
           depthLimited: true,
+          swell: false,
           spreading: spreading(8),
           seed: 1953,
         },
@@ -376,6 +383,7 @@ export const PRESETS: readonly Preset[] = [
           gamma: 5,
           directionDeg: 225,
           depthLimited: true,
+          swell: true,
           spreading: spreading(60, 'cos2s'),
           seed: 4242,
         },
@@ -404,7 +412,7 @@ export const PRESETS: readonly Preset[] = [
     experiment: experiment(
       'Wave tank: Wigley hull',
       'Regular waves make response amplitude operators (RAOs) easy to read: heave and pitch ' +
-        'amplitudes divided by the wave amplitude. Change the period to sweep the RAO.',
+        'amplitudes divided by the wave amplitude. The Response tab sweeps the period for you.',
       env({ windSpeed: 2, choppiness: 0.6 }),
       [
         {
@@ -512,6 +520,7 @@ export const PRESETS: readonly Preset[] = [
           gamma: 4,
           directionDeg: 250,
           depthLimited: true,
+          swell: true,
           spreading: spreading(40, 'cos2s'),
           seed: 7,
         },
@@ -521,13 +530,175 @@ export const PRESETS: readonly Preset[] = [
     ),
   },
   {
+    id: 'steep-stokes-5',
+    title: 'Steep regular wave · Stokes 5th order',
+    summary:
+      "A 7 m, 10 s wave in deep water (H/L = 0.045) drawn with Fenton's fifth-order Stokes " +
+      'theory: sharp crests, flat troughs, a longer wave than linear theory gives.',
+    experiment: experiment(
+      'Steep regular wave · Stokes 5th order',
+      'Fifth-order Stokes theory (Fenton 1985) in deep water. Compare with the 2nd-order ' +
+        'default by switching the wave theory in the inspector: at this steepness the crest ' +
+        'is ~15 % higher than the trough is deep, and the wavelength is a little longer than ' +
+        'linear theory gives for the same period. The height is clamped at the Miche limit.',
+      env({ depth: 200, windSpeed: 3 }),
+      [
+        {
+          id: 'stokes-1',
+          name: 'Stokes 5 wave',
+          kind: 'regular',
+          enabled: true,
+          height: 7,
+          period: 10,
+          phaseDeg: 0,
+          directionDeg: 270,
+          theory: 'stokes5',
+        },
+      ],
+      [vessel('lifeboat-1', 'lifeboat', 'Lifeboat', { headingDeg: 90, speedKn: 4 })],
+      [gauge(60, 0)],
+    ),
+  },
+  {
+    id: 'shoaling-cnoidal',
+    title: 'Shoaling swell · cnoidal waves',
+    summary:
+      'A long 18 s swell in 3 m of water (Ursell number in the hundreds): peaked crests ' +
+      'and broad flat troughs, the cnoidal regime.',
+    experiment: experiment(
+      'Shoaling swell · cnoidal waves',
+      'In water this shallow a long swell is no longer sinusoidal. The cnoidal solution of the ' +
+        'Korteweg-de Vries equation gives narrow crests separated by wide troughs, and a wave ' +
+        'that travels faster than √(g h). The elliptic parameter m and the Ursell number are ' +
+        'shown in the wave inspector. A lifeboat rides over the crests.',
+      env({ depth: 3, windSpeed: 2 }),
+      [
+        {
+          id: 'cnoidal-1',
+          name: 'Cnoidal swell',
+          kind: 'regular',
+          enabled: true,
+          height: 0.7,
+          period: 18,
+          phaseDeg: 0,
+          directionDeg: 270,
+          theory: 'cnoidal',
+        },
+      ],
+      [vessel('lifeboat-1', 'lifeboat', 'Lifeboat', { headingDeg: 90, speedKn: 0 })],
+      [gauge(30, 0)],
+    ),
+  },
+  {
+    id: 'solitary-basin',
+    title: 'Solitary wave · shallow basin',
+    summary:
+      'A single 1.2 m sech² hump rolls through 4 m of water and passes a moored barge: ' +
+      'no trough, no dispersion.',
+    experiment: experiment(
+      'Solitary wave · shallow basin',
+      'A Boussinesq solitary wave: a single elevation that keeps its shape and moves at ' +
+        '√(g (h + H)). The basin is periodic, so the hump returns every few hundred metres. ' +
+        'Tsunami-style demonstration; the wave height is limited to 0.78 of the depth.',
+      env({ depth: 4, windSpeed: 0 }),
+      [
+        {
+          id: 'solitary-1',
+          name: 'Solitary wave',
+          kind: 'solitary',
+          enabled: true,
+          height: 1.2,
+          spacing: 0,
+          phaseDeg: 0,
+          directionDeg: 270,
+        },
+      ],
+      [vessel('barge-1', 'box-barge', 'Barge', { x: 40, headingDeg: 0, speedKn: 0 })],
+      [gauge(80, 0)],
+    ),
+  },
+  {
+    id: 'peregrine-breather',
+    title: 'Peregrine breather · trawler',
+    summary:
+      'A regular 4 m swell grows one crest three times its amplitude at t = 90 s, then forgets ' +
+      'it: the rogue wave of the nonlinear Schrödinger equation.',
+    experiment: experiment(
+      'Peregrine breather · trawler',
+      'In deep water a regular swell is unstable: energy flows from the waves around into one. ' +
+        'Peregrine (1983) found the extreme case, a crest exactly three times the background ' +
+        'amplitude that appears once and leaves no trace. Unlike the focused group it is not a ' +
+        'chance meeting of many waves. Watch the gauge, where the crest reaches 6 m at t = 90 s.',
+      env({ depth: 4000, windSpeed: 4, sunElevationDeg: 22 }),
+      [
+        {
+          id: 'breather-1',
+          name: 'Breather',
+          kind: 'breather',
+          enabled: true,
+          height: 4,
+          period: 9,
+          focusX: 60,
+          focusY: 0,
+          focusTime: 90,
+          directionDeg: 270,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 270, speedKn: 0 })],
+      [gauge(60, 0)],
+    ),
+  },
+  {
+    id: 'reef-lagoon',
+    title: 'Reef lagoon · swell on the ring',
+    summary:
+      'A 5 m swell breaks on a coral ring 250 m out, and a trawler lies in the quieter water ' +
+      'inside. Compare the gauges on either side of the reef.',
+    experiment: experiment(
+      'Reef lagoon · swell on the ring',
+      'The coast is part of the physics here: the swell shoals and breaks on the reef rim, 4 m ' +
+        'deep, which lets through waves of about 2 m and no more. The pass on the south-west ' +
+        'side is the one deep way out. The rim is shallower than some hulls: swap the trawler ' +
+        'for a tanker, sail her west and she grounds.',
+      env({
+        windSpeed: 6,
+        windDirectionDeg: 270,
+        sunElevationDeg: 38,
+        coast: { kind: 'homeReef', version: 1 },
+      }),
+      [
+        {
+          id: 'swell-1',
+          name: 'Ocean swell',
+          kind: 'spectrum',
+          enabled: true,
+          spectrum: 'jonswap',
+          hs: 5,
+          tp: 12,
+          gamma: 5,
+          directionDeg: 270,
+          depthLimited: false,
+          swell: true,
+          spreading: spreading(40),
+          seed: 88,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 270, speedKn: 0 })],
+      [
+        gauge(-300, 0, 'gauge-out', 'Outside the reef'),
+        gauge(-200, 0, 'gauge-in', 'Inside the lagoon'),
+      ],
+    ),
+  },
+  {
     id: 'at-anchor',
     title: 'At anchor in a swell',
     summary:
-      'A cargo ship riding to her anchor in 28 m of water: she weathervanes into the wind, the chain lifts and settles with the swell.',
+      'A cargo ship riding to her anchor in 28 m of water: she weathervanes into the wind, the chain lifts and settles with the swell and the short wind sea.',
     experiment: experiment(
       'At anchor in a swell',
-      'The anchor is down with five times the depth in chain. Wind and swell load the catenary, ' +
+      'The anchor is down with five times the depth in chain. Wind, swell and the short sea the ' +
+        'wind raises across 20 km of open water load the catenary, ' +
         'which pulls the bow back toward the anchor; weigh anchor from the inspector to set her ' +
         'adrift, or raise the wind until the anchor drags.',
       env({ depth: 28, windSpeed: 14, windDirectionDeg: 250, waterType: 'coastal-3' }),
@@ -543,9 +714,11 @@ export const PRESETS: readonly Preset[] = [
           gamma: 3.3,
           directionDeg: 250,
           depthLimited: true,
+          swell: true,
           spreading: spreading(30, 'cos2s'),
           seed: 18,
         },
+        weatherSea('anchor-sea', 'Wind sea', 20, 1818, 8),
       ],
       [
         vessel('cargo-1', 'cargo-ship', 'Cargo ship', {

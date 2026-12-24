@@ -25,6 +25,12 @@
   new sea the renderer reads one texel back and compares it with the CPU transform; a mismatch
   is `console.error`, which `e2e/app.spec.ts` fails on. Devices without 32-bit float render
   targets use 16-bit half-float and skip that readback.
+- **Nonlinear steady waves follow the same rule.** `ocean/nonlinear.ts` solves Fenton Stokes 5,
+  cnoidal and solitary waves; `ocean/nonlinearEval.ts` samples them on the CPU (surface, pressure,
+  velocity, vessel columns) and `render/ocean/nonlinearMirror.ts` packs them into the
+  `uNlA/uNlB/uNlH` uniforms read by `nonlinearSample` in the ocean shader (up to 4 waves, 24
+  harmonics each). The same file holds a CPU mirror of the GLSL; its unit test checks elevation,
+  horizontal displacement and slopes against the CPU field.
 - **Fixed timestep, deterministic.** Physics advances in exact steps of `experiment.timestep`.
   The main thread only says how much simulated time should pass. The `SimClient` keeps at most
   one request in flight, so a slow machine runs slower than real time (and says so) instead of
@@ -164,6 +170,12 @@
   range from the drawn sea's H_s (`GpuOceanData.hs`, kept in the store as `oceanHs` so the legend
   reads the same value); the pressure depth is UI state (`overlayDepth`), not saved in
   experiments, and is capped at the water depth (the legend labels the depth actually drawn).
+  The velocity overlay also draws arrows (`render/overlays/flowArrows.ts`): one instanced draw of a
+  48 × 48 grid of world points, whose vertex shader calls the same `seaDisplacement` and
+  `seaOrbital`, so the arrows ride the drawn surface and agree with its colours. The grid spacing
+  follows the camera distance in 1-2-5 steps; the legend has a switch for them.
+- **Response sweep.** `sim/raoWorker.ts` is a second worker that exists only while a sweep runs, so
+  the live simulation keeps its pace. `ui/raoStore.ts` holds the points and outlives the tab.
 - **Ambient world.** Decorative scenery is a stack of `SceneryLayer`s updated once per frame with
   a read-only `SceneryFrame` (`calm`, `daylight`, `hs`, vessel positions, `underwater`,
   `waterType`, `tier`); nothing a layer does feeds back into the ocean or the hull forces.

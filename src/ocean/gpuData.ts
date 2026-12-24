@@ -4,7 +4,32 @@
  */
 import type { Environment, OceanQuality, WaveSystem } from '../schema/experiment';
 import { buildCascadeSpectrum, cascadeSpecs, visualGridSize } from './cascades';
-import { resolveSea, type ResolvedRegularWave } from './systems';
+import { type CoastBand, regularBand } from './coast/bands';
+import { resolveSea, type ResolvedNonlinearWave, type ResolvedRegularWave } from './systems';
+
+/** Analytic (regular, focused, long-swell) components the renderer's shader has slots for. */
+export const MAX_REGULAR = 48;
+/** Nonlinear steady waves (Stokes 5, cnoidal, solitary) the shader has slots for. */
+export const MAX_NONLINEAR = 4;
+
+/**
+ * The analytic waves the view draws: all of them when they fit, otherwise the `max` with the
+ * largest amplitude, kept in their original order. Ships feel every component either way.
+ */
+export function gpuRegular(
+  regular: readonly ResolvedRegularWave[],
+  max: number,
+): ResolvedRegularWave[] {
+  if (regular.length <= max) return [...regular];
+  const keep = new Set(
+    regular
+      .map((r, i) => ({ a: r.amplitude, i }))
+      .sort((p, q) => q.a - p.a || p.i - q.i)
+      .slice(0, max)
+      .map((e) => e.i),
+  );
+  return regular.filter((_, i) => keep.has(i));
+}
 
 export interface GpuCascade {
   index: number;
@@ -33,6 +58,8 @@ export interface GpuCascade {
 export interface GpuOceanData {
   cascades: GpuCascade[];
   regular: ResolvedRegularWave[];
+  /** Stokes 5 / cnoidal / solitary waves drawn by the nonlinear shader path. */
+  nonlinear: ResolvedNonlinearWave[];
   depth: number;
   gravity: number;
   choppiness: number;
@@ -40,6 +67,13 @@ export interface GpuOceanData {
   hs: number;
   /** Spectral mean period Tm01 = 2π m0 / m1 of everything represented [s]; 0 for a flat sea. */
   meanPeriod: number;
+  /**
+   * Coast band of each analytic wave the view draws (`gpuRegular(regular, MAX_REGULAR)`, in that
+   * order): the band whose height factor scales it. All 0 on the open sea.
+   */
+  regularBand: Uint8Array;
+  /** The same for each nonlinear wave, in {@link nonlinear} order. */
+  nonlinearBand: Uint8Array;
 }
 
 /**
@@ -69,6 +103,7 @@ export function buildGpuOceanData(
   waves: readonly WaveSystem[],
   env: Environment,
   quality: OceanQuality,
+  coastBands: readonly CoastBand[] | null = null,
 ): GpuOceanData {
   const sea = resolveSea(waves, env);
   const n = visualGridSize(quality);
@@ -112,13 +147,33 @@ export function buildGpuOceanData(
     m0 += e;
     m1 += e * r.omega;
   }
+  for (const w of sea.nonlinear) {
+    for (const a of w.harmonics) {
+      m0 += (a * a) / 2;
+      m1 += ((a * a) / 2) * w.omega;
+      variance += (a * a) / 2;
+    }
+    if (w.breather) {
+      const e = w.breather.a0 ** 2 / 2;
+      m0 += e;
+      m1 += e * w.omega;
+      variance += e;
+    }
+  }
   return {
     cascades,
     regular: sea.regular,
+    nonlinear: sea.nonlinear,
     depth: env.depth,
     gravity: env.gravity,
     choppiness: env.choppiness,
     hs: 4 * Math.sqrt(variance),
     meanPeriod: m1 > 0 ? (2 * Math.PI * m0) / m1 : 0,
+    regularBand: Uint8Array.from(gpuRegular(sea.regular, MAX_REGULAR), (r) =>
+      coastBands ? regularBand((2 * Math.PI) / r.omega, coastBands) : 0,
+    ),
+    nonlinearBand: Uint8Array.from(sea.nonlinear, (w) =>
+      coastBands ? regularBand((2 * Math.PI) / w.omega, coastBands) : 0,
+    ),
   };
 }

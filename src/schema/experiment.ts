@@ -54,6 +54,11 @@ export const SpectrumSystemSchema = z.object({
   gamma: finite().min(1).max(10).default(3.3),
   /** Apply the TMA (Kitaigorodskii) finite-depth correction. H_s is then re-normalised. */
   depthLimited: z.boolean().default(true),
+  /**
+   * A swell from a distant storm rather than a local wind sea. Its short waves have died away on
+   * the way, so the spectrum is tapered above about twice its peak frequency.
+   */
+  swell: z.boolean().default(false),
   spreading: SpreadingSchema,
   seed: z.number().int().min(0).max(0xffffffff),
 });
@@ -82,6 +87,27 @@ export const RegularWaveSystemSchema = z.object({
   /** Wave period T [s]. */
   period: finite().min(0.3).max(30),
   phaseDeg: finite().min(-360).max(360).default(0),
+  /**
+   * Wave theory. Absent means 'stokes2', which is what every earlier version drew: a linear wave
+   * plus the second-order Stokes harmonic (when choppiness is above zero). 'airy' is the pure
+   * linear wave, 'stokes5' Fenton's (1985) fifth-order Stokes wave, 'cnoidal' the KdV wave for
+   * shallow, long waves.
+   */
+  theory: z.enum(['airy', 'stokes2', 'stokes5', 'cnoidal']).optional(),
+});
+
+/**
+ * A solitary wave (Boussinesq sech² hump) travelling over the mean depth. The lab is periodic,
+ * so humps repeat every `spacing` metres (0 = automatic).
+ */
+export const SolitaryWaveSystemSchema = z.object({
+  ...waveSystemBase,
+  kind: z.literal('solitary'),
+  /** Crest height above the still water level [m] (limited to 0.78 of the depth). */
+  height: finite().min(0).max(30),
+  /** Distance between repeated humps [m]; 0 chooses 24 decay lengths. */
+  spacing: finite().min(0).max(20000).default(0),
+  phaseDeg: finite().min(-360).max(360).default(0),
 });
 
 /**
@@ -104,16 +130,37 @@ export const FocusedWaveSystemSchema = z.object({
   seed: z.number().int().min(0).max(0xffffffff).default(1),
 });
 
+/**
+ * Peregrine breather: the deep-water rogue wave of the nonlinear Schrödinger equation. A regular
+ * wave of the given height grows one crest three times its amplitude at the focus.
+ */
+export const BreatherWaveSystemSchema = z.object({
+  ...waveSystemBase,
+  kind: z.literal('breather'),
+  /** Height H of the background wave, crest to trough [m]. The peak crest is 1.5 H. */
+  height: finite().min(0).max(20),
+  /** Period of the background wave [s]. */
+  period: finite().min(2).max(20),
+  /** Focus point [m] and time [s]. */
+  focusX: finite().min(-5000).max(5000).default(0),
+  focusY: finite().min(-5000).max(5000).default(0),
+  focusTime: finite().min(0).max(3600).default(60),
+});
+
 export const WaveSystemSchema = z.discriminatedUnion('kind', [
   SpectrumSystemSchema,
   WindSeaSystemSchema,
   RegularWaveSystemSchema,
+  SolitaryWaveSystemSchema,
   FocusedWaveSystemSchema,
+  BreatherWaveSystemSchema,
 ]);
 export type WaveSystem = z.infer<typeof WaveSystemSchema>;
 export type SpectrumSystem = z.infer<typeof SpectrumSystemSchema>;
 export type WindSeaSystem = z.infer<typeof WindSeaSystemSchema>;
 export type RegularWaveSystem = z.infer<typeof RegularWaveSystemSchema>;
+export type SolitaryWaveSystem = z.infer<typeof SolitaryWaveSystemSchema>;
+export type BreatherWaveSystem = z.infer<typeof BreatherWaveSystemSchema>;
 export type FocusedWaveSystem = z.infer<typeof FocusedWaveSystemSchema>;
 
 export const WaterTypeSchema = z.enum([
@@ -129,6 +176,19 @@ export const WaterTypeSchema = z.enum([
   'coastal-9',
 ]);
 export type WaterType = z.infer<typeof WaterTypeSchema>;
+
+/** The coast an experiment has: it shelters, shoals and breaks the sea ships feel and see. */
+export const CoastKindSchema = z.enum(['none', 'homeReef', 'islands']);
+export type CoastKind = z.infer<typeof CoastKindSchema>;
+/**
+ * The coast setting. `version` names the seabed and island layout the coast was saved with, so a
+ * later change to them can keep old files reproducible.
+ */
+export const CoastSchema = z.object({
+  kind: CoastKindSchema.default('none'),
+  version: z.literal(1).default(1),
+});
+export type Coast = z.infer<typeof CoastSchema>;
 
 export const EnvironmentSchema = z.object({
   /** Still-water depth [m]. Values ≥ 1000 behave as deep water. */
@@ -155,6 +215,8 @@ export const EnvironmentSchema = z.object({
   sunAzimuthDeg: finite().min(0).max(360).default(220),
   /** Jerlov optical water type: colour and clarity of the water (rendering only). */
   waterType: WaterTypeSchema.default('oceanic-ib'),
+  /** The coast: none (open sea), the home reef ring round the start, or the islands. */
+  coast: CoastSchema.default({ kind: 'none', version: 1 }),
 });
 export type Environment = z.infer<typeof EnvironmentSchema>;
 
@@ -274,13 +336,16 @@ export type ProbeConfig = z.infer<typeof ProbeSchema>;
 export const OceanQualitySchema = z.enum(['low', 'medium', 'high', 'ultra']);
 export type OceanQuality = z.infer<typeof OceanQualitySchema>;
 
+/** Wave systems one experiment can hold. */
+export const MAX_WAVE_SYSTEMS = 8;
+
 export const ExperimentSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   name: z.string().min(1).max(80),
   description: z.string().max(2000).default(''),
   environment: EnvironmentSchema,
   weather: WeatherSchema.default(DEFAULT_WEATHER),
-  waves: z.array(WaveSystemSchema).max(8),
+  waves: z.array(WaveSystemSchema).max(MAX_WAVE_SYSTEMS),
   vessels: z.array(VesselSchema).max(8),
   probes: z.array(ProbeSchema).max(8),
   /** Fixed physics timestep [s]. */

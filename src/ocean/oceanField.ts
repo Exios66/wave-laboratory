@@ -25,8 +25,24 @@ import {
   tanhKh,
   verticalAttenuation,
 } from './dispersion';
+import type { CoastBand } from './coast/bands';
+import { coastBands, regularBand } from './coast/bands';
+import type { CoastField } from './coast/coastField';
 import { FFT, signedIndex } from './fft';
-import { resolveSea, type ResolvedRegularWave, type ResolvedSea } from './systems';
+import {
+  nonlinearKinematics,
+  nonlinearSurface,
+  type NonlinearKinematics,
+  type NonlinearSurface,
+} from './nonlinearEval';
+import { currentVelocity } from './current';
+import {
+  equivalentWave,
+  resolveSea,
+  type ResolvedNonlinearWave,
+  type ResolvedRegularWave,
+  type ResolvedSea,
+} from './systems';
 
 /** Field slots evaluated per cascade (packed two-per-FFT). */
 const enum F {
@@ -132,6 +148,14 @@ export class OceanField {
   /** Uniform surface current, world frame [m/s]. Waves are advected with it. */
   readonly currentX: number;
   readonly currentY: number;
+  /** The coast's transfer field, or null on the open sea (no factor is applied at all). */
+  private coastField: CoastField | null = null;
+  /** Coast band of each physics cascade (its cascade index) and of each analytic wave. */
+  private readonly cascadeBand: Int32Array;
+  private regBand: Int32Array;
+  private nlBand: Int32Array;
+  /** Coast factors at the last label point, per band; all 1 on the open sea. */
+  private readonly fac = new Float64Array(4).fill(1);
 
   constructor(waves: readonly WaveSystem[], env: Environment, opts: OceanFieldOptions = {}) {
     this.env = env;
@@ -150,6 +174,9 @@ export class OceanField {
     this.cascades = specs
       .map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
       .filter((c) => c.variance > 0);
+    this.cascadeBand = Int32Array.from(this.cascades, (c) => c.spec.index);
+    this.regBand = new Int32Array(this.sea.regular.length);
+    this.nlBand = new Int32Array(this.sea.nonlinear.length);
     this.work = Array.from({ length: F.Count / 2 }, () => new Float64Array(2 * this.n * this.n));
     this.kx = new Float64Array(this.n);
     this.ky = new Float64Array(this.n);
@@ -157,8 +184,78 @@ export class OceanField {
     this.ky.set(this.kx);
   }
 
+  /** The coast's bands, or null on the open sea. */
+  get coastBands(): readonly CoastBand[] | null {
+    return this.coastField ? this.coastField.bands : null;
+  }
+
+  get coast(): CoastField | null {
+    return this.coastField;
+  }
+
+  /**
+   * Let the sea feel a coast (null: the open sea again). Every cascade term and analytic wave is
+   * then scaled by the coast's factor for its band at the wave's world label point.
+   */
+  setCoast(coast: CoastField | null): void {
+    this.coastField = coast;
+    this.fac.fill(1);
+    this.regBand = coast
+      ? Int32Array.from(this.sea.regular, (r) => regularBand((2 * Math.PI) / r.omega, coast.bands))
+      : new Int32Array(this.sea.regular.length);
+    this.nlBand = coast
+      ? Int32Array.from(this.sea.nonlinear, (w) =>
+          regularBand((2 * Math.PI) / w.omega, coast.bands),
+        )
+      : new Int32Array(this.sea.nonlinear.length);
+  }
+
+  /** Seabed depth [m] at world (x, y): the coast's, or the open sea's `env.depth`. */
+  seabedDepth(x: number, y: number): number {
+    return this.coastField ? this.coastField.depth(x, y) : this.env.depth;
+  }
+
+  /**
+   * The open sea described for a coast: one band per cascade (all four, the visual one included)
+   * and the open sea's significant height [m].
+   */
+  openSeaBands(): { bands: CoastBand[]; hsOpen: number } {
+    const cascades = cascadeSpecs(CASCADE_SIZES).map(
+      (spec) =>
+        this.cascades.find((c) => c.spec.index === spec.index && c.spec.size === spec.size) ??
+        buildCascadeSpectrum(spec, this.n, this.sea.spectral, this.sea.dispersion),
+    );
+    let variance = 0;
+    for (const c of cascades) variance += c.variance;
+    // Focused groups and solitary humps are transient, so they shape the bands only when nothing
+    // steady does.
+    const nonlinear = this.sea.nonlinear;
+    let steady = [
+      ...this.sea.regular.filter((r) => !r.group),
+      ...nonlinear.filter((w) => w.kind !== 'solitary').map(equivalentWave),
+    ];
+    if (!(variance > 0) && steady.length === 0)
+      steady = [...this.sea.regular, ...nonlinear.map(equivalentWave)];
+    for (const r of steady) variance += (r.amplitude * r.amplitude) / 2;
+    return {
+      bands: coastBands(cascades, steady, this.env.depth, this.g),
+      hsOpen: 4 * Math.sqrt(variance),
+    };
+  }
+
+  /** Coast factors at the water-frame label (x0, y0) at time t, into `fac`. */
+  private coastAt(x0: number, y0: number, t: number): void {
+    if (this.coastField) {
+      this.coastField.factorsAt(x0 + this.currentX * t, y0 + this.currentY * t, this.fac);
+    }
+  }
+
   get regularWaves(): readonly ResolvedRegularWave[] {
     return this.sea.regular;
+  }
+
+  get nonlinearWaves(): readonly ResolvedNonlinearWave[] {
+    return this.sea.nonlinear;
   }
 
   /** Make sure snapshots bracket time t (computing new ones as needed). */
@@ -315,18 +412,32 @@ export class OceanField {
     let dy = 0;
     const a = this.snapA!.cascades;
     const b = this.snapB!.cascades;
+    const fac = this.fac;
+    this.coastAt(x0, y0, t);
     for (let c = 0; c < a.length; c++) {
       const ca = a[c]!;
       const cb = b[c]!;
-      dx += lerpField(ca, cb, F.Dx, x0, y0, w);
-      dy += lerpField(ca, cb, F.Dy, x0, y0, w);
+      const f = fac[this.cascadeBand[c]!]!;
+      dx += f * lerpField(ca, cb, F.Dx, x0, y0, w);
+      dy += f * lerpField(ca, cb, F.Dy, x0, y0, w);
     }
     const lambda = this.env.choppiness;
-    for (const r of this.sea.regular) {
+    const regular = this.sea.regular;
+    for (let i = 0; i < regular.length; i++) {
+      const r = regular[i]!;
+      const amp = r.amplitude * fac[this.regBand[i]!]!;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
-      const s = -lambda * r.amplitude * r.cothKh * Math.sin(theta);
+      const s = -lambda * amp * r.cothKh * Math.sin(theta);
       dx += s * r.dirX;
       dy += s * r.dirY;
+    }
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
+      const d = f * lambda * nonlinearSurface(nw, x0, y0, t, this.nlSurface).disp;
+      dx += d * nw.dirX;
+      dy += d * nw.dirY;
     }
     out[0] = dx;
     out[1] = dy;
@@ -352,6 +463,8 @@ export class OceanField {
   }
 
   private readonly label: [number, number] = [0, 0];
+  private readonly nlSurface: NonlinearSurface = { eta: 0, dEta: 0, etaT: 0, disp: 0 };
+  private readonly nlKin: NonlinearKinematics = { head: 0, uh: 0, w: 0 };
 
   /** Surface elevation, slope and vertical velocity at world point (x, y) and time t. */
   surface(x: number, y: number, t: number, out?: SurfaceSample): SurfaceSample {
@@ -367,28 +480,43 @@ export class OceanField {
     let et = 0;
     const a = this.snapA!.cascades;
     const b = this.snapB!.cascades;
+    const fac = this.fac;
+    this.coastAt(x0, y0, t);
     for (let c = 0; c < a.length; c++) {
       const ca = a[c]!;
       const cb = b[c]!;
-      eta += (1 - w) * hermiteEta(ca, x0, y0) + w * hermiteEta(cb, x0, y0);
-      sx += lerpField(ca, cb, F.EtaX, x0, y0, w);
-      sy += lerpField(ca, cb, F.EtaY, x0, y0, w);
-      et += lerpField(ca, cb, F.EtaT, x0, y0, w);
+      const f = fac[this.cascadeBand[c]!]!;
+      eta += f * ((1 - w) * hermiteEta(ca, x0, y0) + w * hermiteEta(cb, x0, y0));
+      sx += f * lerpField(ca, cb, F.EtaX, x0, y0, w);
+      sy += f * lerpField(ca, cb, F.EtaY, x0, y0, w);
+      et += f * lerpField(ca, cb, F.EtaT, x0, y0, w);
     }
-    for (const r of this.sea.regular) {
+    const regular = this.sea.regular;
+    for (let i = 0; i < regular.length; i++) {
+      const r = regular[i]!;
+      const f = fac[this.regBand[i]!]!;
+      const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
       const s = Math.sin(theta);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth)
-          : 0;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
       const c2 = Math.cos(2 * theta);
       const s2 = Math.sin(2 * theta);
-      eta += r.amplitude * c + a2 * c2;
-      sx += (-r.amplitude * r.k * s - 2 * a2 * r.k * s2) * r.dirX;
-      sy += (-r.amplitude * r.k * s - 2 * a2 * r.k * s2) * r.dirY;
-      et += r.amplitude * r.omega * s + 2 * a2 * r.omega * s2;
+      eta += amp * c + a2 * c2;
+      sx += (-amp * r.k * s - 2 * a2 * r.k * s2) * r.dirX;
+      sy += (-amp * r.k * s - 2 * a2 * r.k * s2) * r.dirY;
+      et += amp * r.omega * s + 2 * a2 * r.omega * s2;
+    }
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
+      const ns = nonlinearSurface(nw, x0, y0, t, this.nlSurface);
+      eta += f * ns.eta;
+      sx += f * ns.dEta * nw.dirX;
+      sy += f * ns.dEta * nw.dirY;
+      et += f * ns.etaT;
     }
     // Slopes are w.r.t. the Lagrangian label; good to first order in steepness.
     res.eta = eta;
@@ -426,34 +554,47 @@ export class OceanField {
     let wv = 0;
     const a = this.snapA!.cascades;
     const b = this.snapB!.cascades;
+    const fac = this.fac; // set by surface() at this label
     for (let c = 0; c < a.length; c++) {
       const ca = a[c]!;
       const cb = b[c]!;
-      const p0 = (1 - wgt) * hermiteEta(ca, x0, y0) + wgt * hermiteEta(cb, x0, y0);
-      const p1 = lerpField(ca, cb, F.P1, x0, y0, wgt);
-      const p2 = lerpField(ca, cb, F.P2, x0, y0, wgt);
-      const p3 = lerpField(ca, cb, F.P3, x0, y0, wgt);
+      const f = fac[this.cascadeBand[c]!]!;
+      const p0 = f * ((1 - wgt) * hermiteEta(ca, x0, y0) + wgt * hermiteEta(cb, x0, y0));
+      const p1 = f * lerpField(ca, cb, F.P1, x0, y0, wgt);
+      const p2 = f * lerpField(ca, cb, F.P2, x0, y0, wgt);
+      const p3 = f * lerpField(ca, cb, F.P3, x0, y0, wgt);
       head += profile(zeta, ca.levels, p0, p1, p2, p3, ca.kRef);
       const att = Math.exp(ca.kRef * Math.max(zeta, -h));
-      u += att * lerpField(ca, cb, F.Ux, x0, y0, wgt);
-      v += att * lerpField(ca, cb, F.Uy, x0, y0, wgt);
-      wv += att * lerpField(ca, cb, F.EtaT, x0, y0, wgt);
+      u += att * (f * lerpField(ca, cb, F.Ux, x0, y0, wgt));
+      v += att * (f * lerpField(ca, cb, F.Uy, x0, y0, wgt));
+      wv += att * (f * lerpField(ca, cb, F.EtaT, x0, y0, wgt));
     }
-    for (const r of this.sea.regular) {
+    const regular = this.sea.regular;
+    for (let i = 0; i < regular.length; i++) {
+      const r = regular[i]!;
+      const f = fac[this.regBand[i]!]!;
+      const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
       const s = Math.sin(theta);
       const att = pressureAttenuation(r.k, zeta, h);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth)
-          : 0;
-      head +=
-        r.amplitude * c * att + a2 * Math.cos(2 * theta) * pressureAttenuation(2 * r.k, zeta, h);
-      const uh = r.amplitude * r.omega * r.cothKh * c * att;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
+      head += amp * c * att + a2 * Math.cos(2 * theta) * pressureAttenuation(2 * r.k, zeta, h);
+      const uh = amp * r.omega * r.cothKh * c * att;
       u += uh * r.dirX;
       v += uh * r.dirY;
-      wv += r.amplitude * r.omega * s * verticalAttenuation(r.k, zeta, h);
+      wv += amp * r.omega * s * verticalAttenuation(r.k, zeta, h);
+    }
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
+      const nk = nonlinearKinematics(nw, x0, y0, t, zeta, this.nlKin);
+      head += f * nk.head;
+      u += f * nk.uh * nw.dirX;
+      v += f * nk.uh * nw.dirY;
+      wv += f * nk.w;
     }
     res.pressure = this.rho * this.g * (head - z);
     res.u = u + this.currentX;
@@ -494,16 +635,18 @@ export class OceanField {
     const h = this.env.depth;
     const a = this.snapA!.cascades;
     const b = this.snapB!.cascades;
+    const fac = this.fac; // set by surface() at this label
     for (let c = 0; c < a.length; c++) {
       const ca = a[c]!;
       const cb = b[c]!;
-      const p0 = (1 - wgt) * hermiteEta(ca, x0, y0) + wgt * hermiteEta(cb, x0, y0);
-      const p1 = lerpField(ca, cb, F.P1, x0, y0, wgt);
-      const p2 = lerpField(ca, cb, F.P2, x0, y0, wgt);
-      const p3 = lerpField(ca, cb, F.P3, x0, y0, wgt);
-      const u0 = lerpField(ca, cb, F.Ux, x0, y0, wgt);
-      const v0 = lerpField(ca, cb, F.Uy, x0, y0, wgt);
-      const w0 = lerpField(ca, cb, F.EtaT, x0, y0, wgt);
+      const f = fac[this.cascadeBand[c]!]!;
+      const p0 = f * ((1 - wgt) * hermiteEta(ca, x0, y0) + wgt * hermiteEta(cb, x0, y0));
+      const p1 = f * lerpField(ca, cb, F.P1, x0, y0, wgt);
+      const p2 = f * lerpField(ca, cb, F.P2, x0, y0, wgt);
+      const p3 = f * lerpField(ca, cb, F.P3, x0, y0, wgt);
+      const u0 = f * lerpField(ca, cb, F.Ux, x0, y0, wgt);
+      const v0 = f * lerpField(ca, cb, F.Uy, x0, y0, wgt);
+      const w0 = f * lerpField(ca, cb, F.EtaT, x0, y0, wgt);
       for (let j = 0; j < m; j++) {
         const zeta = Math.min(0, zetas[j]!);
         out.head[j]! += profile(zeta, ca.levels, p0, p1, p2, p3, ca.kRef);
@@ -513,23 +656,37 @@ export class OceanField {
         out.w[j]! += att * w0;
       }
     }
-    for (const r of this.sea.regular) {
+    const regular = this.sea.regular;
+    for (let i = 0; i < regular.length; i++) {
+      const r = regular[i]!;
+      const f = fac[this.regBand[i]!]!;
+      const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const cs = Math.cos(theta);
       const sn = Math.sin(theta);
       const a2 =
-        r.stokes && this.env.choppiness > 0
-          ? stokesSecondAmplitude(r.amplitude, r.k, this.env.depth)
-          : 0;
+        r.stokes && this.env.choppiness > 0 ? stokesSecondAmplitude(amp, r.k, this.env.depth) : 0;
       const cs2 = Math.cos(2 * theta);
       for (let j = 0; j < m; j++) {
         const zeta = Math.min(0, zetas[j]!);
         const att = pressureAttenuation(r.k, zeta, h);
-        out.head[j]! += r.amplitude * cs * att + a2 * cs2 * pressureAttenuation(2 * r.k, zeta, h);
-        const uh = r.amplitude * r.omega * r.cothKh * cs * att;
+        out.head[j]! += amp * cs * att + a2 * cs2 * pressureAttenuation(2 * r.k, zeta, h);
+        const uh = amp * r.omega * r.cothKh * cs * att;
         out.u[j]! += uh * r.dirX;
         out.v[j]! += uh * r.dirY;
-        out.w[j]! += r.amplitude * r.omega * sn * verticalAttenuation(r.k, zeta, h);
+        out.w[j]! += amp * r.omega * sn * verticalAttenuation(r.k, zeta, h);
+      }
+    }
+    const nonlinear = this.sea.nonlinear;
+    for (let i = 0; i < nonlinear.length; i++) {
+      const nw = nonlinear[i]!;
+      const f = fac[this.nlBand[i]!]!;
+      for (let j = 0; j < m; j++) {
+        const nk = nonlinearKinematics(nw, x0, y0, t, Math.min(0, zetas[j]!), this.nlKin);
+        out.head[j]! += f * nk.head;
+        out.u[j]! += f * nk.uh * nw.dirX;
+        out.v[j]! += f * nk.uh * nw.dirY;
+        out.w[j]! += f * nk.w;
       }
     }
     if (this.currentX !== 0 || this.currentY !== 0) {
@@ -547,7 +704,26 @@ export class OceanField {
     for (const c of this.cascades) v += c.variance;
     // Focused-group energy is transient (one passing crest), not part of the stationary H_s.
     for (const r of this.sea.regular) if (!r.group) v += (r.amplitude * r.amplitude) / 2;
+    // A solitary hump carries no stationary variance; periodic waves do.
+    for (const w of this.sea.nonlinear) {
+      for (const a of w.harmonics) v += (a * a) / 2;
+      // A breather counts by its background wave; its one crest is transient.
+      if (w.breather) v += (w.breather.a0 * w.breather.a0) / 2;
+    }
     return v;
+  }
+
+  /**
+   * Height scale [m] a crest is judged against: the stationary H_s, or, on a sea of only
+   * transient waves (a rogue group, a solitary hump), the same measure of those.
+   */
+  get crestScale(): number {
+    let v = this.representedVariance;
+    if (!(v > 0)) {
+      for (const r of this.sea.regular) v += (r.amplitude * r.amplitude) / 2;
+      for (const w of this.sea.nonlinear) v += (w.height * w.height) / 8;
+    }
+    return 4 * Math.sqrt(v);
   }
 }
 
@@ -683,12 +859,4 @@ function profile(
   if (zeta >= z2) return p1 + ((p2 - p1) * (zeta - z1)) / (z2 - z1);
   if (zeta >= z3) return p2 + ((p3 - p2) * (zeta - z2)) / (z3 - z2);
   return p3 * Math.exp(kRef * (zeta - z3));
-}
-
-/** World-frame velocity of the uniform surface current (bearing is the direction it flows to). */
-export function currentVelocity(env: Environment): { x: number; y: number } {
-  const u = env.currentSpeed ?? 0;
-  if (!(u > 0)) return { x: 0, y: 0 };
-  const az = ((env.currentDirectionDeg ?? 0) * Math.PI) / 180;
-  return { x: u * Math.sin(az), y: u * Math.cos(az) };
 }

@@ -5,6 +5,9 @@
 import { gfxForcedFull } from '../core/gfxOverride';
 import * as THREE from 'three';
 import { GpuTimer } from './gpuTimer';
+import { coastFocus } from './coastFocus';
+import { FlowArrows } from './overlays/flowArrows';
+import { framingRadius } from './framing';
 import { ScenePrepass } from './water/ScenePrepass';
 import { SkyEnvironment } from './sky/SkyEnvironment';
 import { cloudDeck } from './sky/clouds';
@@ -13,7 +16,8 @@ import { shaftStrength, sunScreen, type SunOnScreen } from './post/sunShafts';
 import { smoothstep } from '../core/mathUtil';
 import { rotate, type Quat, type Vec3 } from '../core/vec';
 import type { GpuOceanData } from '../ocean/gpuData';
-import { currentVelocity } from '../ocean/oceanField';
+import type { CoastWindow } from '../ocean/coast/coastField';
+import { currentVelocity } from '../ocean/current';
 import { overlayScale } from '../ocean/overlays';
 import { waterOptics } from '../ocean/waterTypes';
 import {
@@ -23,8 +27,9 @@ import {
   type ProbeConfig,
   type Weather,
 } from '../schema/experiment';
-import type { CameraSurface, SimFrame } from '../sim/types';
-import type { VesselDefinition, VisualMaterial } from '../vessel/api';
+import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
+import type { CrestSpot } from '../sim/crestSpots';
+import type { VesselDefinition, VesselTelemetry, VisualMaterial } from '../vessel/api';
 import {
   GUST_MODES,
   rainVisibilityKm,
@@ -44,6 +49,7 @@ import type {
   RideTelemetry,
 } from './api';
 import { buildDuck } from './effects/duck';
+import { WHITECAP_CAL } from './ocean/foamGate';
 import { GpuOcean } from './ocean/GpuOcean';
 import { PostStack } from './post/PostStack';
 import { OCEAN_FRAG, OCEAN_VERT, SKY_FRAG, SKY_VERT } from './ocean/shaders';
@@ -141,6 +147,7 @@ import {
   pointVerticalSpeed,
   scheduleCrestBursts,
   slamStrength,
+  spindriftParticles,
   spindriftRate,
   spindriftStrength,
 } from './scene/sprayMath';
@@ -167,6 +174,7 @@ export { mergeBoxes } from './vessel/boxMeshes';
 
 /** No boxes left out: the plain set. */
 const NO_SKIP: ReadonlySet<number> = new Set();
+const NO_CRESTS: readonly CrestSpot[] = [];
 
 export interface LabRendererOptions {
   onContextLost?: () => void;
@@ -445,7 +453,7 @@ export class LabRenderer implements LabRendererApi {
     geometries: 0,
     textures: 0,
     frames: 0,
-    water: { defines: [], program: null, detailSize: 0, spray: 0, mist: 0 },
+    water: { defines: [], program: null, coast: false, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
     events: { rainbow: 0, meteor: false, spout: false, glowNight: 0 },
     seabedLife: 0,
@@ -502,6 +510,9 @@ export class LabRenderer implements LabRendererApi {
   private readonly curtains = new RainCurtainLayer();
   private readonly meteors = new MeteorLayer();
   private readonly spout = new WaterspoutLayer();
+  /** Velocity arrows of the orbital-velocity overlay. */
+  private readonly flowArrows: FlowArrows;
+  private arrowsWanted = true;
   /** Whether the meteor and spout shaders have been built (see `MeteorLayer.warm`). */
   private meteorsWarm = false;
   private spoutWarm = false;
@@ -624,6 +635,8 @@ export class LabRenderer implements LabRendererApi {
   /** Real seconds since the last frame, uncapped (see wallStep). */
   private wallGap = 0;
   private userMoved = false;
+  /** Length of the longest ship [m], for framing. */
+  private fleetLength = 75;
   private dragging = false;
   private dragged = false;
   private lastX = 0;
@@ -866,6 +879,8 @@ export class LabRenderer implements LabRendererApi {
     this.scene.add(this.curtains.object);
     this.scene.add(this.meteors.object);
     this.scene.add(this.spout.object);
+    this.flowArrows = new FlowArrows(this.ocean.uniforms);
+    this.scene.add(this.flowArrows.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -957,8 +972,22 @@ export class LabRenderer implements LabRendererApi {
     this.hasOcean = true;
   }
 
+  /** The coast window round the camera from the sim worker, or null for the open sea. */
+  setCoast(window: CoastWindow | null): void {
+    this.ocean.setCoast(window);
+    this.applyOceanDefines();
+    for (const view of this.vessels.values()) view.wetting.handle.setCoast(this.ocean.coastOn);
+    this.flowArrows.setCoast(this.ocean.coastOn);
+  }
+
+  /** Islands are drawn when the viewer wants them, and always when they are the coast. */
+  private get islandsShown(): boolean {
+    return this.ambience.islands || this.env?.coast.kind === 'islands';
+  }
+
   setEnvironment(env: Environment): void {
     this.env = env;
+    this.islands.setEnabled(this.islandsShown);
     this.applyOverlay();
     this.weatherField = new WeatherField(this.weather, env);
     this.uploadGusts();
@@ -1000,7 +1029,7 @@ export class LabRenderer implements LabRendererApi {
   }
 
   private applyAmbience(): void {
-    this.islands.setEnabled(this.ambience.islands);
+    this.islands.setEnabled(this.islandsShown);
     this.traffic.setFlags({
       traffic: this.ambience.traffic,
       structures: this.ambience.structures,
@@ -1036,6 +1065,7 @@ export class LabRenderer implements LabRendererApi {
       this.weatherField = new WeatherField(weather, this.env);
       this.uploadGusts();
     }
+    this.frameFleet();
   }
 
   setQuality(requested: OceanQuality): void {
@@ -1131,6 +1161,7 @@ export class LabRenderer implements LabRendererApi {
       this.waterStatsProgram = program;
       w.defines = heroDefinesInProgram(Object.keys(mat.defines ?? {}).join());
       w.program = program ? heroDefinesInProgram(program.cacheKey) : null;
+      w.coast = program ? program.cacheKey.split(',').includes('COAST') : false;
     }
     w.detailSize = this.ocean.surfaceDetailSize;
     w.spray = this.spray.capacity;
@@ -1143,6 +1174,7 @@ export class LabRenderer implements LabRendererApi {
   private applyOceanDefines(): void {
     const mat = this.oceanMesh.material as THREE.ShaderMaterial;
     const next = oceanDefines(this.quality, this.cinematic);
+    if (this.ocean.coastOn) next.COAST = '';
     if (sameDefines(mat.defines ?? {}, next)) return;
     mat.defines = next;
     mat.needsUpdate = true;
@@ -1154,6 +1186,7 @@ export class LabRenderer implements LabRendererApi {
     this.ocean.uniforms.uCloudSteps!.value = b.cloudSteps;
     this.ocean.uniforms.uDetailCascades!.value = b.detail;
     this.ocean.setFoamCascades(b.foam);
+    this.ocean.setWhitecapCal(WHITECAP_CAL[this.quality]);
   }
 
   /** Gust modes for the water's cat's paws (same Fourier modes the vessels feel). */
@@ -1212,7 +1245,10 @@ export class LabRenderer implements LabRendererApi {
     u.uFlash!.value = flash;
     u.uRain!.value = rain;
     u.uWind!.value = wind;
-    const whitecap = whitecapFraction(wind);
+    // Breaking follows the mean wind over the sea. Gusts and squalls at the camera roughen the
+    // water (uWind) but do not whiten the whole sea: the shader adds a squall's whitecaps where
+    // its rain falls.
+    const whitecap = whitecapFraction(wf ? wf.meanSpeed : wind);
     if (whitecap !== u.uWhitecap!.value) {
       u.uWhitecap!.value = whitecap;
       this.whitecapPending = true;
@@ -1379,98 +1415,134 @@ export class LabRenderer implements LabRendererApi {
 
   private readonly tmp2 = new THREE.Vector2();
   private readonly sprayDir = new THREE.Vector3();
+  /** Whether the wind breaks crests, so the next camera probe asks the worker for them. */
+  private crestsWanted = false;
 
   /** Bow spray from the vessels and spindrift off the crests in a gale. */
   private emitSpray(dt: number, wind: number): void {
     if (dt <= 0) return;
-    const frame = this.frame;
     const budget = this.spray.capacity / 2600;
-    for (const state of frame?.vessels ?? []) {
-      const view = this.vessels.get(state.id);
-      if (!view) continue;
-      const def = view.definition;
-      const kn = Math.max(0, state.speedKn);
-      const heave = Math.min(1, Math.abs(state.bowAccel) / 9.81);
-      const bow = rotate(state.attitude, {
-        x: def.points.bow.x - def.length * 0.04,
-        y: 0,
-        z: def.points.bow.z - def.depth * 0.6,
-      });
-      // A slam throws a sheet scaled by how fast the bow meets the water.
-      const slam =
-        state.slamming || this.sprayBursts.has(state.id)
-          ? 0.4 + 0.6 * slamStrength(pointVerticalSpeed(state.velocity, state.angularVelocity, bow))
-          : 0;
-      const intensity =
-        Math.min(1, kn / 18) * 0.5 + heave * 0.6 + 1.2 * slam + (state.greenWater ? 0.8 : 0);
-      if (intensity < 0.05) continue;
-      const rate = intensity * 700 * budget * Math.sqrt(def.beam / 10);
-      const n = Math.min(200, Math.floor(rate * dt + this.sprayRng()));
-      if (n <= 0) continue;
-      const fwd = rotate(state.attitude, { x: 1, y: 0, z: 0 });
-      const port = rotate(state.attitude, { x: 0, y: 1, z: 0 });
-      const v = state.velocity;
-      const up = 3 + 9 * intensity;
-      for (const side of [1, -1]) {
-        const out = 2 + 5 * intensity + 4 * slam;
-        this.spray.emit(
-          {
-            x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
-            y: state.position.z + bow.z,
-            z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
-            vx: v.x * 0.6 + port.x * side * out + fwd.x * 1.5,
-            vy: up,
-            vz: -(v.y * 0.6 + port.y * side * out + fwd.y * 1.5),
-            spread: 1.2 + 2 * intensity,
-            size: (0.18 + def.beam * 0.012) * (1 + intensity),
-            life: 0.9 + 0.8 * intensity,
-          },
-          Math.ceil(n / 2),
-          this.windThree.x,
-          this.windThree.z,
-        );
-        // Fine mist hangs where the burst was, drifting with the wind long after the drops fell.
-        if (this.mist) {
-          const burst = mistBurst(heave, slam, !!state.greenWater);
-          const puffs = Math.floor(
-            mistPuffs(burst.kind, burst.intensity, this.mist.capacity) * MIST_RATE * dt +
-              this.sprayRng(),
-          );
-          this.mist.emit(
-            {
-              x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
-              y: state.position.z + bow.z + 1,
-              z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
-              vx: v.x * 0.8,
-              vy: 1,
-              vz: -v.y * 0.8,
-              spread: 1.5,
-              size: 2 + 0.04 * def.beam,
-              life: 5.5,
-            },
-            puffs,
-            this.windThree.x,
-            this.windThree.z,
-          );
-        }
-      }
-    }
+    for (const state of this.frame?.vessels ?? []) this.emitBowSpray(state, dt, budget);
     this.sprayBursts.clear();
+    const strength = spindriftStrength(wind);
+    this.crestsWanted = wind > 7 || strength > 0;
     if (!this.frame) return;
+    const spots = this.frame.crests ?? NO_CRESTS;
+    this.emitCrestSpray(spots, dt, wind, budget);
+    if (strength > 0) this.emitSpindrift(spots, dt, wind, strength, budget);
+  }
+
+  /** The sheets a ship's bow throws to both sides as she drives, heaves and slams. */
+  private emitBowSpray(state: VesselTelemetry, dt: number, budget: number): void {
+    const view = this.vessels.get(state.id);
+    if (!view) return;
+    const def = view.definition;
+    const kn = Math.max(0, state.speedKn);
+    const heave = Math.min(1, Math.abs(state.bowAccel) / 9.81);
+    const bow = rotate(state.attitude, {
+      x: def.points.bow.x - def.length * 0.04,
+      y: 0,
+      z: def.points.bow.z - def.depth * 0.6,
+    });
+    // A slam throws a sheet scaled by how fast the bow meets the water.
+    const slam =
+      state.slamming || this.sprayBursts.has(state.id)
+        ? 0.4 + 0.6 * slamStrength(pointVerticalSpeed(state.velocity, state.angularVelocity, bow))
+        : 0;
+    const intensity =
+      Math.min(1, kn / 18) * 0.5 + heave * 0.6 + 1.2 * slam + (state.greenWater ? 0.8 : 0);
+    if (intensity < 0.05) return;
+    const rate = intensity * 700 * budget * Math.sqrt(def.beam / 10);
+    const n = Math.min(200, Math.floor(rate * dt + this.sprayRng()));
+    if (n <= 0) return;
+    const fwd = rotate(state.attitude, { x: 1, y: 0, z: 0 });
+    const port = rotate(state.attitude, { x: 0, y: 1, z: 0 });
+    const v = state.velocity;
+    const up = 3 + 9 * intensity;
+    for (const side of [1, -1]) {
+      const out = 2 + 5 * intensity + 4 * slam;
+      this.spray.emit(
+        {
+          x: state.position.x + bow.x + port.x * side * def.beam * 0.3,
+          y: state.position.z + bow.z,
+          z: -(state.position.y + bow.y + port.y * side * def.beam * 0.3),
+          vx: v.x * 0.6 + port.x * side * out + fwd.x * 1.5,
+          vy: up,
+          vz: -(v.y * 0.6 + port.y * side * out + fwd.y * 1.5),
+          spread: 1.2 + 2 * intensity,
+          size: (0.18 + def.beam * 0.012) * (1 + intensity),
+          life: 0.9 + 0.8 * intensity,
+        },
+        Math.ceil(n / 2),
+        this.windThree.x,
+        this.windThree.z,
+      );
+      this.emitMist(
+        state,
+        def.beam,
+        bow,
+        port,
+        side,
+        mistBurst(heave, slam, !!state.greenWater),
+        dt,
+      );
+    }
+  }
+
+  /** Fine mist hangs where the burst was, drifting with the wind long after the drops fell. */
+  private emitMist(
+    state: VesselTelemetry,
+    beam: number,
+    bow: Vec3,
+    port: Vec3,
+    side: number,
+    burst: ReturnType<typeof mistBurst>,
+    dt: number,
+  ): void {
+    const mist = this.mist;
+    if (!mist) return;
+    const puffs = Math.floor(
+      mistPuffs(burst.kind, burst.intensity, mist.capacity) * MIST_RATE * dt + this.sprayRng(),
+    );
+    mist.emit(
+      {
+        x: state.position.x + bow.x + port.x * side * beam * 0.3,
+        y: state.position.z + bow.z + 1,
+        z: -(state.position.y + bow.y + port.y * side * beam * 0.3),
+        vx: state.velocity.x * 0.8,
+        vy: 1,
+        vz: -state.velocity.y * 0.8,
+        spread: 1.5,
+        size: 2 + 0.04 * beam,
+        life: 5.5,
+      },
+      puffs,
+      this.windThree.x,
+      this.windThree.z,
+    );
+  }
+
+  /**
+   * Breaking-crest spray, thrown from the crests the simulation found round the focus on the
+   * sea the ships ride (see scheduleCrestBursts and src/sim/crestSpots.ts).
+   */
+  private emitCrestSpray(
+    spots: readonly CrestSpot[],
+    dt: number,
+    wind: number,
+    budget: number,
+  ): void {
     const hs = this.ocean.uniforms.uHs!.value as number;
-    const focus = this.tmp;
     const wx = this.windThree.x;
     const wz = this.windThree.z;
-    // Breaking-crest spray. There is no CPU ocean on the render side, so a deterministic proxy
-    // scatters puffs around the camera focus by wind and sea state (see scheduleCrestBursts).
-    const crest = scheduleCrestBursts(wind, hs, dt, this.crestCarry, budget, this.sprayRng);
+    const crest = scheduleCrestBursts(wind, hs, spots, dt, this.crestCarry, budget, this.sprayRng);
     this.crestCarry = crest.carry;
     for (const b of crest.bursts) {
       this.spray.emit(
         {
-          x: focus.x + b.dx,
+          x: b.x,
           y: b.height,
-          z: focus.z + b.dz,
+          z: -b.y,
           vx: wx * 0.5,
           vy: b.up,
           vz: wz * 0.5,
@@ -1483,31 +1555,38 @@ export class LabRenderer implements LabRendererApi {
         wz,
       );
     }
-    // Spindrift: from Beaufort 8 the wind tears streaks of spray off the crests, rising with wind.
-    const strength = spindriftStrength(wind);
-    if (strength > 0) {
-      const [n, rest] = drawCount(spindriftRate(wind) * budget, dt, this.driftCarry, 120);
-      this.driftCarry = rest;
-      for (let i = 0; i < n; i++) {
-        const r = 30 + this.sprayRng() * 220;
-        const a = this.sprayRng() * Math.PI * 2;
-        this.spray.emit(
-          {
-            x: focus.x + r * Math.cos(a),
-            y: this.sprayRng() * hs * 0.5,
-            z: focus.z + r * Math.sin(a),
-            vx: wx * 0.7,
-            vy: 0.5 + this.sprayRng() * 2,
-            vz: wz * 0.7,
-            spread: 1.5,
-            size: 0.4 + strength * 0.6,
-            life: 1.5 + strength,
-          },
-          1,
-          wx,
-          wz,
-        );
-      }
+  }
+
+  /** From Beaufort 8 the wind tears streaks of spray off the crests, rising with the wind. */
+  private emitSpindrift(
+    spots: readonly CrestSpot[],
+    dt: number,
+    wind: number,
+    strength: number,
+    budget: number,
+  ): void {
+    const wx = this.windThree.x;
+    const wz = this.windThree.z;
+    const [n, rest] = drawCount(spindriftRate(wind) * budget, dt, this.driftCarry, 120);
+    this.driftCarry = rest;
+    const drift = spindriftParticles(spots, n, { u: wx, v: -wz }, strength, this.sprayRng);
+    for (const d of drift) {
+      this.spray.emit(
+        {
+          x: d.x,
+          y: d.height,
+          z: -d.y,
+          vx: d.vx,
+          vy: d.vz,
+          vz: -d.vy,
+          spread: 1.5,
+          size: 0.4 + strength * 0.6,
+          life: 1.5 + strength,
+        },
+        1,
+        wx,
+        wz,
+      );
     }
   }
 
@@ -1601,6 +1680,15 @@ export class LabRenderer implements LabRendererApi {
     if (seen.size > 256) seen.clear();
   }
 
+  /** Stand the orbit camera off by the fleet's size and the weather, until the user moves it. */
+  private frameFleet(): void {
+    if (this.userMoved) return;
+    const { visibilityKm, rainMmH, squalls } = this.weather;
+    // Frame for the worst of it: a squall adds rain (WeatherField.rainAt).
+    const rain = rainMmH + (squalls.enabled ? Math.max(25, 2 * rainMmH) : 0);
+    this.radius = framingRadius(this.fleetLength, rainVisibilityKm(visibilityKm, rain) * 1000);
+  }
+
   /** Replace vessel and chain views, dispose their resources, clear wakes, and refresh selection. */
   setVessels(vessels: readonly { id: string; definition: VesselDefinition }[]): void {
     for (const layer of this.layers) layer.setVessels?.([]);
@@ -1618,7 +1706,8 @@ export class LabRenderer implements LabRendererApi {
       this.pickables.push(view.group);
       maxLength = Math.max(maxLength, definition.length);
     }
-    if (!this.userMoved) this.radius = THREE.MathUtils.clamp(maxLength * 2.4, 28, 700);
+    this.fleetLength = maxLength;
+    this.frameFleet();
     // The ship AO pass only runs while there are ships to darken.
     this.applyShipDetail();
     const views = [...this.vessels.values()];
@@ -1759,6 +1848,11 @@ export class LabRenderer implements LabRendererApi {
     this.applyOverlay();
   }
 
+  setOverlayArrows(on: boolean): void {
+    this.arrowsWanted = on;
+    this.applyOverlay();
+  }
+
   setOverlayDepth(depth: number): void {
     this.overlayDepth = Number.isFinite(depth) ? Math.max(0, depth) : 0;
     this.applyOverlay();
@@ -1775,6 +1869,7 @@ export class LabRenderer implements LabRendererApi {
       this.env?.gravity ?? 9.80665,
     );
     const depth = mode === 'pressure' ? this.overlayDepth : 0;
+    this.flowArrows.object.visible = mode === 'velocity' && this.arrowsWanted;
     this.ocean.setOverlayFields(mode === 'velocity' || mode === 'pressure', depth, scale);
   }
 
@@ -1785,13 +1880,20 @@ export class LabRenderer implements LabRendererApi {
     if (targetId !== undefined) this.cameraTarget = targetId ?? null;
   }
 
-  cameraProbePoint(): { x: number; y: number } | null {
+  cameraProbePoint(): CameraProbe | null {
     const p = this.camera.position;
-    // Far above the waves nothing here depends on the surface height: do not ask for it.
-    if (this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6) {
-      return null;
-    }
-    return { x: p.x, y: -p.z };
+    // Crest spray and spindrift leave real crests round the focus once the wind breaks them.
+    const crests = this.crestsWanted
+      ? { x: this.orbitCentre.x, y: -this.orbitCentre.z }
+      : undefined;
+    const probe: CameraProbe = { x: p.x, y: -p.z };
+    if (crests) probe.crests = crests;
+    if (this.env && this.env.coast.kind !== 'none')
+      probe.coast = coastFocus(probe, { x: this.orbitCentre.x, y: -this.orbitCentre.z });
+    // Far above the waves nothing else here depends on the surface height: do not ask for it.
+    const high =
+      this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6;
+    return high && !probe.crests && !probe.coast ? null : probe;
   }
 
   setCameraSurface(surface: CameraSurface | null, t: number): void {
@@ -1849,7 +1951,7 @@ export class LabRenderer implements LabRendererApi {
   }
 
   mapIslands(x: number, y: number, radius: number): MapIsland[] {
-    return this.ambience.islands ? chartIslands(x, y, radius) : [];
+    return this.islandsShown ? chartIslands(x, y, radius) : [];
   }
 
   setExplorePoint(point: { x: number; y: number } | null): void {
@@ -1892,6 +1994,10 @@ export class LabRenderer implements LabRendererApi {
     const height = Math.max(1, Math.abs(this.camera.position.y));
     const scale = THREE.MathUtils.clamp(height * OCEAN_DENSITY[this.quality], 0.05, 10);
     this.oceanMesh.scale.setScalar(scale);
+    if (this.flowArrows.object.visible) {
+      const c = this.orbitCentre;
+      this.flowArrows.update(c.x, -c.z, this.camera.position.distanceTo(c));
+    }
     this.oceanMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
     this.ocean.uniforms.uMeshScale!.value = scale;
     const dt = t - this.lastRenderT;
@@ -2179,6 +2285,7 @@ export class LabRenderer implements LabRendererApi {
         this.rain.object,
         this.spray.object,
         this.smoke.object,
+        this.flowArrows.object,
         ...(this.mist ? [this.mist.object] : []),
       ],
       reflection: level > 1,
@@ -2330,7 +2437,8 @@ export class LabRenderer implements LabRendererApi {
       waterDepth: this.env?.depth,
       deepestDraft: this.deepestDraft(),
       glowNight: this.glowNight,
-      islands: this.ambience.islands,
+      islands: this.islandsShown,
+      coast: this.env?.coast.kind ?? 'none',
       tier: this.sceneryTier,
       cinematic: this.cinematic,
       hostiles: this.ambience.hostiles,
@@ -2416,9 +2524,8 @@ export class LabRenderer implements LabRendererApi {
       }
       this.yaw = 0.65;
       this.polar = 0.95;
-      this.radius = 180;
       this.uwDepth = UNDERWATER_VIEW.depth;
-      this.userMoved = false;
+      this.frameFleet();
       return;
     }
     if (action === 'left') this.turn(-0.08, 0);
@@ -2497,6 +2604,7 @@ export class LabRenderer implements LabRendererApi {
     this.meteors.dispose();
     this.scene.remove(this.spout.object);
     this.spout.dispose();
+    this.flowArrows.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
@@ -2557,6 +2665,7 @@ export class LabRenderer implements LabRendererApi {
       definition.points.propeller.x,
       definition.points.bow.x,
     );
+    wetHandle.setCoast(this.ocean.coastOn);
     materials.push(hullMat);
     group.add(
       this.meshFromHull(
@@ -3008,7 +3117,11 @@ export class LabRenderer implements LabRendererApi {
     const ex = tx + reach * sy;
     const ez = tz + reach * cy;
     const reefs = this.ambience.underwater
-      ? reefsNear(ex, -ez, { islands: this.ambience.islands, draft: this.deepestDraft() })
+      ? reefsNear(ex, -ez, {
+          islands: this.islandsShown,
+          draft: this.deepestDraft(),
+          coast: this.env?.coast.kind ?? 'none',
+        })
       : [];
     this.uwLimit = maxCameraDepthAt(ex, -ez, this.env?.depth ?? 4000, reefs);
     const y = -Math.min(this.uwDepth, this.uwLimit);

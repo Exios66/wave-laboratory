@@ -6,7 +6,14 @@
 import { FixedStepClock } from '../core/clock';
 import { compassFrom } from '../core/mathUtil';
 import { buildGpuOceanData, type GpuOceanData } from '../ocean/gpuData';
+import {
+  COAST_TILE,
+  coastFieldFor,
+  type CoastWindow,
+  windowCorner,
+} from '../ocean/coast/coastField';
 import { OceanField } from '../ocean/oceanField';
+import { deepestDraft } from '../render/underwater/seafloor';
 import type { Experiment, OceanQuality, VesselConfig } from '../schema/experiment';
 import type {
   DamageCause,
@@ -17,6 +24,7 @@ import type {
 } from '../vessel/api';
 import { collisionDamage } from '../vessel/damage';
 import { footprintContact, resolveContact, verticallyClear } from './collisions';
+import { CREST_SPOT_SLOT, crestSpots, type CrestSpot } from './crestSpots';
 import { seaDiagnostics } from './diagnostics';
 import { Recorder } from './recorder';
 import { WeatherField } from '../weather/weather';
@@ -51,6 +59,8 @@ export type VesselFactory = (
   options: { damage: boolean },
 ) => SimVessel;
 
+/** Tiles per side of the coast window the view draws: 8 × 256 m = 2 km round the camera. */
+export const COAST_WINDOW_TILES = 8;
 /** Collision events kept for the next frame at most (older ones are dropped first). */
 const MAX_PENDING_COLLISIONS = 64;
 /** Minimum time between reported events of one pair in continuous contact [s]. */
@@ -73,6 +83,7 @@ export class Simulation {
   readonly recorder: Recorder;
   private lastStepMs = 0;
   private pendingCollisions: CollisionEvent[] = [];
+  private crestCache: { slot: number; x: number; y: number; spots: CrestSpot[] } | null = null;
   private readonly lastPairEvent = new Map<string, number>();
 
   constructor(experiment: Experiment, options: SimulationOptions) {
@@ -85,6 +96,13 @@ export class Simulation {
       this.vessels.push(
         options.createVessel(v, this.field, this.weather, { damage: experiment.damage }),
       );
+    // The coast is in place before the first step, so every hull and gauge feels it from t = 0.
+    const coast = experiment.environment.coast;
+    if (coast.kind !== 'none') {
+      const { bands, hsOpen } = this.field.openSeaBands();
+      const draft = deepestDraft(this.vessels.map((v) => v.definition.draft));
+      this.field.setCoast(coastFieldFor(coast, experiment.environment, bands, hsOpen, draft));
+    }
     this.field.prepare(0);
     this.recordIfDue();
   }
@@ -95,7 +113,55 @@ export class Simulation {
 
   /** Data for the GPU renderer at a given visual quality (default: the experiment's). */
   gpuData(quality: OceanQuality = this.experiment.quality): GpuOceanData {
-    return buildGpuOceanData(this.experiment.waves, this.experiment.environment, quality);
+    return buildGpuOceanData(
+      this.experiment.waves,
+      this.experiment.environment,
+      quality,
+      this.field.coastBands,
+    );
+  }
+
+  /** Tile the last coast window was centred on; `null` before the first. */
+  private coastSent: { i: number; j: number } | null = null;
+  private openSeaSent = false;
+  /** Whether the last `coastUpdate` ran out of time with tiles of its window still to bake. */
+  coastPending = false;
+
+  /**
+   * The coast window round the camera at `focus`, when the view needs a new one: on the first
+   * call, and once the camera has moved into another centre tile and every tile of the new
+   * window is baked. Bakes tiles for at most `budgetMs` per call (at least one), so crossing a
+   * tile never stalls the physics. `null` once for an open sea; `undefined` when nothing changed.
+   */
+  coastUpdate(focus: { x: number; y: number }, budgetMs = 6): CoastWindow | null | undefined {
+    this.coastPending = false;
+    const coast = this.field.coast;
+    if (!coast) {
+      if (this.openSeaSent) return undefined;
+      this.openSeaSent = true;
+      return null;
+    }
+    const x = Number.isFinite(focus.x) ? focus.x : 0;
+    const y = Number.isFinite(focus.y) ? focus.y : 0;
+    const i = Math.floor(x / COAST_TILE);
+    const j = Math.floor(y / COAST_TILE);
+    if (this.coastSent && this.coastSent.i === i && this.coastSent.j === j) return undefined;
+    const [i0, j0] = windowCorner(x, y, COAST_WINDOW_TILES);
+    const start = performance.now();
+    let baked = 0;
+    for (let tj = 0; tj < COAST_WINDOW_TILES; tj++) {
+      for (let ti = 0; ti < COAST_WINDOW_TILES; ti++) {
+        if (coast.has(i0 + ti, j0 + tj)) continue;
+        if (baked > 0 && performance.now() - start > budgetMs) {
+          this.coastPending = true;
+          return undefined;
+        }
+        coast.tile(i0 + ti, j0 + tj);
+        baked++;
+      }
+    }
+    this.coastSent = { i, j };
+    return coast.window(x, y, COAST_WINDOW_TILES);
   }
 
   diagnostics(): SeaDiagnostics {
@@ -169,7 +235,26 @@ export class Simulation {
     if (cameraProbe && Number.isFinite(cameraProbe.x) && Number.isFinite(cameraProbe.y)) {
       frame.cameraSurface = this.cameraSurface(cameraProbe.x, cameraProbe.y);
     }
+    const focus = cameraProbe?.crests;
+    if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.y)) {
+      frame.crests = this.crestsNear(focus.x, focus.y);
+    }
     return frame;
+  }
+
+  /**
+   * Crest spots round a focus at the current time, re-drawn once per time slot (and when the
+   * focus moves far) so the worker samples the surface only a few times a second.
+   */
+  private crestsNear(x: number, y: number): CrestSpot[] {
+    const t = this.clock.time;
+    const slot = Math.floor(t / CREST_SPOT_SLOT);
+    const c = this.crestCache;
+    if (c && c.slot === slot && Math.hypot(c.x - x, c.y - y) < 20) return c.spots;
+    const hs = this.field.crestScale;
+    const spots = crestSpots((px, py) => this.field.surface(px, py, t), x, y, hs, slot);
+    this.crestCache = { slot, x, y, spots };
+    return spots;
   }
 
   /** Collision events since the last call. */

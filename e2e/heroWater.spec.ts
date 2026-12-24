@@ -122,16 +122,18 @@ test('hero water follows each quality and Cinematic switch, and frees what it le
   };
 
   expectWater((await settled(page)).water, MEDIUM);
-  // The first two rounds also build what the scene caches on its first visits to High and Ultra
-  // (the c6e09eb build, before hero water, grows by the same objects at the same steps). After
-  // that a round must leave nothing behind: the 512² texture, the mist pool and the doubled
-  // spray pool are freed each time.
+  // The first rounds also build what the scene caches on its first visits to High and Ultra, and a
+  // few more objects are first built minutes in (on main too), in whichever round that is on a slow
+  // machine. Each is built once, so the counts level off; a switch that leaked would add to them
+  // every round, and no two rounds in a row would ever match.
+  const counts = ({ geometries, textures }: Stats) => ({ geometries, textures });
   await round();
-  const second = await round();
-  const third = await round();
-  expect({ geometries: third.geometries, textures: third.textures }).toEqual({
-    geometries: second.geometries,
-    textures: second.textures,
-  });
+  let last = counts(await round());
+  for (let i = 0; i < 4; i++) {
+    const next = counts(await round());
+    if (next.geometries === last.geometries && next.textures === last.textures) break;
+    expect(i, `still growing: ${JSON.stringify(last)} → ${JSON.stringify(next)}`).toBeLessThan(3);
+    last = next;
+  }
   expect(errors).toEqual([]);
 });

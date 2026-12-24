@@ -415,8 +415,23 @@ function Legend({ mode }: { mode: Exclude<OverlayMode, 'none'> }) {
         ))}
       </div>
       <p className="legend__note">{spec.note}</p>
+      {mode === 'velocity' && <ArrowsToggle />}
       {mode === 'pressure' && <DepthInput depth={depth} max={maxDepth} />}
     </figure>
+  );
+}
+
+function ArrowsToggle() {
+  const on = useLab((s) => s.overlayArrows);
+  return (
+    <label className="legend__toggle">
+      <input
+        type="checkbox"
+        checked={on}
+        onChange={(e) => useLab.getState().setOverlayArrows(e.target.checked)}
+      />
+      Velocity arrows
+    </label>
   );
 }
 

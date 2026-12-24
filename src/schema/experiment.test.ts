@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { decodeExperiment, encodeExperiment, parseExperiment } from './experiment';
+import {
+  decodeExperiment,
+  encodeExperiment,
+  EnvironmentSchema,
+  parseExperiment,
+} from './experiment';
 import { PRESETS, presetExperiment } from './presets';
+import { draupnerExperiment } from './secretPresets';
 
 describe('experiment schema', () => {
   it('accepts every preset', () => {
@@ -14,6 +20,29 @@ describe('experiment schema', () => {
     const exp = presetExperiment('swell-and-wind-sea');
     const r = decodeExperiment(encodeExperiment(exp));
     expect(r.ok && r.experiment).toEqual(exp);
+  });
+
+  it('older files whose spectrum seas have no swell flag parse as wind seas, keeping the flag when set', () => {
+    const exp = presetExperiment('moderate-sea');
+    const old = {
+      ...exp,
+      waves: exp.waves.map((w) => {
+        if (w.kind !== 'spectrum') return w;
+        const { swell: _drop, ...rest } = w as typeof w & { swell?: boolean };
+        return rest;
+      }),
+    };
+    const r = parseExperiment(old);
+    const sea = r.ok ? r.experiment.waves.find((w) => w.kind === 'spectrum') : undefined;
+    expect(sea && sea.kind === 'spectrum' && sea.swell).toBe(false);
+    const flagged = parseExperiment({
+      ...old,
+      waves: old.waves.map((w) => (w.kind === 'spectrum' ? { ...w, swell: true } : w)),
+    });
+    const kept = flagged.ok
+      ? flagged.experiment.waves.find((w) => w.kind === 'spectrum')
+      : undefined;
+    expect(kept && kept.kind === 'spectrum' && kept.swell).toBe(true);
   });
 
   it('older files without the damage setting parse with damage on', () => {
@@ -156,5 +185,74 @@ describe('mooring schema boundaries', () => {
       vessels: [{ ...exp.vessels[0], type: 'sloop-yacht' }],
     });
     expect(parsed.ok && parsed.experiment.vessels[0]!.type).toBe('sloop-yacht');
+  });
+});
+
+describe('coast setting', () => {
+  it('defaults to no coast', () => {
+    expect(EnvironmentSchema.parse({}).coast).toEqual({ kind: 'none', version: 1 });
+  });
+
+  it('loads a saved file with no coast as none', () => {
+    const doc = JSON.parse(JSON.stringify(PRESETS[0]!.experiment)) as {
+      environment: Record<string, unknown>;
+    };
+    delete doc.environment.coast;
+    const r = parseExperiment(doc);
+    expect(r.ok && r.experiment.environment.coast).toEqual({ kind: 'none', version: 1 });
+  });
+
+  it('accepts the three coasts at version 1 and nothing else', () => {
+    expect(EnvironmentSchema.parse({ coast: { kind: 'islands' } }).coast).toEqual({
+      kind: 'islands',
+      version: 1,
+    });
+    expect(EnvironmentSchema.parse({ coast: { kind: 'homeReef' } }).coast.kind).toBe('homeReef');
+    expect(() => EnvironmentSchema.parse({ coast: { kind: 'reef' } })).toThrow();
+    expect(() => EnvironmentSchema.parse({ coast: { kind: 'islands', version: 2 } })).toThrow();
+  });
+
+  it('leaves every scenario but the reef lagoon on the open sea', () => {
+    for (const p of PRESETS.filter((q) => q.id !== 'reef-lagoon'))
+      expect(p.experiment.environment.coast.kind, p.id).toBe('none');
+    expect(draupnerExperiment().environment.coast.kind).toBe('none');
+  });
+});
+
+describe('advanced wave systems', () => {
+  const base = { id: 'w1', name: 'Wave', enabled: true, directionDeg: 270 };
+
+  it('regular waves from earlier versions load unchanged, with no theory field added', () => {
+    const exp = presetExperiment();
+    const old = {
+      ...exp,
+      waves: [{ ...base, kind: 'regular', height: 2, period: 8, phaseDeg: 0 }],
+    };
+    const r = parseExperiment(old);
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.experiment.waves[0]).toEqual(old.waves[0]);
+    const back = decodeExperiment(encodeExperiment(old as typeof exp));
+    expect(back.ok && back.experiment.waves[0]).toEqual(old.waves[0]);
+  });
+
+  it('accepts each theory, a solitary wave, and rejects unknown ones', () => {
+    const exp = presetExperiment();
+    for (const theory of ['airy', 'stokes2', 'stokes5', 'cnoidal']) {
+      const r = parseExperiment({
+        ...exp,
+        waves: [{ ...base, kind: 'regular', height: 2, period: 8, phaseDeg: 0, theory }],
+      });
+      expect(r.ok, theory).toBe(true);
+    }
+    const sol = parseExperiment({
+      ...exp,
+      waves: [{ ...base, kind: 'solitary', height: 1, spacing: 0, phaseDeg: 0 }],
+    });
+    expect(sol.ok).toBe(true);
+    const bad = parseExperiment({
+      ...exp,
+      waves: [{ ...base, kind: 'regular', height: 2, period: 8, phaseDeg: 0, theory: 'fifth' }],
+    });
+    expect(bad.ok).toBe(false);
   });
 });

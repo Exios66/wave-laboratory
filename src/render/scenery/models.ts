@@ -170,6 +170,9 @@ export class ModelLibrary {
           const m = part.material as THREE.MeshStandardMaterial;
           if (!m.isMeshStandardMaterial) continue;
           m.envMapIntensity = 1;
+          // One transmissive material makes Three.js draw every opaque object again, in the scene
+          // pass and in the water's prepass. The lantern's file marks its brass so, by mistake.
+          if (m instanceof THREE.MeshPhysicalMaterial) m.transmission = 0;
           m.color.multiplyScalar(look.tint);
           if (look.lift > 0 && m.map) {
             m.emissiveMap = m.map;

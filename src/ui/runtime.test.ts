@@ -43,6 +43,7 @@ const LOADED: FromWorker = {
   ocean: {} as never,
   vessels: [],
   diagnostics: { hs: 1, systems: [], warnings: [] },
+  coast: null,
 } as unknown as FromWorker;
 
 function frame(
@@ -289,6 +290,69 @@ describe('LabRuntime.attach with an async renderer', () => {
     await runtime!.attach(fakeCanvas(), () => Promise.resolve(fake));
     expect(fake.setQuality).toHaveBeenCalledTimes(1);
     expect(runtime!.rendererApi).toBe(fake);
+  });
+
+  it('hands the coast window to the renderer, also to one that attaches later', async () => {
+    const window = {
+      originX: -1024,
+      originY: -1024,
+      cells: 2,
+      factors: new Float32Array(16),
+      aux: new Float32Array(8),
+    };
+    loadReply();
+    worker.dispatch({ type: 'coast', window });
+    const fake = fakeRenderer();
+    await runtime!.attach(fakeCanvas(), () => fake);
+    expect(fake.setCoast).toHaveBeenLastCalledWith(window);
+    worker.dispatch({ type: 'coast', window: null });
+    expect(fake.setCoast).toHaveBeenLastCalledWith(null);
+  });
+
+  it('drops the last experiment’s coast window on a reload that brings its own', async () => {
+    const window = {
+      originX: -1024,
+      originY: -1024,
+      cells: 2,
+      factors: new Float32Array(16),
+      aux: new Float32Array(8),
+    };
+    loadReply();
+    worker.dispatch({ type: 'coast', window });
+    const fake = fakeRenderer();
+    await runtime!.attach(fakeCanvas(), () => fake);
+    expect(fake.setCoast).toHaveBeenLastCalledWith(window);
+    // An open-sea experiment loads: its sea never draws with the old coast's field.
+    const order: string[] = [];
+    vi.mocked(fake.setOcean).mockImplementation(() => void order.push('ocean'));
+    vi.mocked(fake.setCoast).mockImplementation(
+      (w) => void order.push(w ? 'old coast' : 'no coast'),
+    );
+    worker.dispatch({ ...LOADED, coast: null } as FromWorker);
+    expect(order.slice(0, 2)).toEqual(['ocean', 'no coast']);
+  });
+
+  it('asks again for the coast at a still camera after a reload while paused', async () => {
+    loadReply();
+    const probe = { x: 3000, y: 0, coast: { x: 3000, y: 0 } };
+    const fake = fakeRenderer();
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(probe);
+    await runtime!.attach(fakeCanvas(), () => fake);
+    lab().setPlaying(false);
+    const tick = () => {
+      now += 50;
+      vi.mocked(requestAnimationFrame).mock.lastCall![0](now);
+    };
+    const asked = () => worker.sent.filter((m) => m.type === 'advance' && m.cameraProbe).length;
+    tick();
+    worker.dispatch(frame(0));
+    tick();
+    expect(asked()).toBe(1);
+    // The new load sends the window round the start again; the camera has not moved.
+    runtime!.restart();
+    loadReply();
+    tick();
+    expect(asked()).toBe(2);
   });
 
   it('disposes a renderer that resolves after detach', async () => {

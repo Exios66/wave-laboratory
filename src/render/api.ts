@@ -3,8 +3,9 @@
  * `LabRenderer.ts`; nothing outside `src/render` may import Three.js directly.
  */
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
-import type { CameraSurface, SimFrame } from '../sim/types';
+import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
 import type { VesselDefinition } from '../vessel/api';
 import type { AmbienceSettings } from './scenery/types';
 import type { GpuPass } from './gpuTimer';
@@ -153,6 +154,8 @@ export interface WaterStats {
   defines: string[];
   /** Hero defines compiled into the program the sea was last drawn with; null before a draw. */
   program: string[] | null;
+  /** Whether that program reads the coast window (the `COAST` define); false before a draw. */
+  coast: boolean;
   /** Edge of the surface detail (ripple and foam) texture [texels]. */
   detailSize: number;
   /** Spray and mist pool capacities [particles]; mist is 0 without a mist pool. */
@@ -177,6 +180,8 @@ export interface RideTelemetry {
 export interface LabRendererApi {
   /** Upload a new spectral sea (called after every experiment load). */
   setOcean(data: GpuOceanData): void;
+  /** The coast window round the camera (sim worker), or null for the open sea. */
+  setCoast(window: CoastWindow | null): void;
   setEnvironment(env: Environment): void;
   /** Viewer preferences: day:night cycle, islands, sea life, sailors. */
   setAmbience(settings: AmbienceSettings): void;
@@ -203,15 +208,17 @@ export interface LabRendererApi {
    */
   setVisualTime(t: number): void;
   setOverlay(mode: OverlayMode): void;
+  /** Arrows on the orbital-velocity overlay (default on). */
+  setOverlayArrows(on: boolean): void;
   /** Depth under the mean surface [m] the pressure overlay is evaluated at (default 0). */
   setOverlayDepth(depth: number): void;
   setCamera(mode: CameraMode, targetId?: string | null): void;
   setSelection(id: string | null): void;
   /**
    * Where the sea surface should be sampled for the camera, as a world point (x east, y north)
-   * [m], or null while the camera is too high to matter.
+   * [m], with the point to find spray crests round in a strong wind; null when neither matters.
    */
-  cameraProbePoint(): { x: number; y: number } | null;
+  cameraProbePoint(): CameraProbe | null;
   /** Sea surface under the camera from the worker, at simulation time `t`. */
   setCameraSurface(surface: CameraSurface | null, t: number): void;
   /** The flight the Plane camera is riding, or null (not riding, or not yet aboard). */

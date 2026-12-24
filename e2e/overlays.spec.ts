@@ -25,6 +25,13 @@ for (const mode of MODES) {
     await expect(legend).toContainText(mode.legend);
     await expect(legend).toContainText(mode.unit);
     await frames(page, 6);
+    if (mode.value === 'velocity') {
+      // The arrows are a program of their own: draw with them, then without.
+      const arrows = legend.getByRole('checkbox', { name: 'Velocity arrows' });
+      await expect(arrows).toBeChecked();
+      await arrows.uncheck();
+      await frames(page, 3);
+    }
     if (mode.value === 'pressure') {
       await legend.getByRole('spinbutton').fill('5');
       await expect(legend).toContainText(/at 5 m depth/);

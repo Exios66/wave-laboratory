@@ -10,9 +10,10 @@
  */
 import * as THREE from 'three';
 import { NOISE, OCEAN_DISPLACEMENT_GLSL } from '../ocean/shaders';
+import { setCoastDefine } from '../ocean/coastWater';
 
 /** Ocean uniforms the displacement chunk and the foam line read (shared by reference). */
-const OCEAN_UNIFORMS = [
+export const HULL_OCEAN_UNIFORMS = [
   'uC0',
   'uC1',
   'uC2',
@@ -29,8 +30,21 @@ const OCEAN_UNIFORMS = [
   'uRegA',
   'uRegB',
   'uRegularCount',
+  'uNlA',
+  'uNlB',
+  'uNlH',
+  'uNlCount',
+  'uNlDepth',
   'uDrift',
   'uHs',
+  // The coast window (render/ocean/coastWater.ts), read under the COAST define.
+  'uCoastA',
+  'uCoastB',
+  'uCoastOrigin',
+  'uCoastCells',
+  'uCoastDrift',
+  'uRegBand',
+  'uNlBand',
 ] as const;
 
 /** Mesh spacing the waterline is low-passed to [m]: smooths ripples, keeps the swell. */
@@ -39,6 +53,8 @@ const WATERLINE_SPACING = 2;
 export interface HullWetHandle {
   /** (side, bow) wet height above the waterline [m]; update each frame. */
   readonly wet: THREE.Vector2;
+  /** Whether the waterline follows the coast window (the ocean's `COAST` define). */
+  setCoast(on: boolean): void;
 }
 
 /**
@@ -57,7 +73,7 @@ export function applyHullWetting(
   const previous = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     previous.call(mat, shader, renderer);
-    for (const name of OCEAN_UNIFORMS) {
+    for (const name of HULL_OCEAN_UNIFORMS) {
       const u = ocean[name];
       if (u) shader.uniforms[name] = u;
     }
@@ -126,5 +142,5 @@ roughnessFactor = mix(roughnessFactor, 0.1, hullWet);`,
   };
   const key = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () => `${key()}|hull-wet`;
-  return { wet };
+  return { wet, setCoast: (on: boolean) => setCoastDefine(mat, on) };
 }

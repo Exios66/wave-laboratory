@@ -6,10 +6,11 @@
  * The renderer always draws the ocean at the time of the latest physics frame, so the vessels
  * and the waves you see are the same state.
  */
+import type { CoastWindow } from '../ocean/coast/coastField';
 import { gfxForcedFull } from '../core/gfxOverride';
 import type { LabRendererApi } from '../render/api';
 import { SimClient } from '../sim/SimClient';
-import type { FromWorker, SimFrame } from '../sim/types';
+import type { CameraProbe, FromWorker, SimFrame } from '../sim/types';
 import type { VesselCommand } from '../vessel/api';
 import {
   detectDeviceProfile,
@@ -31,7 +32,7 @@ import {
   type PowerSignals,
 } from './framePacing';
 import { HealthNotifier } from './health';
-import { useLab } from './store';
+import { useLab, type LabState } from './store';
 import { telemetry } from './telemetry';
 
 const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
@@ -67,7 +68,9 @@ export class LabRuntime {
   private clockHours = useLab.getState().timeOfDay;
   private clockStamp = 0;
   /** Where the sea surface was last asked for (to re-ask while paused when the camera moves). */
-  private surfaceProbe: { x: number; y: number } | null = null;
+  private surfaceProbe: CameraProbe | null = null;
+  /** The latest coast window from the worker (null: the open sea). */
+  private coast: CoastWindow | null = null;
 
   constructor() {
     this.client = new SimClient();
@@ -76,12 +79,17 @@ export class LabRuntime {
       useLab.getState().simLoaded(defs, msg.diagnostics);
       useLab.getState().setOceanHs(msg.ocean.hs);
       this.lastLoaded = msg;
+      this.coast = msg.coast;
       this.pushSceneToRenderer();
     });
     this.client.on('ocean', (ocean) => {
       if (this.lastLoaded) this.lastLoaded = { ...this.lastLoaded, ocean };
       useLab.getState().setOceanHs(ocean.hs);
       this.renderer?.setOcean(ocean);
+    });
+    this.client.on('coast', (window) => {
+      this.coast = window;
+      this.renderer?.setCoast(window);
     });
     this.client.on('frame', (frame) => {
       if (frame.samples) telemetry.append(frame.samples);
@@ -104,45 +112,60 @@ export class LabRuntime {
 
     this.unsubscribers.push(
       useLab.subscribe((s, prev) => {
-        if (s.revision !== this.loadedRevision) this.load();
-        else {
-          if (s.performance !== prev.performance) this.applyPerformanceMode();
-          else if (s.experiment.quality !== prev.experiment.quality) this.pushPost();
-          // Visual-only weather edits do not reload; the worker still needs them for its readouts.
-          if (s.experiment.weather !== prev.experiment.weather) {
-            this.client.setWeather(s.experiment.weather);
-          }
-        }
+        this.syncWorker(s, prev);
         if (!this.renderer) return;
-        if (s.overlay !== prev.overlay) this.renderer.setOverlay(s.overlay);
-        if (s.overlayDepth !== prev.overlayDepth) this.renderer.setOverlayDepth(s.overlayDepth);
-        if (s.duckMode !== prev.duckMode) this.renderer.setDuckMode(s.duckMode);
-        if (s.camera !== prev.camera || s.cameraTarget !== prev.cameraTarget) {
-          this.renderer.setCamera(s.camera, s.cameraTarget);
-        }
-        if (s.rideView !== prev.rideView) this.renderer.setRideView(s.rideView);
-        if (s.selection !== prev.selection) {
-          this.renderer.setSelection(selectionId(s.selection));
-        }
-        if (s.experiment.weather !== prev.experiment.weather) {
-          this.renderer.setWeather(s.experiment.weather);
-        }
-        if (s.experiment.environment !== prev.experiment.environment) {
-          this.renderer.setEnvironment(s.experiment.environment);
-        }
-        if (s.ambience !== prev.ambience) this.renderer.setAmbience(s.ambience);
-        if (s.display !== prev.display) {
-          this.pushPost();
-          if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
-        }
-        if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
-          // Someone set the clock (settings or reset): jump to it.
-          this.clockHours = s.timeOfDay;
-          this.renderer.setTimeOfDay(this.clockHours);
-        }
+        this.syncView(this.renderer, s, prev);
+        this.syncScene(this.renderer, s, prev);
       }),
     );
     this.load();
+  }
+
+  /** Reload the worker for a new revision, or pass on the edits that need no reload. */
+  private syncWorker(s: LabState, prev: LabState): void {
+    if (s.revision !== this.loadedRevision) {
+      this.load();
+      return;
+    }
+    if (s.performance !== prev.performance) this.applyPerformanceMode();
+    else if (s.experiment.quality !== prev.experiment.quality) this.pushPost();
+    // Visual-only weather edits do not reload; the worker still needs them for its readouts.
+    if (s.experiment.weather !== prev.experiment.weather) {
+      this.client.setWeather(s.experiment.weather);
+    }
+  }
+
+  /** Overlay, camera and selection: how the scene is looked at. */
+  private syncView(renderer: LabRendererApi, s: LabState, prev: LabState): void {
+    if (s.overlay !== prev.overlay) renderer.setOverlay(s.overlay);
+    if (s.overlayArrows !== prev.overlayArrows) renderer.setOverlayArrows(s.overlayArrows);
+    if (s.overlayDepth !== prev.overlayDepth) renderer.setOverlayDepth(s.overlayDepth);
+    if (s.duckMode !== prev.duckMode) renderer.setDuckMode(s.duckMode);
+    if (s.camera !== prev.camera || s.cameraTarget !== prev.cameraTarget) {
+      renderer.setCamera(s.camera, s.cameraTarget);
+    }
+    if (s.rideView !== prev.rideView) renderer.setRideView(s.rideView);
+    if (s.selection !== prev.selection) renderer.setSelection(selectionId(s.selection));
+  }
+
+  /** Weather, environment, ambience, display and clock: what the scene looks like. */
+  private syncScene(renderer: LabRendererApi, s: LabState, prev: LabState): void {
+    if (s.experiment.weather !== prev.experiment.weather) {
+      renderer.setWeather(s.experiment.weather);
+    }
+    if (s.experiment.environment !== prev.experiment.environment) {
+      renderer.setEnvironment(s.experiment.environment);
+    }
+    if (s.ambience !== prev.ambience) renderer.setAmbience(s.ambience);
+    if (s.display !== prev.display) {
+      this.pushPost();
+      if (s.display.frameCap !== prev.display.frameCap) this.configureGovernor();
+    }
+    if (s.timeOfDay !== prev.timeOfDay && Math.abs(s.timeOfDay - this.clockHours) > 1e-6) {
+      // Someone set the clock (settings or reset): jump to it.
+      this.clockHours = s.timeOfDay;
+      renderer.setTimeOfDay(this.clockHours);
+    }
   }
 
   /** Notices for collisions and disabled vessels (every frame, so none are missed). */
@@ -194,6 +217,8 @@ export class LabRuntime {
   private load(): void {
     const s = useLab.getState();
     this.loadedRevision = s.revision;
+    // The load brings the coast round the start: a paused view asks again for its own.
+    this.surfaceProbe = null;
     telemetry.clear();
     this.healthNotices.reset();
     this.governor.resetTier();
@@ -282,6 +307,7 @@ export class LabRuntime {
       this.client.setVisualQuality(attachedQuality);
     }
     this.renderer.setOverlay(s.overlay);
+    this.renderer.setOverlayArrows(s.overlayArrows);
     this.renderer.setOverlayDepth(s.overlayDepth);
     this.renderer.setDuckMode(s.duckMode);
     this.renderer.setCamera(s.camera, s.cameraTarget);
@@ -425,6 +451,7 @@ export class LabRuntime {
     if (!r || !loaded) return;
     const exp = useLab.getState().experiment;
     r.setOcean(loaded.ocean);
+    r.setCoast(this.coast);
     r.setWeather(exp.weather);
     r.setEnvironment(exp.environment);
     r.setVessels(loaded.vessels);
@@ -443,7 +470,8 @@ export class LabRuntime {
     // Capped: skip this frame; the wall time since the last one accumulates into the next.
     if (!this.pacer.accept(now)) return;
     // Clamp long gaps (tab in background, debugger) so the simulation never jumps.
-    const wall = Math.min(0.1, Math.max(0, (now - this.lastTime) / 1000));
+    const gap = Math.max(0, (now - this.lastTime) / 1000);
+    const wall = Math.min(0.1, gap);
     this.lastTime = now;
     const s = useLab.getState();
     const probe = this.renderer?.cameraProbePoint() ?? undefined;
@@ -462,7 +490,8 @@ export class LabRuntime {
       this.configureGovernor();
       if (this.canvas) this.resize(this.canvas);
     }
-    this.adapt(wall, s);
+    // The governor needs the real frame time: the clamp above would make a 1 s frame look like 10 fps.
+    this.adapt(gap, s);
     this.renderer?.render();
   }
 
@@ -475,9 +504,11 @@ export class LabRuntime {
   }
 
   /** Paused: the waves stand still but the camera can still move below them. */
-  private probeWhilePaused(probe: { x: number; y: number }): void {
+  private probeWhilePaused(probe: CameraProbe): void {
     const last = this.surfaceProbe;
-    if (last && Math.hypot(probe.x - last.x, probe.y - last.y) < 0.5) return;
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y) < 0.5;
+    if (last && near(probe, last) && near(probe.coast ?? probe, last.coast ?? last)) return;
     if (this.client.probe(probe)) this.surfaceProbe = probe;
   }
 

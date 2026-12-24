@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { evolveSpectra } from '../render/ocean/evolve';
-import { env, jonswap } from '../test/fixtures';
+import { env, jonswap, regular } from '../test/fixtures';
 import { FFT } from './fft';
-import { buildGpuOceanData, meanSquareSlope } from './gpuData';
+import { buildGpuOceanData, gpuRegular, MAX_REGULAR, meanSquareSlope } from './gpuData';
+import { resolveSea, type ResolvedRegularWave } from './systems';
 
 /** Spatial variance of |∇η| of the sea a packed h₀ draws at time t, by inverse FFT. */
 function slopeVarianceAt(h0: Float32Array, n: number, size: number, t: number): number {
@@ -85,5 +86,68 @@ describe('mean wave period', () => {
 
   it('is zero for a flat sea', () => {
     expect(buildGpuOceanData([], env(), 'low').meanPeriod).toBe(0);
+  });
+});
+
+describe('analytic waves the view draws', () => {
+  const wave = (amplitude: number, id = `r${amplitude}`): ResolvedRegularWave => ({
+    id,
+    amplitude,
+    omega: 1,
+    k: 0.1,
+    dirX: 1,
+    dirY: 0,
+    phase: 0,
+    cothKh: 1,
+    stokes: false,
+  });
+
+  it('keeps the 48 largest, in their original order', () => {
+    expect(MAX_REGULAR).toBe(48);
+    const waves = Array.from({ length: 50 }, (_, i) => wave(i + 1));
+    // Shuffle so "original order" is not simply ascending.
+    const shuffled = [...waves.slice(25), ...waves.slice(0, 25)];
+    const kept = gpuRegular(shuffled, MAX_REGULAR);
+    expect(kept.map((r) => r.amplitude)).toEqual(
+      shuffled.filter((r) => r.amplitude >= 3).map((r) => r.amplitude),
+    );
+  });
+
+  it('passes 48 or fewer through unchanged', () => {
+    const waves = Array.from({ length: 48 }, (_, i) => wave(48 - i));
+    expect(gpuRegular(waves, MAX_REGULAR)).toEqual(waves);
+    expect(gpuRegular([], MAX_REGULAR)).toEqual([]);
+  });
+
+  it('chooses across a long swell and other waves together', () => {
+    const swell = resolveSea([jonswap(3, 20, { id: 'swell', swell: true })], env()).regular;
+    const others = Array.from({ length: 50 }, (_, i) => wave(0.01 * (i + 1)));
+    const all = [...others, ...swell];
+    const kept = gpuRegular(all, MAX_REGULAR);
+    expect(kept).toHaveLength(MAX_REGULAR);
+    const cut = Math.min(...kept.map((r) => r.amplitude));
+    const dropped = all.filter((r) => !kept.includes(r));
+    expect(dropped.every((r) => r.amplitude <= cut)).toBe(true);
+    expect(swell.every((r) => kept.includes(r))).toBe(true);
+  });
+});
+
+describe('analytic waves on a coast', () => {
+  it('give each drawn wave its coast band, in the kept order', () => {
+    const e = env();
+    const swell = jonswap(1.5, 18, { id: 'swell', swell: true, directionDeg: 200 });
+    const bands = [
+      { period: 9, wavelength: 126, dirX: 1, dirY: 0, energy: 0.6 },
+      { period: 4, wavelength: 25, dirX: 1, dirY: 0, energy: 0.3 },
+      { period: 2, wavelength: 6, dirX: 1, dirY: 0, energy: 0.1 },
+    ];
+    const data = buildGpuOceanData([jonswap(3, 8), swell], e, 'high', bands);
+    const kept = gpuRegular(data.regular, MAX_REGULAR);
+    expect(data.regularBand).toHaveLength(kept.length);
+    expect([...data.regularBand]).toEqual(kept.map(() => 0));
+    const open = buildGpuOceanData([jonswap(3, 8), swell], e, 'high');
+    expect([...open.regularBand]).toEqual(kept.map(() => 0));
+    const short = buildGpuOceanData([regular(1, 2.1)], e, 'high', bands);
+    expect([...short.regularBand]).toEqual([2]);
   });
 });

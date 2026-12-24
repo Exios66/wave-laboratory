@@ -1,8 +1,11 @@
 import { useMemo, type ReactNode } from 'react';
 import { beaufortFromWind } from '../../core/units';
+import { seaMismatch, weatherFollowingSea } from '../../ocean/seaAgreement';
 import type { VesselType, WaveSystem, Weather } from '../../schema/experiment';
+import { coastLabel } from '../coast';
 import { newProbe, newVessel, newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
 import { healthPercent, healthTone } from '../health';
+import { seaNotice } from '../seaNotice';
 import { useLab, type Selection } from '../store';
 import { Icon, type IconName } from './icons';
 import { Menu } from './Menu';
@@ -28,9 +31,15 @@ function waveMeta(w: WaveSystem): string {
     case 'wind':
       return w.followWeather ? 'Follows the weather wind' : `${w.windSpeed.toFixed(0)} m/s wind`;
     case 'regular':
-      return `H ${w.height.toFixed(1)} m · T ${w.period.toFixed(0)} s`;
+      return `H ${w.height.toFixed(1)} m · T ${w.period.toFixed(0)} s${
+        w.theory === 'stokes5' ? ' · Stokes 5' : w.theory === 'cnoidal' ? ' · cnoidal' : ''
+      }`;
+    case 'solitary':
+      return `Solitary · H ${w.height.toFixed(1)} m`;
     case 'focused':
       return `Crest ${w.crestHeight.toFixed(1)} m at ${w.focusTime.toFixed(0)} s`;
+    case 'breather':
+      return `H ${w.height.toFixed(1)} m · peaks at ${w.focusTime.toFixed(0)} s`;
   }
 }
 
@@ -139,6 +148,23 @@ export function ScenePanel() {
     });
     if (added) lab().select({ kind: 'probe', id: p.id });
   };
+  const mismatch = useMemo(
+    () => seaMismatch(exp.waves, exp.environment),
+    [exp.waves, exp.environment],
+  );
+  const notice = mismatch && seaNotice(mismatch, exp.waves, exp.environment.windSpeed);
+  const onNotice = () => {
+    if (!notice?.action) return;
+    if (notice.action.kind === 'select') {
+      lab().select({ kind: 'wave', id: notice.action.systemId });
+      return;
+    }
+    const w = weatherFollowingSea();
+    const added = lab().updateExperiment((d) => {
+      d.waves.push(w);
+    });
+    if (added) lab().select({ kind: 'wave', id: w.id });
+  };
   const remove = (kind: 'waves' | 'vessels' | 'probes', id: string, label: string) => {
     const removed = lab().updateExperiment((d) => {
       const list = d[kind] as { id: string }[];
@@ -172,7 +198,12 @@ export function ScenePanel() {
             <TreeItem
               icon="globe"
               label="Water, wind & sun"
-              meta={exp.environment.depth >= 1000 ? 'deep' : `${exp.environment.depth} m`}
+              meta={[
+                exp.environment.depth >= 1000 ? 'deep' : `${exp.environment.depth} m`,
+                coastLabel(exp.environment.coast.kind),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               current={isSelected(selection, 'environment')}
               onSelect={() => lab().select({ kind: 'environment' })}
             />
@@ -201,7 +232,9 @@ export function ScenePanel() {
                 { label: 'Spectrum (Hs, Tp)', onSelect: () => addWave('spectrum') },
                 { label: 'Wind sea (wind, fetch)', onSelect: () => addWave('wind') },
                 { label: 'Regular waves (H, T)', onSelect: () => addWave('regular') },
+                { label: 'Solitary wave (sech² hump)', onSelect: () => addWave('solitary') },
                 { label: 'Rogue wave (focused group)', onSelect: () => addWave('focused') },
+                { label: 'Rogue wave (Peregrine breather)', onSelect: () => addWave('breather') },
               ]}
             />
           </div>
@@ -222,6 +255,16 @@ export function ScenePanel() {
                 />
               ))}
             </ul>
+          )}
+          {notice && (
+            <div className="callout callout--info sea-notice" role="note">
+              <p>{notice.text}</p>
+              {notice.action && (
+                <button type="button" className="btn" onClick={onNotice}>
+                  {notice.action.label}
+                </button>
+              )}
+            </div>
           )}
         </section>
 

@@ -22,6 +22,7 @@ export function newWaveSystem(kind: WaveSystem['kind'], count: number): WaveSyst
         tp: 8,
         gamma: 3.3,
         depthLimited: true,
+        swell: false,
         spreading: { model: 'mitsuyasu', s: 10 },
         seed: randomSeed(),
       };
@@ -45,6 +46,15 @@ export function newWaveSystem(kind: WaveSystem['kind'], count: number): WaveSyst
         period: 8,
         phaseDeg: 0,
       };
+    case 'solitary':
+      return {
+        ...base,
+        kind,
+        name: `Solitary wave ${count + 1}`,
+        height: 1,
+        spacing: 0,
+        phaseDeg: 0,
+      };
     case 'focused':
       return {
         ...base,
@@ -56,6 +66,17 @@ export function newWaveSystem(kind: WaveSystem['kind'], count: number): WaveSyst
         focusY: 0,
         focusTime: 60,
         seed: randomSeed(),
+      };
+    case 'breather':
+      return {
+        ...base,
+        kind,
+        name: `Breather ${count + 1}`,
+        height: 4,
+        period: 9,
+        focusX: 0,
+        focusY: 0,
+        focusTime: 90,
       };
   }
 }

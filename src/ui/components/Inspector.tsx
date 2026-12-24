@@ -1,22 +1,25 @@
 import { useState } from 'react';
 import { beaufortFromWind, wmoSeaState } from '../../core/units';
 import { wavelengthForPeriod, dispersionFor } from '../../ocean/systems';
-import type {
-  Environment,
-  OceanQuality,
-  ProbeConfig,
-  Spreading,
-  VesselConfig,
-  VesselType,
-  WaveSystem,
-  Weather,
+import {
+  MAX_WAVE_SYSTEMS,
+  type Environment,
+  type OceanQuality,
+  type ProbeConfig,
+  type Spreading,
+  type VesselConfig,
+  type VesselType,
+  type WaveSystem,
+  type Weather,
 } from '../../schema/experiment';
+import { COAST_OPTIONS } from '../coast';
 import { WATER_TYPE_OPTIONS } from '../../ocean/waterTypes';
+import { applyWeatherPreset, weatherFollowingSea } from '../../ocean/seaAgreement';
 import { WEATHER_PRESETS } from '../../weather/presets';
 import { detectDeviceProfile, effectiveQuality } from '../deviceProfile';
 import { getRuntime } from '../runtime';
 import { findProbe, findVessel, findWave, useLab } from '../store';
-import { newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
+import { VESSEL_TYPE_LABELS } from '../factories';
 import { DAMAGE_CAUSE_LABELS, healthPercent, healthTone } from '../health';
 import { thrustFactor } from '../../vessel/damage';
 import { BOTTOM_CLEARANCE, keelDepthRange, MIN_KEEL_DEPTH } from '../../vessel/depthKeeping';
@@ -204,6 +207,13 @@ function EnvironmentInspector({
           hint="Jerlov optical type: colour and how far light travels (rendering only). Oceanic I is tropical blue; coastal 9 is a turbid harbour."
         />
         <SelectField
+          label="Coast"
+          value={env.coast.kind}
+          options={COAST_OPTIONS}
+          onChange={(v) => set('coast', { kind: v, version: 1 })}
+          hint="Shelters, shoals and breaks the sea that ships feel and you see. A home reef is a ring of shallow reef round the start, with a pass to the south-west."
+        />
+        <SelectField
           label="Salinity"
           value={env.waterDensity > 1010 ? 'sea' : 'fresh'}
           options={[
@@ -352,27 +362,17 @@ function WeatherInspector() {
     (s) => s.experiment.waves.filter((w) => w.kind === 'wind' && w.followWeather).length,
   );
   const reading = useLab((s) => s.frame?.weather);
+  const full = useLab((s) => s.experiment.waves.length >= MAX_WAVE_SYSTEMS);
   const set = (recipe: (w: Weather) => void, reload = true) =>
     lab().updateExperiment((d) => recipe(d.weather), { reload });
   const applyPreset = (id: string) => {
     const p = WEATHER_PRESETS.find((x) => x.id === id);
     if (!p) return;
-    lab().updateExperiment((d) => {
-      d.environment.windSpeed = p.wind.windSpeed;
-      if (p.wind.sunElevationDeg !== undefined)
-        d.environment.sunElevationDeg = p.wind.sunElevationDeg;
-      d.weather = structuredClone(p.weather);
-    });
+    lab().updateExperiment((d) => applyWeatherPreset(d, p));
   };
   const addWeatherSea = () =>
     lab().updateExperiment((d) => {
-      const sea = newWaveSystem('wind', d.waves.length);
-      if (sea.kind === 'wind') {
-        sea.name = 'Weather sea';
-        sea.followWeather = true;
-        sea.fetchKm = 200;
-      }
-      d.waves.push(sea);
+      d.waves.push(weatherFollowingSea());
     });
   const sq = weather.squalls;
   return (
@@ -416,8 +416,9 @@ function WeatherInspector() {
           <>
             <p className="field__hint">
               No wave system follows the weather yet, so the sea will not change with the wind.
+              {full && ` All ${MAX_WAVE_SYSTEMS} wave systems are in use: remove one to add it.`}
             </p>
-            <button type="button" className="btn" onClick={addWeatherSea}>
+            <button type="button" className="btn" onClick={addWeatherSea} disabled={full}>
               <Icon name="wave" size={16} /> Let the wind raise the sea
             </button>
           </>
@@ -580,6 +581,8 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
     );
 
   const disp = dispersionFor(env);
+  /** One wave with a height of its own, not a sea described by its Hs. */
+  const single = wave.kind === 'regular' || wave.kind === 'solitary' || wave.kind === 'breather';
   return (
     <>
       <TextField
@@ -596,12 +599,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
         <Readout
           items={[
             {
-              label: wave.kind === 'focused' ? 'Crest' : wave.kind === 'regular' ? 'H' : 'Hs',
+              label: wave.kind === 'focused' ? 'Crest' : single ? 'H' : 'Hs',
               value: fmt(diag.hs, 2, 'm'),
               title:
                 wave.kind === 'focused'
                   ? 'Linear crest elevation A at the focus, added to the background sea'
-                  : wave.kind === 'regular'
+                  : single
                     ? 'Crest-to-trough height H'
                     : 'Significant wave height 4√m₀',
             },
@@ -618,7 +621,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
               title:
                 wave.kind === 'focused'
                   ? 'Equivalent crest steepness 2A / λp (Miche breaking limit ≈ 0.14 in deep water)'
-                  : wave.kind === 'regular'
+                  : single
                     ? 'H / λ'
                     : 'Hs / λp',
             },
@@ -675,6 +678,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             checked={wave.depthLimited}
             onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.depthLimited = c))}
             hint="Applies the Kitaigorodskii depth factor in water shallower than 1000 m."
+          />
+          <Switch
+            label="Travelled swell"
+            checked={wave.swell}
+            onChange={(c) => update((w) => w.kind === 'spectrum' && void (w.swell = c))}
+            hint="A swell from a distant storm: it has lost its short waves, and from an 18 s peak period it is drawn as analytic waves."
           />
         </>
       )}
@@ -738,6 +747,35 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             unitLabel="seconds"
             onCommit={(v) => update((w) => w.kind === 'focused' && void (w.tp = v))}
           />
+        </>
+      )}
+      {wave.kind === 'breather' && (
+        <>
+          <NumberField
+            label="Background height H"
+            value={wave.height}
+            min={0}
+            max={12}
+            step={0.1}
+            unit="m"
+            unitLabel="metres"
+            onCommit={(v) => update((w) => w.kind === 'breather' && void (w.height = v))}
+            hint="The regular wave the breather grows out of. Its crest peaks at 1.5 H, three times the background amplitude."
+          />
+          <NumberField
+            label="Period T"
+            value={wave.period}
+            min={3}
+            max={18}
+            step={0.5}
+            unit="s"
+            unitLabel="seconds"
+            onCommit={(v) => update((w) => w.kind === 'breather' && void (w.period = v))}
+          />
+        </>
+      )}
+      {(wave.kind === 'focused' || wave.kind === 'breather') && (
+        <>
           <NumberField
             label="Focus time"
             value={wave.focusTime}
@@ -746,8 +784,12 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="s"
             unitLabel="seconds"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusTime = v))}
-            hint="Simulation time at which the crest peaks."
+            onCommit={(v) =>
+              update(
+                (w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusTime = v),
+              )
+            }
+            hint="Simulation time at which the crest peaks. The place stays put in a current."
           />
           <NumberField
             label="Focus east (x)"
@@ -757,7 +799,9 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="m"
             unitLabel="metres"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusX = v))}
+            onCommit={(v) =>
+              update((w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusX = v))
+            }
           />
           <NumberField
             label="Focus north (y)"
@@ -767,12 +811,26 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={5}
             unit="m"
             unitLabel="metres"
-            onCommit={(v) => update((w) => w.kind === 'focused' && void (w.focusY = v))}
+            onCommit={(v) =>
+              update((w) => (w.kind === 'focused' || w.kind === 'breather') && void (w.focusY = v))
+            }
           />
         </>
       )}
       {wave.kind === 'regular' && (
         <>
+          <SelectField
+            label="Wave theory"
+            value={wave.theory ?? 'stokes2'}
+            options={[
+              { value: 'airy', label: 'Airy (linear)' },
+              { value: 'stokes2', label: 'Stokes 2nd order (default)' },
+              { value: 'stokes5', label: 'Stokes 5th order (Fenton 1985)' },
+              { value: 'cnoidal', label: 'Cnoidal (shallow, long waves)' },
+            ]}
+            onChange={(v) => update((w) => w.kind === 'regular' && void (w.theory = v))}
+            hint="Stokes 5 is for deep and intermediate water (Stokes–Ursell number below 1/2); cnoidal for long waves in shallow water (Ursell number above ~20). Height is clamped at the breaking limit."
+          />
           <NumberField
             label="Wave height H"
             value={wave.height}
@@ -806,6 +864,42 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
           />
         </>
       )}
+      {wave.kind === 'solitary' && (
+        <>
+          <NumberField
+            label="Wave height H"
+            value={wave.height}
+            min={0}
+            max={15}
+            step={0.05}
+            unit="m"
+            unitLabel="metres"
+            onCommit={(v) => update((w) => w.kind === 'solitary' && void (w.height = v))}
+            hint="Crest height above still water. Limited to 0.78 of the depth (it would break); the depth is set under Environment."
+          />
+          <NumberField
+            label="Hump spacing"
+            value={wave.spacing}
+            min={0}
+            max={5000}
+            step={10}
+            unit="m"
+            unitLabel="metres"
+            onCommit={(v) => update((w) => w.kind === 'solitary' && void (w.spacing = v))}
+            hint="The lab world is periodic, so the hump repeats at this distance. 0 = automatic (24 decay lengths)."
+          />
+          <NumberField
+            label="Phase"
+            value={wave.phaseDeg}
+            min={-180}
+            max={180}
+            step={5}
+            unit="°"
+            unitLabel="degrees"
+            onCommit={(v) => update((w) => w.kind === 'solitary' && void (w.phaseDeg = v))}
+          />
+        </>
+      )}
       {!(wave.kind === 'wind' && wave.followWeather) && (
         <NumberField
           label="Coming from"
@@ -827,7 +921,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
           }
         />
       )}
-      {wave.kind !== 'regular' && (
+      {'seed' in wave && (
         <>
           <NumberField
             label="Random seed"
@@ -837,7 +931,7 @@ function WaveInspector({ wave }: { wave: WaveSystem }) {
             step={1}
             slider={false}
             precision={0}
-            onCommit={(v) => update((w) => w.kind !== 'regular' && void (w.seed = Math.round(v)))}
+            onCommit={(v) => update((w) => 'seed' in w && void (w.seed = Math.round(v)))}
             hint="Same seed + same settings = the identical sea, every time."
           />
         </>
@@ -997,9 +1091,10 @@ function VesselInspector({ vessel }: { vessel: VesselConfig }) {
             style={{ margin: '0 0 12px', display: 'flex', gap: 6, flexWrap: 'wrap' }}
           >
             {tel.capsized && <span className="badge badge--danger">Capsized</span>}
+            {tel.grounded && <span className="badge badge--danger">Aground</span>}
             {tel.slamming && <span className="badge badge--warning">Slamming</span>}
             {tel.greenWater && <span className="badge badge--warning">Green water</span>}
-            {!tel.capsized && !tel.slamming && !tel.greenWater && (
+            {!tel.capsized && !tel.grounded && !tel.slamming && !tel.greenWater && (
               <span className="badge badge--ok">Normal</span>
             )}
           </p>

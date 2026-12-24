@@ -911,6 +911,12 @@ input[type='range'] {
 .callout--danger {
   border-left-color: var(--danger);
 }
+.sea-notice {
+  margin: var(--space-2) 0 0;
+}
+.sea-notice p {
+  margin: 0 0 var(--space-2);
+}
 .callout ul {
   margin: 4px 0 0;
   padding-left: 18px;
@@ -1199,8 +1205,14 @@ input[type='range'] {
   gap: 2px;
   font-size: 11px;
 }
-.legend__depth input {
+.legend__depth input[type='number'] {
   width: 72px;
+}
+.legend__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
 }
 .legend__ticks {
   display: flex;
@@ -1295,6 +1307,10 @@ input[type='range'] {
   border-bottom-color: var(--accent);
 }
 
+.tab__short {
+  display: none;
+}
+
 /*
  * A narrow dock (side panels open at a medium window width, or dragged narrow) puts the data
  * tabs on a row of their own, spread across the dock, instead of squeezing them beside playback.
@@ -1320,6 +1336,15 @@ input[type='range'] {
     padding: 6px 4px;
     font-size: 13px;
     line-height: 1.2;
+  }
+}
+/* Short names keep the tabs beside playback on a laptop. Each tab's full name is its label. */
+@container dock (max-width: 1000px) {
+  .tab__long {
+    display: none;
+  }
+  .tab__short {
+    display: inline;
   }
 }
 
@@ -1411,6 +1436,14 @@ input[type='range'] {
 .data-table th:first-child,
 .data-table td:first-child {
   text-align: left;
+}
+/* The inspector is narrow: a long wave name wraps instead of pushing λp out of the panel. */
+.app__inspector .data-table tbody th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app__inspector .data-table :is(th, td) {
+  padding-inline: 4px;
 }
 .data-table thead th {
   color: var(--text-muted);
@@ -1687,7 +1720,7 @@ kbd {
     margin-left: 0;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .tabs [role='tab'] {
     padding: 6px 2px;
@@ -1809,4 +1842,26 @@ kbd {
   .hud .hud__ride .hud__plane {
     min-height: 44px;
   }
+}
+
+/* Response tab: the sweep's controls above its chart. */
+.response {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 100%;
+}
+.response__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.response__bar .select {
+  width: auto;
+}
+.response .chart {
+  flex: 1 0 160px;
+  height: auto;
 }

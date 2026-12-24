@@ -76,7 +76,7 @@ export function legendSpec(mode: Exclude<OverlayMode, 'none'>, input: LegendInpu
         title: 'Orbital speed at the surface',
         gradient: CIVIDIS,
         ticks: ['0 m/s', `${num(sc.velocity / 2)} m/s`, `${num(sc.velocity)}+ m/s`],
-        note: `Speed |u| of the surface water particle (linear theory, finite depth; no second-order Stokes term). Top of the scale ω·0.75 H_s (amplitude at least 0.25 m) with a developed-sea period, from H_s = ${input.hs.toFixed(1)} m.`,
+        note: `Speed |u| of the surface water particle (finite depth; no second-order Stokes term). Arrows show its direction in 3D, longest at the top of the scale; the current is left out. Top of the scale ω·0.75 H_s (amplitude at least 0.25 m) with a developed-sea period, from H_s = ${input.hs.toFixed(1)} m.`,
       };
     case 'pressure': {
       const kpa = sc.pressure / 1000;

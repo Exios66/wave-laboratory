@@ -6,11 +6,14 @@
  */
 import * as THREE from 'three';
 import { FFT } from '../../ocean/fft';
-import type { GpuOceanData } from '../../ocean/gpuData';
+import { gpuRegular, MAX_REGULAR, type GpuOceanData } from '../../ocean/gpuData';
 import { surfaceDetailTexture } from '../scene/textures';
 import { evolveSpectra, evolveVelocitySpectra } from './evolve';
+import { WHITECAP_CAL, type WhitecapCal } from './foamGate';
 import { FOAM_MARGIN, FoamSim, foamShares, MAX_FOAM_CASCADES } from './foamSim';
 import { gpuVerifyWanted } from './gpuVerify';
+import { CoastWater } from './coastWater';
+import type { CoastWindow } from '../../ocean/coast/coastField';
 import {
   COMBINE_FRAG,
   COMBINE_VEL_FRAG,
@@ -19,10 +22,11 @@ import {
   GRADIENT_FRAG,
   SPECTRUM_FRAG,
 } from './shaders';
+import { MAX_NONLINEAR, NL_HARMONIC_VECS, packNonlinear } from './nonlinearMirror';
 
 const MAX_CASCADES = 4;
 /** Regular waves plus the components of focused (rogue) wave groups. */
-export const MAX_REGULAR = 48;
+export { MAX_REGULAR };
 
 function floatTarget(
   n: number,
@@ -63,6 +67,18 @@ function blackTexture(): THREE.DataTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+/** What an unused regular-wave slot holds: no wave. */
+const NO_WAVE = {
+  amplitude: 0,
+  omega: 0,
+  k: 0,
+  phase: 0,
+  dirX: 1,
+  dirY: 0,
+  cothKh: 1,
+  stokes: false,
+};
 
 export class GpuOcean {
   readonly uniforms: Record<string, THREE.IUniform>;
@@ -117,6 +133,8 @@ export class GpuOcean {
   /** Ripple slopes and foam pattern (scene/textures.ts). */
   private surfaceTex = surfaceDetailTexture();
   private surfaceSize = 256;
+  /** The coast window round the camera (coastWater.ts); its uniforms join `uniforms`. */
+  private readonly coast: CoastWater;
 
   constructor(renderer: THREE.WebGLRenderer, texType: THREE.TextureDataType = THREE.FloatType) {
     this.renderer = renderer;
@@ -130,6 +148,10 @@ export class GpuOcean {
     this.mipmapped = Boolean(linear);
 
     const regA = Array.from({ length: MAX_REGULAR }, () => new THREE.Vector4());
+    // The coast is read where the water is now: the same drift vector, under its own name
+    // because the hull-wetting hook declares uDrift after the displacement chunk.
+    const drift = new THREE.Vector2();
+    this.coast = new CoastWater(drift);
     const regB = Array.from({ length: MAX_REGULAR }, () => new THREE.Vector4(1, 0, 1, 0));
     this.uniforms = {
       uC0: { value: this.black },
@@ -148,11 +170,18 @@ export class GpuOcean {
       uCount: { value: 0 },
       uN: { value: 1 },
       uTime: { value: 0 },
-      uDrift: { value: new THREE.Vector2() },
+      uDrift: { value: drift },
       uLambda: { value: 1 },
       uRegularCount: { value: 0 },
       uRegA: { value: regA },
       uRegB: { value: regB },
+      uNlA: { value: Array.from({ length: MAX_NONLINEAR }, () => new THREE.Vector4()) },
+      uNlB: { value: Array.from({ length: MAX_NONLINEAR }, () => new THREE.Vector4()) },
+      uNlH: {
+        value: Array.from({ length: MAX_NONLINEAR * NL_HARMONIC_VECS }, () => new THREE.Vector4()),
+      },
+      uNlCount: { value: 0 },
+      uNlDepth: { value: 1000 },
       uSunHdr: { value: 1 },
       uBloomSea: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.3, 0.6, 0.2).normalize() },
@@ -182,9 +211,11 @@ export class GpuOcean {
       uF2: { value: this.black },
       uFoamCascades: { value: 0 },
       uFoamShare: { value: new THREE.Vector4() },
+      uFoamCal: { value: new THREE.Vector2(...WHITECAP_CAL.high) },
       uFoamMargin: { value: new THREE.Vector4().fromArray([...FOAM_MARGIN, 0]) },
       uSlopeVar: { value: new THREE.Vector4() },
       uSurfaceTex: { value: this.surfaceTex },
+      ...this.coast.uniforms,
     };
     this.foam = new FoamSim((material, target) => this.blit(material, target));
 
@@ -256,14 +287,49 @@ export class GpuOcean {
       this.uniforms.uSize3,
     ];
     for (let i = 0; i < MAX_CASCADES; i++) sizes[i]!.value = data.cascades[i]?.size ?? 1;
+    this.setRegular(data);
+    this.setNonlinear(data);
+    this.coast.setRegularBands(data.regularBand);
+    this.coast.setNonlinearBands(data.nonlinearBand);
+    this.setSlopes(data);
+    this.foam.setCount(Math.min(this.foamWanted, count));
+    this.foam.reset();
+    this.dirty = true;
+    this.verified = false;
+    this.velocityVerified = false;
+    this.lastT = Number.NaN;
+  }
+
+  /** The analytic waves drawn in the vertex shader, largest first. */
+  private setRegular(data: GpuOceanData): void {
     const regA = this.uniforms.uRegA!.value as THREE.Vector4[];
     const regB = this.uniforms.uRegB!.value as THREE.Vector4[];
+    const drawn = gpuRegular(data.regular, MAX_REGULAR);
     for (let i = 0; i < MAX_REGULAR; i++) {
-      const r = data.regular[i];
-      regA[i]!.set(r?.amplitude ?? 0, r?.omega ?? 0, r?.k ?? 0, r?.phase ?? 0);
-      regB[i]!.set(r?.dirX ?? 1, r?.dirY ?? 0, r?.cothKh ?? 1, r?.stokes ? 1 : 0);
+      const r = drawn[i] ?? NO_WAVE;
+      regA[i]!.set(r.amplitude, r.omega, r.k, r.phase);
+      regB[i]!.set(r.dirX, r.dirY, r.cothKh, r.stokes ? 1 : 0);
     }
-    this.uniforms.uRegularCount!.value = Math.min(data.regular.length, MAX_REGULAR);
+    this.uniforms.uRegularCount!.value = drawn.length;
+  }
+
+  /** The Stokes, cnoidal and solitary waves and breathers. */
+  private setNonlinear(data: GpuOceanData): void {
+    const nl = packNonlinear(data.nonlinear, data.depth);
+    const nlA = this.uniforms.uNlA!.value as THREE.Vector4[];
+    const nlB = this.uniforms.uNlB!.value as THREE.Vector4[];
+    const nlH = this.uniforms.uNlH!.value as THREE.Vector4[];
+    for (let i = 0; i < MAX_NONLINEAR; i++) {
+      nlA[i]!.fromArray(nl.a, 4 * i);
+      nlB[i]!.fromArray(nl.b, 4 * i);
+    }
+    for (let i = 0; i < nlH.length; i++) nlH[i]!.fromArray(nl.h, 4 * i);
+    this.uniforms.uNlCount!.value = nl.count;
+    this.uniforms.uNlDepth!.value = data.depth;
+  }
+
+  /** Slope variance, foam share and wave height of each cascade. */
+  private setSlopes(data: GpuOceanData): void {
     const mss = Array.from(
       { length: MAX_CASCADES },
       (_, i) => data.cascades[i]?.slopeVariance ?? 0,
@@ -275,12 +341,6 @@ export class GpuOcean {
     }
     (this.uniforms.uSlopeVar!.value as THREE.Vector4).fromArray(mss);
     (this.uniforms.uFoamShare!.value as THREE.Vector4).fromArray(shares);
-    this.foam.setCount(Math.min(this.foamWanted, count));
-    this.foam.reset();
-    this.dirty = true;
-    this.verified = false;
-    this.velocityVerified = false;
-    this.lastT = Number.NaN;
   }
 
   /** Choppiness or depth edited before the worker republishes h₀. */
@@ -329,6 +389,11 @@ export class GpuOcean {
       this.disposeVelocities();
       for (let i = 0; i < MAX_CASCADES; i++) this.uniforms[`uV${i}`]!.value = this.black;
     }
+  }
+
+  /** The breaking gate of the quality on screen (foamGate.ts). */
+  setWhitecapCal([base, slope]: WhitecapCal): void {
+    (this.uniforms.uFoamCal!.value as THREE.Vector2).set(base, slope);
   }
 
   /**
@@ -436,6 +501,7 @@ export class GpuOcean {
       hs: this.cascadeHs,
       shares: this.foamShare,
       whitecap: (u.uWhitecap?.value as number | undefined) ?? 0,
+      cal: u.uFoamCal!.value as THREE.Vector2,
     });
     // The shader reads maps for a leading run of cascades; the rest break instantaneously.
     let foamCount = 0;
@@ -468,6 +534,17 @@ export class GpuOcean {
     this.combineVelMat.dispose();
     this.gradientMat.dispose();
     this.quad.geometry.dispose();
+    this.coast.dispose();
+  }
+
+  /** Whether a coast window is loaded: programs reading the sea want the `COAST` define. */
+  get coastOn(): boolean {
+    return this.coast.on;
+  }
+
+  /** Show the coast window round the camera, or the open sea for null. */
+  setCoast(window: CoastWindow | null): void {
+    this.coast.setWindow(window);
   }
 
   private synthesize(

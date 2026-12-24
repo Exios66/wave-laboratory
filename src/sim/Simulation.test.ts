@@ -4,6 +4,7 @@ import { presetExperiment } from '../schema/presets';
 import type { VesselDefinition, VesselTelemetry } from '../vessel/api';
 import { Recorder } from './recorder';
 import { Simulation, type SimVessel } from './Simulation';
+import { islandsNear } from '../world/islandLayout';
 
 function stubVessel(id: string): SimVessel & { steps: number } {
   const def = { type: 'box-barge', displayName: 'Stub' } as unknown as VesselDefinition;
@@ -35,6 +36,7 @@ function stubVessel(id: string): SimVessel & { steps: number } {
         slamming: false,
         greenWater: false,
         capsized: false,
+        grounded: false,
         windSpeed: 0,
         windFromDeg: 0,
         apparentWind: 0,
@@ -126,6 +128,20 @@ describe('Simulation', () => {
     expect(sim.frame({ x: Number.NaN, y: 0 }).cameraSurface).toBeUndefined();
   });
 
+  it('reports crests round the probe’s crest focus only when asked', () => {
+    const sim = new Simulation(exp, { createVessel: (c) => stubVessel(c.id) });
+    sim.advance(2);
+    expect(sim.frame({ x: 0, y: 0 }).crests).toBeUndefined();
+    const f = sim.frame({ x: 0, y: 0, crests: { x: 50, y: 20 } });
+    expect(f.crests!.length).toBeGreaterThan(0);
+    for (const c of f.crests!) {
+      expect(c.eta).toBeCloseTo(sim.field.surface(c.x, c.y, sim.time).eta, 9);
+      expect(Math.hypot(c.x - 50, c.y - 20)).toBeLessThanOrEqual(200);
+    }
+    // Held within a time slot.
+    expect(sim.frame({ x: 0, y: 0, crests: { x: 50, y: 20 } }).crests).toBe(f.crests);
+  });
+
   it('reports diagnostics with the represented Hs', () => {
     const sim = new Simulation(exp, { createVessel: (c) => stubVessel(c.id) });
     const d = sim.diagnostics();
@@ -197,4 +213,142 @@ describe('collision damage contact propagation', () => {
         );
     },
   );
+});
+
+describe('Simulation on a coast', () => {
+  const stub = { createVessel: (c: { id: string }) => stubVessel(c.id) };
+  function withCoast(
+    kind: 'none' | 'homeReef' | 'islands',
+    probes: { id: string; x: number; y: number }[] = [],
+  ) {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.environment.coast = { kind, version: 1 };
+    e.probes = probes.map((p) => ({ ...p, name: p.id }) as (typeof e.probes)[number]);
+    return new Simulation(e, stub);
+  }
+
+  it('builds no coast for the open sea', () => {
+    expect(withCoast('none').field.coast).toBeNull();
+  });
+
+  it('feels the home reef from the first step', () => {
+    const reef = withCoast('homeReef');
+    const open = withCoast('none');
+    expect(reef.field.coastBands).not.toBeNull();
+    expect(reef.field.surface(0, 0, 0).eta).not.toBe(open.field.surface(0, 0, 0).eta);
+    expect(reef.field.seabedDepth(0, 0)).toBeGreaterThanOrEqual(21);
+    // Sheltered, not merely different: the rim (4 m deep) breaks part of this 2.5 m sea.
+    let lagoon = 0;
+    let outside = 0;
+    for (let t = 0; t < 300; t += 3) {
+      lagoon += reef.field.surface(0, 0, t).eta ** 2;
+      outside += open.field.surface(0, 0, t).eta ** 2;
+    }
+    expect(lagoon).toBeLessThan(0.9 * outside);
+  }, 60_000);
+
+  it('shelters a gauge far from the start in an island’s lee', () => {
+    const far = islandsNear(0, 0, 9000).find((i) => Math.hypot(i.x, i.y) > 5000 && i.radius > 40)!;
+    const e = presetExperiment('moderate-sea');
+    const sea = e.waves.find((w) => w.enabled)!;
+    // Downwave: the sea comes from `directionDeg`, so it travels toward the opposite bearing.
+    const to = ((('directionDeg' in sea ? sea.directionDeg : 270) + 180) * Math.PI) / 180;
+    const r = far.radius * 1.5;
+    const probe = { id: 'lee', x: far.x + r * Math.sin(to), y: far.y + r * Math.cos(to) };
+    const islands = withCoast('islands', [probe]);
+    const open = withCoast('none', [probe]);
+    islands.step(10);
+    open.step(10);
+    expect(islands.probeReadings()[0]!.eta).not.toBe(open.probeReadings()[0]!.eta);
+    // And sheltered: over five minutes the gauge in the lee reads well under half the open sea.
+    let lee = 0;
+    let outside = 0;
+    for (let t = 0; t < 300; t += 3) {
+      lee += islands.probeReadings(t)[0]!.eta ** 2;
+      outside += open.probeReadings(t)[0]!.eta ** 2;
+    }
+    expect(lee).toBeLessThan(0.25 * outside);
+  }, 60_000);
+});
+
+describe('the coast window for the view', () => {
+  const stub = { createVessel: (c: { id: string }) => stubVessel(c.id) };
+  function sim(kind: 'none' | 'homeReef') {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.environment.coast = { kind, version: 1 };
+    return new Simulation(e, stub);
+  }
+
+  it('sends an open sea no window, once', () => {
+    const s = sim('none');
+    expect(s.coastUpdate({ x: 0, y: 0 }, Infinity)).toBeNull();
+    expect(s.coastUpdate({ x: 500, y: 0 }, Infinity)).toBeUndefined();
+  });
+
+  it('sends the home reef’s cells round the camera', () => {
+    const s = sim('homeReef');
+    const win = s.coastUpdate({ x: 0, y: 0 }, Infinity)!;
+    expect(win.originX).toBe(-1024);
+    expect(win.originY).toBe(-1024);
+    expect(win.cells).toBe(256);
+    const tile = s.field.coast!.tile(-1, 0);
+    // World cell (−32 + 3, 0 + 7) relative to the window's origin cell (−128, −128).
+    for (let c = 0; c < 4; c++) {
+      expect(win.factors[((128 + 7) * 256 + (128 - 32 + 3)) * 4 + c]).toBe(
+        tile.factors[(7 * 32 + 3) * 4 + c],
+      );
+    }
+  });
+
+  it('sends a new window when the camera crosses into another tile', () => {
+    const s = sim('homeReef');
+    s.coastUpdate({ x: 0, y: 0 }, Infinity);
+    expect(s.coastUpdate({ x: 100, y: 0 })).toBeUndefined();
+    let win: ReturnType<typeof s.coastUpdate>;
+    for (let i = 0; i < 200 && win === undefined; i++) win = s.coastUpdate({ x: 300, y: 0 });
+    expect(win?.originX).toBe(-768);
+    expect(s.coastUpdate({ x: 300, y: 0 })).toBeUndefined();
+  });
+
+  it('says when the time budget left a window unfinished, so a paused view still gets it', () => {
+    const s = sim('homeReef');
+    s.coastUpdate({ x: 0, y: 0 }, Infinity);
+    expect(s.coastPending).toBe(false);
+    expect(s.coastUpdate({ x: 1300, y: 0 }, 0)).toBeUndefined();
+    expect(s.coastPending).toBe(true);
+    expect(s.coastUpdate({ x: 1300, y: 0 }, Infinity)).toBeTruthy();
+    expect(s.coastPending).toBe(false);
+  });
+});
+
+describe('crest spray on a transient sea', () => {
+  it('finds the crest of a lone rogue wave', () => {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.waves = [
+      {
+        id: 'g',
+        name: 'Rogue',
+        kind: 'focused',
+        enabled: true,
+        directionDeg: 270,
+        crestHeight: 9,
+        tp: 12,
+        focusX: 0,
+        focusY: 0,
+        focusTime: 0,
+        seed: 1,
+      },
+    ];
+    const s = new Simulation(e, { createVessel: (c) => stubVessel(c.id) });
+    const spots = s.frame({ x: 0, y: 0, crests: { x: 0, y: 0 } }).crests!;
+    expect(spots.length).toBeGreaterThan(0);
+    expect(Math.max(...spots.map((p) => p.eta))).toBeGreaterThan(4);
+  });
+
+  it('finds none on a flat sea', () => {
+    const e = structuredClone(presetExperiment('moderate-sea'));
+    e.waves = [];
+    const s = new Simulation(e, { createVessel: (c) => stubVessel(c.id) });
+    expect(s.frame({ x: 0, y: 0, crests: { x: 0, y: 0 } }).crests).toEqual([]);
+  });
 });

@@ -18,6 +18,7 @@ commits the static build into `docs/` on `main`. There is no GitHub Actions work
 | Tooling, local tests, schema, deterministic core                                                                         | ✅ Done                |
 | Spectral ocean (JONSWAP/PM/Bretschneider, TMA, wind-sea growth, spreading, 4 cascades, choppy)                           | ✅ CPU reference + GPU |
 | Regular (Airy) waves                                                                                                     | ✅                     |
+| Stokes 5th order (Fenton 1985), cnoidal (KdV) and solitary waves, V4 validated, GPU and CPU in agreement                 | ✅                     |
 | Vessel dynamics: pressure integration with waterline clipping, L0 radiation, viscous drag, propulsion, rudder, autopilot | ✅                     |
 | Damage and flooding: watertight compartments, orifice flooding, floodwater weight with free-surface GM loss, foundering  | ✅                     |
 | Anchors and moorings: elastic catenary chain, holding limit and dragging, buoy mooring, drawn chain                      | ✅                     |
@@ -33,7 +34,11 @@ commits the static build into `docs/` on `main`. There is no GitHub Actions work
 | Sun shafts through broken cloud and past rigging (quarter-res post pass, full tier, display toggle)                      | ✅                     |
 | Hull–water contact: wet bands with drip streaks, foam collars, bow cushions and bow-wave crests                          | ✅                     |
 | Scientific overlays: Jacobian breaking flag, orbital velocity, dynamic pressure at depth, energy density, with legends   | ✅                     |
-| Stokes/cnoidal/focused waves, grid (SWE/Boussinesq) solvers, scripting API, L1/L2 radiation                              | ⏳ Later phases        |
+| Coast: home reef ring or islands shelter, shoal and break the sea ships feel and see; grounding                          | ✅                     |
+| Peregrine breather (NLS rogue wave) in deep water                                                                        | ✅                     |
+| Response (RAO) sweep of one ship in regular waves                                                                        | ✅                     |
+| Velocity arrows on the orbital-velocity overlay                                                                          | ✅                     |
+| Second-order bound waves, event scheduler, grid (SWE/Boussinesq) solvers, scripting API                                  | ⏳ Later phases        |
 
 **Deviation from §2:** the renderer uses **WebGL 2 through Three.js**, not raw WebGPU. Every
 current desktop and mobile browser supports WebGL 2. Playwright runs it under SwiftShader, and
@@ -332,7 +337,7 @@ These are for problems where linear superposition breaks down: shoaling, refract
 ### 6.4 Scientific visualization modes (toggle overlays)
 
 - Color the surface by: η, slope, steepness, Jacobian, orbital velocity, dynamic pressure, energy density, or breaking flag.
-  Shipped: all of these as surface overlays (see ARCHITECTURE, Scientific overlays). Not done: vector glyphs, cross-section plane, hull heatmap, split screen, time-averaged energy density.
+  Shipped: all of these as surface overlays (see ARCHITECTURE, Scientific overlays). Velocity arrows are shipped on the velocity overlay. Not done: other vector glyphs, cross-section plane, hull heatmap, split screen, time-averaged energy density.
 - Vector glyphs (surface velocity, current), wave rays/crests, group envelopes.
 - Underwater cross-section plane showing orbital motion and the pressure field.
 - Hull pressure heatmap, wetted-area outline, force/moment arrows, CoG/CoB/metacenter markers, GZ curve overlay.

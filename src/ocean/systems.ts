@@ -3,14 +3,37 @@
  * a frequency spectrum S(ω), a directional spreading and a propagation angle (spectral
  * systems), or an analytic Airy component (regular waves).
  */
-import { deriveSeed } from '../core/rng';
+import { deriveSeed, mulberry32 } from '../core/rng';
 import { DEG } from '../core/units';
 import type { Environment, Spreading, WaveSystem } from '../schema/experiment';
 import { omegaOf, wavenumberOf, type DispersionParams } from './dispersion';
-import { jonswapShape, makeSpectrum, windSeaParameters, type FrequencySpectrum } from './spectra';
+import {
+  jonswapShape,
+  makeSpectrum,
+  SWELL_TAPER_END,
+  windSeaParameters,
+  type FrequencySpectrum,
+} from './spectra';
+import {
+  solveCnoidal,
+  solveSolitary,
+  solveStokes5,
+  type NonlinearInput,
+  type HarmonicWaveSolution,
+  type SolitarySolution,
+} from './nonlinear';
+import { solveBreather, type BreatherSolution } from './breather';
+import { spreadingDensity } from './spreading';
+import { currentVelocity } from './current';
 
 /** Number of linear components in a focused wave group. */
 export const FOCUSED_COMPONENTS = 40;
+/**
+ * Swells with a peak period at or above this [s] are longer than the largest cascade can draw
+ * well (about 500 m), so they are resolved into {@link LONG_SWELL_COMPONENTS} analytic waves.
+ */
+export const LONG_SWELL_TP = 18;
+export const LONG_SWELL_COMPONENTS = 12;
 
 /** Water deeper than this is treated as infinitely deep for TMA purposes. */
 export const DEEP_WATER_DEPTH = 1000;
@@ -44,6 +67,8 @@ export interface ResolvedRegularWave {
   stokes: boolean;
   /** Focused-group components carry the id of their group; their energy is transient. */
   group?: string;
+  /** Components of a long swell carry the id of the swell system they were drawn from. */
+  swellOf?: string;
 }
 
 export interface ResolvedFocusedGroup {
@@ -56,9 +81,53 @@ export interface ResolvedFocusedGroup {
   wavelength: number;
 }
 
+/**
+ * A nonlinear wave: Fenton fifth-order Stokes, cnoidal, solitary or a Peregrine breather. The surface is
+ * η = Σ a_j cos(jθ) (harmonic waves) or H sech²(κ ξ) (solitary), with θ = k (d·x) − ω t + φ.
+ * Particle kinematics are linear per harmonic, with orbital ratio coth(j k h).
+ */
+export interface ResolvedNonlinearWave {
+  id: string;
+  kind: 'harmonic' | 'solitary' | 'breather';
+  theory: 'stokes5' | 'cnoidal' | 'solitary' | 'peregrine';
+  k: number;
+  omega: number;
+  /** Phase speed [m/s]. */
+  c: number;
+  dirX: number;
+  dirY: number;
+  phase: number;
+  /** Mean water depth [m] (the kinematics need it). */
+  depth: number;
+  /** Elevation harmonics a_1..a_n [m] (harmonic waves; empty for solitary). */
+  harmonics: number[];
+  /** coth(j k h) for each harmonic. */
+  coth: number[];
+  solitary?: Pick<SolitarySolution, 'kappa' | 'spacing' | 'heightUsed'>;
+  /** Peregrine breather: envelope constants and the focus in the water frame. */
+  breather?: Pick<BreatherSolution, 'a0' | 'cg'> & {
+    /** Distance of the focus along the propagation direction [m]. */
+    focusS: number;
+    focusTime: number;
+  };
+  /** Wave height after any clamp [m] (the background wave's, for a breather). */
+  height: number;
+  ursell?: number;
+  m?: number;
+  truncationError: number;
+  /** Clamp or validity notice for the UI. */
+  notice?: string;
+}
+
 export interface ResolvedSea {
   spectral: ResolvedSpectralSystem[];
+  /**
+   * Swells too long for the cascades, described as systems for the inspector; their energy is
+   * in {@link regular} as components carrying `swellOf`.
+   */
+  longSwells: ResolvedSpectralSystem[];
   regular: ResolvedRegularWave[];
+  nonlinear: ResolvedNonlinearWave[];
   focused: ResolvedFocusedGroup[];
   dispersion: DispersionParams;
 }
@@ -90,7 +159,9 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
   const dispersion = dispersionFor(env);
   const tmaDepth = env.depth < DEEP_WATER_DEPTH ? env.depth : undefined;
   const spectral: ResolvedSpectralSystem[] = [];
+  const longSwells: ResolvedSpectralSystem[] = [];
   const regular: ResolvedRegularWave[] = [];
+  const nonlinear: ResolvedNonlinearWave[] = [];
   const focused: ResolvedFocusedGroup[] = [];
   for (const w of waves) {
     if (!w.enabled) continue;
@@ -108,8 +179,9 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           gamma: w.gamma,
           gravity: env.gravity,
           ...(w.depthLimited && tmaDepth !== undefined ? { tmaDepth } : {}),
+          ...(w.swell ? { swell: true } : {}),
         });
-        spectral.push({
+        const system: ResolvedSpectralSystem = {
           id: w.id,
           theta0,
           spectrum,
@@ -117,11 +189,22 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           seed: w.seed,
           hs: w.hs,
           tp: w.tp,
-        });
+        };
+        if (w.swell && w.tp >= LONG_SWELL_TP) {
+          regular.push(...swellComponents(w, spectrum, theta0, dispersion));
+          longSwells.push({
+            ...system,
+            note: `Drawn as ${LONG_SWELL_COMPONENTS} analytic waves: longer than the largest cascade`,
+          });
+        } else {
+          spectral.push(system);
+        }
         break;
       }
       case 'wind': {
         const u10 = w.followWeather ? env.windSpeed : w.windSpeed;
+        // Still air raises no wind sea (the growth law's 0.5 m/s floor is only for its formulae).
+        if (!(u10 > 0)) break;
         const p = windSeaParameters(u10, w.fetchKm * 1000, env.gravity, tmaDepth);
         if (p.hs <= 0) break;
         const spectrum = makeSpectrum({
@@ -148,6 +231,18 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
       }
       case 'regular': {
         if (w.height <= 0) break;
+        const theory = w.theory ?? 'stokes2';
+        if (theory === 'stokes5' || theory === 'cnoidal') {
+          const input = {
+            height: w.height,
+            period: w.period,
+            depth: env.depth,
+            gravity: env.gravity,
+          };
+          const [used, sol] = periodicWave(theory, input);
+          nonlinear.push(harmonicWave(w.id, used, sol, theta0, w.phaseDeg * DEG, env.depth));
+          break;
+        }
         const omega = (2 * Math.PI) / w.period;
         const k = wavenumberOf(omega, dispersion);
         const kh = k * env.depth;
@@ -160,20 +255,233 @@ export function resolveSea(waves: readonly WaveSystem[], env: Environment): Reso
           dirY: Math.sin(theta0),
           phase: w.phaseDeg * DEG,
           cothKh: kh > 20 ? 1 : 1 / Math.tanh(kh),
-          stokes: true,
+          stokes: theory === 'stokes2',
+        });
+        break;
+      }
+      case 'solitary': {
+        if (w.height <= 0) break;
+        const sol = solveSolitary({
+          height: w.height,
+          depth: env.depth,
+          gravity: env.gravity,
+          spacing: w.spacing,
+        });
+        const k = (2 * Math.PI) / sol.spacing;
+        nonlinear.push({
+          id: w.id,
+          kind: 'solitary',
+          theory: 'solitary',
+          k,
+          omega: sol.c * k,
+          c: sol.c,
+          dirX: Math.cos(theta0),
+          dirY: Math.sin(theta0),
+          phase: w.phaseDeg * DEG,
+          depth: env.depth,
+          harmonics: [],
+          coth: [],
+          solitary: { kappa: sol.kappa, spacing: sol.spacing, heightUsed: sol.heightUsed },
+          height: sol.heightUsed,
+          truncationError: 0,
+          ...(sol.notice ? { notice: sol.notice } : {}),
         });
         break;
       }
       case 'focused': {
         if (w.crestHeight <= 0) break;
-        const group = focusedGroup(w, theta0, env, dispersion);
+        const group = focusedGroup({ ...w, ...focusInWater(w, env) }, theta0, env, dispersion);
+        group.info.focusX = w.focusX;
+        group.info.focusY = w.focusY;
         regular.push(...group.components);
         focused.push(group.info);
         break;
       }
+      case 'breather': {
+        if (w.height <= 0) break;
+        const sol = solveBreather({ height: w.height, period: w.period, gravity: env.gravity });
+        const focus = focusInWater(w, env);
+        const dirX = Math.cos(theta0);
+        const dirY = Math.sin(theta0);
+        const kh = sol.k * env.depth;
+        const notices = [
+          ...(sol.notice ? [sol.notice] : []),
+          // Below kh = 1.363 the NLS has no breather at all; the deep-water form needs kh ≳ π.
+          ...(kh < Math.PI
+            ? [
+                'The breather is a deep water solution: here the depth is under half a wavelength' +
+                  (kh < 1.363 ? ', and in water this shallow no such wave exists.' : '.'),
+              ]
+            : []),
+        ];
+        nonlinear.push({
+          id: w.id,
+          kind: 'breather',
+          theory: 'peregrine',
+          k: sol.k,
+          omega: sol.omega,
+          c: sol.omega / sol.k,
+          dirX,
+          dirY,
+          // θ = 0 at the focus.
+          phase: sol.omega * w.focusTime - sol.k * (dirX * focus.focusX + dirY * focus.focusY),
+          depth: env.depth,
+          harmonics: [],
+          coth: [],
+          breather: {
+            a0: sol.a0,
+            cg: sol.cg,
+            focusS: dirX * focus.focusX + dirY * focus.focusY,
+            focusTime: w.focusTime,
+          },
+          height: 2 * sol.a0,
+          truncationError: 0,
+          ...(notices.length ? { notice: notices.join(' ') } : {}),
+        });
+        break;
+      }
     }
   }
-  return { spectral, regular, focused, dispersion };
+  return { spectral, longSwells, regular, nonlinear, focused, dispersion };
+}
+
+/**
+ * A long swell as {@link LONG_SWELL_COMPONENTS} linear waves of equal energy. The tapered
+ * spectrum between 0.7 ω_p and its cut-off is split into bins of equal energy, each drawn at its
+ * energy-weighted mean frequency. Directions are stratified quantiles of the system's spreading
+ * at the peak frequency (a travelled swell's spread hardly varies across its narrow band), dealt
+ * to the bins in a seeded order, so the components fan out like the spectrum while their mean
+ * stays on the swell's heading; phases come from the same stream.
+ */
+export function swellComponents(
+  w: { id: string; hs: number; tp: number; spreading: Spreading; seed: number },
+  spectrum: FrequencySpectrum,
+  theta0: number,
+  dispersion: DispersionParams,
+): ResolvedRegularWave[] {
+  const n = LONG_SWELL_COMPONENTS;
+  const wp = spectrum.omegaPeak;
+  const lo = 0.7 * wp;
+  const hi = SWELL_TAPER_END * wp;
+  const steps = 1200;
+  const dw = (hi - lo) / steps;
+  // Cumulative energy and first moment on a fine grid (trapezoid).
+  const cumE = new Float64Array(steps + 1);
+  const cumW = new Float64Array(steps + 1);
+  let prevS = spectrum.density(lo);
+  for (let i = 1; i <= steps; i++) {
+    const w1 = lo + i * dw;
+    const s1 = spectrum.density(w1);
+    cumE[i] = cumE[i - 1]! + 0.5 * (prevS + s1) * dw;
+    cumW[i] = cumW[i - 1]! + 0.5 * (prevS * (w1 - dw) + s1 * w1) * dw;
+    prevS = s1;
+  }
+  const total = cumE[steps]!;
+  if (!(total > 0)) return [];
+  const rand = mulberry32(deriveSeed(w.seed, 0x5e11));
+  // Seeded order in which the direction quantiles are dealt to the frequency bins.
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  const m0 = (spectrum.hs / 4) ** 2;
+  const amplitude = Math.sqrt((2 * m0) / n);
+  const components: ResolvedRegularWave[] = [];
+  let i0 = 0;
+  for (let b = 0; b < n; b++) {
+    const target = (total * (b + 1)) / n;
+    let i1 = i0;
+    while (i1 < steps && cumE[i1]! < target) i1++;
+    const e = cumE[i1]! - cumE[i0]!;
+    const omega = e > 0 ? (cumW[i1]! - cumW[i0]!) / e : lo + (i0 + i1) * 0.5 * dw;
+    i0 = i1;
+    const theta = theta0 + spreadingQuantile(w.spreading, (order[b]! + 0.5) / n, wp, wp);
+    const k = wavenumberOf(omega, dispersion);
+    const kh = k * dispersion.depth;
+    components.push({
+      id: `${w.id}#${b}`,
+      amplitude,
+      omega,
+      k,
+      dirX: Math.cos(theta),
+      dirY: Math.sin(theta),
+      phase: rand() * 2 * Math.PI,
+      cothKh: kh > 20 ? 1 : 1 / Math.tanh(kh),
+      stokes: false,
+      swellOf: w.id,
+    });
+  }
+  return components;
+}
+
+/** Angle relative to the mean direction below which a share `u` of the spreading lies. */
+function spreadingQuantile(spec: Spreading, u: number, omega: number, omegaPeak: number): number {
+  const m = 720;
+  const dt = (2 * Math.PI) / m;
+  const cdf = new Float64Array(m + 1);
+  let prev = spreadingDensity(spec, -Math.PI, omega, omegaPeak);
+  for (let i = 1; i <= m; i++) {
+    const d = spreadingDensity(spec, -Math.PI + i * dt, omega, omegaPeak);
+    cdf[i] = cdf[i - 1]! + 0.5 * (prev + d) * dt;
+    prev = d;
+  }
+  const target = u * cdf[m]!;
+  let i = 1;
+  while (i < m && cdf[i]! < target) i++;
+  const span = cdf[i]! - cdf[i - 1]!;
+  const f = span > 0 ? (target - cdf[i - 1]!) / span : 0.5;
+  return -Math.PI + (i - 1 + f) * dt;
+}
+
+/**
+ * The wave of the theory asked for, or, where the Stokes series diverges (long waves in shallow
+ * water), the cnoidal wave of the same height and period, with a notice saying so.
+ */
+function periodicWave(
+  theory: 'stokes5' | 'cnoidal',
+  input: NonlinearInput,
+): ['stokes5' | 'cnoidal', HarmonicWaveSolution] {
+  if (theory === 'cnoidal') return [theory, solveCnoidal(input)];
+  const stokes = solveStokes5(input);
+  if (!stokes.outOfRange) return [theory, stokes];
+  const sol = solveCnoidal(input);
+  const notice =
+    'Drawn as a cnoidal wave: fifth-order Stokes theory does not hold for a wave this long and ' +
+    'high in this depth.';
+  return ['cnoidal', { ...sol, notice: sol.notice ? `${notice} ${sol.notice}` : notice }];
+}
+
+function harmonicWave(
+  id: string,
+  theory: 'stokes5' | 'cnoidal',
+  sol: HarmonicWaveSolution & { m?: number; ursell?: number },
+  theta0: number,
+  phase: number,
+  depth: number,
+): ResolvedNonlinearWave {
+  return {
+    id,
+    kind: 'harmonic',
+    theory,
+    k: sol.k,
+    omega: sol.omega,
+    c: sol.c,
+    dirX: Math.cos(theta0),
+    dirY: Math.sin(theta0),
+    phase,
+    depth,
+    harmonics: sol.harmonics,
+    coth: sol.harmonics.map((_, j) => {
+      const x = (j + 1) * sol.k * depth;
+      return x > 20 ? 1 : 1 / Math.tanh(x);
+    }),
+    height: sol.heightUsed,
+    truncationError: sol.truncationError,
+    ...(sol.m !== undefined ? { m: sol.m } : {}),
+    ...(sol.ursell !== undefined ? { ursell: sol.ursell } : {}),
+    ...(sol.notice ? { notice: sol.notice } : {}),
+  };
 }
 
 /**
@@ -248,6 +556,18 @@ export function focusedGroup(
   };
 }
 
+/**
+ * A focus set at a fixed place in the world, in the frame of the moving water the waves live in:
+ * the point the current carries to that place by the focus time.
+ */
+function focusInWater(
+  w: { focusX: number; focusY: number; focusTime: number },
+  env: Environment,
+): { focusX: number; focusY: number } {
+  const c = currentVelocity(env);
+  return { focusX: w.focusX - c.x * w.focusTime, focusY: w.focusY - c.y * w.focusTime };
+}
+
 /** Wavelength [m] for a period [s] under the given dispersion (diagnostics/UI). */
 export function wavelengthForPeriod(period: number, p: DispersionParams): number {
   const k = wavenumberOf((2 * Math.PI) / period, p);
@@ -255,3 +575,28 @@ export function wavelengthForPeriod(period: number, p: DispersionParams): number
 }
 
 export { omegaOf };
+
+/**
+ * The linear wave of the same energy, period and heading as a nonlinear one, for describing the
+ * sea to a coast (coast/bands.ts). A solitary hump counts as a wave of its own height.
+ */
+export function equivalentWave(w: ResolvedNonlinearWave): ResolvedRegularWave {
+  if (w.kind !== 'harmonic') {
+    return { ...linearTwin(w), amplitude: w.height / 2 };
+  }
+  const energy = w.harmonics.reduce((sum, a) => sum + a * a, 0);
+  return { ...linearTwin(w), amplitude: Math.sqrt(energy) };
+}
+
+function linearTwin(w: ResolvedNonlinearWave): Omit<ResolvedRegularWave, 'amplitude'> {
+  return {
+    id: w.id,
+    omega: w.omega,
+    k: w.k,
+    dirX: w.dirX,
+    dirY: w.dirY,
+    phase: w.phase,
+    cothKh: 1 / Math.tanh(w.k * w.depth),
+    stokes: false,
+  };
+}

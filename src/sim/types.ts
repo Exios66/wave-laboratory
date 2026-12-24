@@ -1,4 +1,6 @@
 /** Types shared by the simulation worker, its client and the UI. */
+import type { CoastWindow } from '../ocean/coast/coastField';
+import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { SampleBlock } from './recorder';
 import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
@@ -29,6 +31,11 @@ export interface SimFrame {
    * no probe was sent). The underwater camera uses it to stay below the waves.
    */
   cameraSurface?: CameraSurface;
+  /**
+   * Crests round the probe's crest focus (absent unless the probe asked): where the renderer
+   * throws breaking-crest spray and spindrift from.
+   */
+  crests?: CrestSpot[];
 }
 
 /** Surface height [m] and its rate of change [m/s] at the point the camera asked about. */
@@ -41,6 +48,10 @@ export interface CameraSurface {
 export interface CameraProbe {
   x: number;
   y: number;
+  /** World-plane point (x east, y north) [m] to find crests round, for spray and spindrift. */
+  crests?: { x: number; y: number };
+  /** World-plane point [m] to centre the coast window on; the probe point itself without it. */
+  coast?: { x: number; y: number };
 }
 
 /** One vessel-to-vessel impact. */
@@ -96,7 +107,11 @@ export type FromWorker =
       ocean: GpuOceanData;
       vessels: { id: string; definition: VesselDefinition }[];
       diagnostics: SeaDiagnostics;
+      /** The first coast window, null on the open sea: it arrives with the sea it belongs to. */
+      coast: CoastWindow | null;
     }
   | { type: 'ocean'; ocean: GpuOceanData }
+  /** The coast field round the camera for the view; null: the open sea (drop any window). */
+  | { type: 'coast'; window: CoastWindow | null }
   | { type: 'frame'; frame: SimFrame }
   | { type: 'error'; message: string };
