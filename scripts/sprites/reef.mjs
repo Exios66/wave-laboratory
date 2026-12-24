@@ -43,6 +43,138 @@ const finPaint =
     return { c: q.map((k) => k * (0.82 + 0.26 * ray)), h: 0.003 * ray };
   };
 
+/** Tail fin: two lobes from the peduncle, which is the `last` point of the body. */
+function tailFin(m, o, last) {
+  const { span, fork, x0, x1, low = 1, high = 1 } = o.tail;
+  const ty = last[1];
+  const th = last[2];
+  for (const s of [1, -1]) {
+    const k = s > 0 ? high : low;
+    m.patch(
+      fin(
+        [
+          [0, [x0 + 0.03, ty - s * 0.004, 0]],
+          [0.16, [x0 + 0.03, ty + s * th * 0.95, 0]],
+          [0.5, [mix(x0, x1, 0.45), ty + s * mix(th, span * k, 0.62), 0]],
+          [1, [x1 - (k - 1) * 0.08, ty + s * span * k, 0]],
+        ],
+        [
+          [0, [mix(x0, x1, 1 - fork), ty - s * 0.002, 0]],
+          [0.5, [mix(x0, x1, 1 - fork * 0.55), ty + s * span * k * 0.36, 0]],
+          [1, [x1 - 0.006 - (k - 1) * 0.08, ty + s * span * k * 0.985, 0]],
+        ],
+        [
+          [0, 0.011],
+          [0.4, 0.006],
+          [1, 0.002],
+        ],
+        [0, 0, 1],
+      ),
+      [9, 8],
+      finPaint(({ p, u, c }) => o.tail.paint({ x: p[0], y: p[1] - ty, u, c, s })),
+      { tex: 0.9 },
+    );
+  }
+}
+
+/** A fin along the back (`s` = 1) or belly (-1): a strip from the body out to its edge. */
+function finStrip(m, at, f, s) {
+  const n = 7;
+  const L = [];
+  const T = [];
+  for (let i = 0; i <= n; i++) {
+    const w = i / n;
+    const x = mix(f.from, f.to, w);
+    const [cy, hh] = at(x);
+    const rise =
+      f.height *
+      Math.pow(
+        Math.sin(Math.PI * clamp(0.12 + 0.88 * w * (f.peak ? 0.5 / f.peak : 1), 0, 1)),
+        0.7,
+      ) *
+      (f.shape ? f.shape(w) : 1);
+    L.push([w, [x - (f.sweep ?? 0.5) * rise, cy + s * (hh * 0.94 + rise), 0]]);
+    T.push([w, [x, cy + s * hh * 0.86, 0]]);
+  }
+  m.patch(
+    fin(L, T, f.thick ?? 0.006, [0, 0, 1]),
+    [12, 8],
+    ({ p, u, v }) => {
+      const { c } = finAt(v);
+      const ray = Math.pow(Math.abs(Math.sin(u * (f.rays ?? 13) * Math.PI)), 4);
+      const q = f.paint({ x: p[0], y: p[1], u, c: 1 - c });
+      return { c: q.map((k) => k * (0.8 + 0.28 * ray)), h: 0.003 * ray };
+    },
+    { tex: 0.9 },
+  );
+}
+
+/** Pectoral fins, held out from behind the gills. */
+function pectorals(m, at, pc) {
+  const [cy, , w] = at(pc.x);
+  const y = cy + (pc.y ?? -0.02);
+  m.pair(
+    fin(
+      [
+        [0, [pc.x, y + 0.012, w * 0.92]],
+        [
+          0.5,
+          [pc.x - pc.len * 0.35, y - pc.len * (pc.droop ?? 0.15), w + pc.len * (pc.out ?? 0.35)],
+        ],
+        [
+          1,
+          [
+            pc.x - pc.len * 0.9,
+            y - pc.len * (pc.droop ?? 0.15) * 1.9,
+            w + pc.len * (pc.out ?? 0.35) * 1.7,
+          ],
+        ],
+      ],
+      [
+        [0, [pc.x - 0.012, y - 0.02, w * 0.92]],
+        [
+          0.5,
+          [
+            pc.x - pc.len * 0.6,
+            y - pc.len * ((pc.droop ?? 0.15) + (pc.broad ?? 0.3)),
+            w + pc.len * (pc.out ?? 0.35) * 0.8,
+          ],
+        ],
+        [
+          1,
+          [
+            pc.x - pc.len * 0.95,
+            y - pc.len * ((pc.droop ?? 0.15) * 1.9 + 0.05),
+            w + pc.len * (pc.out ?? 0.35) * 1.65,
+          ],
+        ],
+      ],
+      pc.thick ?? 0.005,
+      [0.3, 0.5, 1],
+    ),
+    [7, 8],
+    finPaint(({ p, u, c }) => pc.paint({ x: p[0], y: p[1], u, c }), pc.rays ?? 9),
+    { tex: 0.8 },
+  );
+}
+
+function eyes(m, at, e) {
+  const [ecy, ehh, ew] = at(e.x);
+  const k = clamp((e.y - ecy) / ehh, -0.95, 0.95);
+  m.pair(
+    ball(e.x, e.y, ew * Math.sqrt(1 - k * k) * 0.93, e.r, e.r, e.r * 0.45),
+    [6, 10],
+    ({ p }) => {
+      const d = Math.hypot(p[0] - e.x, p[1] - e.y) / e.r;
+      const glint =
+        1 - smooth(0.12, 0.2, Math.hypot(p[0] - e.x - e.r * 0.22, p[1] - e.y - e.r * 0.25) / e.r);
+      const c = mix3(hex('#05070a'), e.iris, smooth(0.42, 0.5, d));
+      return { c: mix3(mix3(c, dark, smooth(0.82, 0.95, d)), [1, 1, 1], glint) };
+    },
+    { tex: 1.3 },
+  );
+}
+
 /**
  * A bony fish. `body` lists [x, centre height, half height, half width] from the snout back;
  * `tail` = { span, fork, x0, x1 }; `dorsal` and `anal` are { from, to, height, spike, sweep }.
@@ -76,135 +208,11 @@ function fish(pack, name, o) {
     },
     { tex: o.tex ?? 1.3 },
   );
-  // Tail fin: two lobes from the peduncle.
-  const { span, fork, x0, x1, low = 1, high = 1 } = o.tail;
-  const ty = last[1];
-  const th = last[2];
-  for (const s of [1, -1]) {
-    const k = s > 0 ? high : low;
-    m.patch(
-      fin(
-        [
-          [0, [x0 + 0.03, ty - s * 0.004, 0]],
-          [0.16, [x0 + 0.03, ty + s * th * 0.95, 0]],
-          [0.5, [mix(x0, x1, 0.45), ty + s * mix(th, span * k, 0.62), 0]],
-          [1, [x1 - (k - 1) * 0.08, ty + s * span * k, 0]],
-        ],
-        [
-          [0, [mix(x0, x1, 1 - fork), ty - s * 0.002, 0]],
-          [0.5, [mix(x0, x1, 1 - fork * 0.55), ty + s * span * k * 0.36, 0]],
-          [1, [x1 - 0.006 - (k - 1) * 0.08, ty + s * span * k * 0.985, 0]],
-        ],
-        [
-          [0, 0.011],
-          [0.4, 0.006],
-          [1, 0.002],
-        ],
-        [0, 0, 1],
-      ),
-      [9, 8],
-      finPaint(({ p, u, c }) => o.tail.paint({ x: p[0], y: p[1] - ty, u, c, s })),
-      { tex: 0.9 },
-    );
-  }
-  // Fins along the back and belly: a strip from the body out to its edge.
-  const strip = (f, s) => {
-    const n = 7;
-    const L = [];
-    const T = [];
-    for (let i = 0; i <= n; i++) {
-      const w = i / n;
-      const x = mix(f.from, f.to, w);
-      const [cy, hh] = at(x);
-      const rise =
-        f.height *
-        Math.pow(
-          Math.sin(Math.PI * clamp(0.12 + 0.88 * w * (f.peak ? 0.5 / f.peak : 1), 0, 1)),
-          0.7,
-        ) *
-        (f.shape ? f.shape(w) : 1);
-      L.push([w, [x - (f.sweep ?? 0.5) * rise, cy + s * (hh * 0.94 + rise), 0]]);
-      T.push([w, [x, cy + s * hh * 0.86, 0]]);
-    }
-    m.patch(
-      fin(L, T, f.thick ?? 0.006, [0, 0, 1]),
-      [12, 8],
-      ({ p, u, v }) => {
-        const { c } = finAt(v);
-        const ray = Math.pow(Math.abs(Math.sin(u * (f.rays ?? 13) * Math.PI)), 4);
-        const q = f.paint({ x: p[0], y: p[1], u, c: 1 - c });
-        return { c: q.map((k) => k * (0.8 + 0.28 * ray)), h: 0.003 * ray };
-      },
-      { tex: 0.9 },
-    );
-  };
-  for (const f of o.back ?? []) strip(f, 1);
-  for (const f of o.belly ?? []) strip(f, -1);
-  // Pectoral fins, held out from behind the gills.
-  const pc = o.pectoral;
-  if (pc) {
-    const [cy, , w] = at(pc.x);
-    const y = cy + (pc.y ?? -0.02);
-    m.pair(
-      fin(
-        [
-          [0, [pc.x, y + 0.012, w * 0.92]],
-          [
-            0.5,
-            [pc.x - pc.len * 0.35, y - pc.len * (pc.droop ?? 0.15), w + pc.len * (pc.out ?? 0.35)],
-          ],
-          [
-            1,
-            [
-              pc.x - pc.len * 0.9,
-              y - pc.len * (pc.droop ?? 0.15) * 1.9,
-              w + pc.len * (pc.out ?? 0.35) * 1.7,
-            ],
-          ],
-        ],
-        [
-          [0, [pc.x - 0.012, y - 0.02, w * 0.92]],
-          [
-            0.5,
-            [
-              pc.x - pc.len * 0.6,
-              y - pc.len * ((pc.droop ?? 0.15) + (pc.broad ?? 0.3)),
-              w + pc.len * (pc.out ?? 0.35) * 0.8,
-            ],
-          ],
-          [
-            1,
-            [
-              pc.x - pc.len * 0.95,
-              y - pc.len * ((pc.droop ?? 0.15) * 1.9 + 0.05),
-              w + pc.len * (pc.out ?? 0.35) * 1.65,
-            ],
-          ],
-        ],
-        pc.thick ?? 0.005,
-        [0.3, 0.5, 1],
-      ),
-      [7, 8],
-      finPaint(({ p, u, c }) => pc.paint({ x: p[0], y: p[1], u, c }), pc.rays ?? 9),
-      { tex: 0.8 },
-    );
-  }
-  // Eyes.
-  const e = o.eye;
-  const [ecy, ehh, ew] = at(e.x);
-  const k = clamp((e.y - ecy) / ehh, -0.95, 0.95);
-  m.pair(
-    ball(e.x, e.y, ew * Math.sqrt(1 - k * k) * 0.93, e.r, e.r, e.r * 0.45),
-    [6, 10],
-    ({ p }) => {
-      const d = Math.hypot(p[0] - e.x, p[1] - e.y) / e.r;
-      const glint =
-        1 - smooth(0.12, 0.2, Math.hypot(p[0] - e.x - e.r * 0.22, p[1] - e.y - e.r * 0.25) / e.r);
-      const c = mix3(hex('#05070a'), e.iris, smooth(0.42, 0.5, d));
-      return { c: mix3(mix3(c, dark, smooth(0.82, 0.95, d)), [1, 1, 1], glint) };
-    },
-    { tex: 1.3 },
-  );
+  tailFin(m, o, last);
+  for (const f of o.back ?? []) finStrip(m, at, f, 1);
+  for (const f of o.belly ?? []) finStrip(m, at, f, -1);
+  if (o.pectoral) pectorals(m, at, o.pectoral);
+  eyes(m, at, o.eye);
   return m;
 }
 

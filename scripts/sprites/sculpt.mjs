@@ -563,17 +563,13 @@ function frame(p, u, v) {
   return { p: at, n: p.sign < 0 ? [-n[0], -n[1], -n[2]] : n };
 }
 
-function tessellate(p) {
-  const [nu, nv] = p.seg;
-  p.sign = 1;
-  // Point the normals away from the patch's own middle.
-  const mid = [0, 0, 0];
+/** 1 where the patch's own normals point out of it, -1 where they have to be turned round. */
+function facing(p) {
   const probe = [];
   for (let i = 0; i <= 8; i++)
     for (let j = 0; j < 8; j++) {
-      const q = p.fn(0.06 + (0.88 * i) / 8, j / 8);
-      probe.push([0.06 + (0.88 * i) / 8, j / 8, q]);
-      for (let k = 0; k < 3; k++) mid[k] += q[k] / 72;
+      const u = 0.06 + (0.88 * i) / 8;
+      probe.push([u, j / 8, p.fn(u, j / 8)]);
     }
   // Against the local ring centre rather than the whole patch, so bent tubes come out right.
   let vote = 0;
@@ -582,7 +578,36 @@ function tessellate(p) {
     const c = [0, 1, 2].map((k) => ring.reduce((s, r) => s + r[2][k], 0) / 8);
     for (const [u, v, q] of ring) vote += Math.sign(dot(frame(p, u, v).n, p.out ?? sub(q, c)));
   }
-  p.sign = (vote >= 0 ? 1 : -1) * (p.inside ? -1 : 1);
+  return (vote >= 0 ? 1 : -1) * (p.inside ? -1 : 1);
+}
+
+/** Two triangles per cell of the patch, wound to match its normals; those without area are left out. */
+function triangles(p) {
+  const [nu, nv] = p.seg;
+  const index = [];
+  const P = (k) => p.position.subarray(3 * k, 3 * k + 3);
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) {
+      const a = i * (nv + 1) + j;
+      const b = a + nv + 1;
+      for (const t of [
+        [a, b, a + 1],
+        [a + 1, b, b + 1],
+      ]) {
+        const g = cross(sub(P(t[1]), P(t[0])), sub(P(t[2]), P(t[0])));
+        if (Math.hypot(...g) < 1e-13) continue;
+        const m = [0, 1, 2].map((c) => t.reduce((s, k) => s + p.normal[3 * k + c], 0));
+        if (dot(g, m) >= 0) index.push(...t);
+        else index.push(t[0], t[2], t[1]);
+      }
+    }
+  return index;
+}
+
+function tessellate(p) {
+  const [nu, nv] = p.seg;
+  p.sign = 1; // facing() measures with it
+  p.sign = facing(p);
   const n = (nu + 1) * (nv + 1);
   p.position = new Float32Array(3 * n);
   p.normal = new Float32Array(3 * n);
@@ -600,23 +625,7 @@ function tessellate(p) {
       const rig = typeof p.rig === 'function' ? p.rig(s.p, i / nu, j / nv) : p.rig;
       rig?.forEach((x, c) => (p.rigs[3 * k + c] = Math.round(255 * clamp(x))));
     }
-  p.index = [];
-  const P = (k) => p.position.subarray(3 * k, 3 * k + 3);
-  for (let i = 0; i < nu; i++)
-    for (let j = 0; j < nv; j++) {
-      const a = i * (nv + 1) + j;
-      const b = a + nv + 1;
-      for (const t of [
-        [a, b, a + 1],
-        [a + 1, b, b + 1],
-      ]) {
-        const g = cross(sub(P(t[1]), P(t[0])), sub(P(t[2]), P(t[0])));
-        if (Math.hypot(...g) < 1e-13) continue;
-        const m = [0, 1, 2].map((c) => t.reduce((s, k) => s + p.normal[3 * k + c], 0));
-        if (dot(g, m) >= 0) p.index.push(...t);
-        else p.index.push(t[0], t[2], t[1]);
-      }
-    }
+  p.index = triangles(p);
   // Real size along u and around v, for the atlas.
   const len = (f) => {
     let s = 0;

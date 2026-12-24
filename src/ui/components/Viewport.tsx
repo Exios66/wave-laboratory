@@ -1,5 +1,13 @@
 import { beaufortFromWind } from '../../core/units';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
 import { legendSpec } from '../overlayLegend';
 import { SectionCard } from './SectionCard';
@@ -149,17 +157,44 @@ export function Viewport() {
   );
 }
 
-function Hud() {
+/** Time, sea and wind of the moment. */
+function HudStats() {
   const t = useLab((s) => s.frame?.t ?? 0);
   const lagging = useLab((s) => s.frame?.lagging ?? false);
   const hs = useLab((s) => s.frame?.hs ?? s.diagnostics?.hs);
   const weather = useLab((s) => s.frame?.weather);
-  const status = useLab((s) => s.status);
-  const error = useLab((s) => s.error);
+  return (
+    <dl className="hud__stats">
+      <div>
+        <dt>t</dt>
+        <dd>{fmt(t, 1, 's')}</dd>
+      </div>
+      <div>
+        <dt>Hs</dt>
+        <dd>{fmt(hs, 2, 'm')}</dd>
+      </div>
+      {weather && (
+        <div title={`Wind from ${weather.windFromDeg.toFixed(0)}° (at the origin)`}>
+          <dt>Wind</dt>
+          <dd>
+            {fmt(weather.windSpeed, 0, 'm/s')} · Bf {beaufortFromWind(weather.windSpeed)}
+            {weather.squall > 0.3 ? ' · squall' : weather.rainMmH > 0.5 ? ' · rain' : ''}
+          </dd>
+        </div>
+      )}
+      <HudClock />
+      {lagging && (
+        <div>
+          <dt className="visually-hidden">Status</dt>
+          <dd style={{ color: '#fbbf24' }}>slower than real time</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function CameraPicker() {
   const camera = useLab((s) => s.camera);
-  const overlay = useLab((s) => s.overlay);
-  const sectionOn = useLab((s) => s.section.on);
-  const compare = useLab((s) => s.compare);
   const cameraTarget = useLab((s) => s.cameraTarget);
   const groundCamera = useLab((s) => s.groundCamera);
   const selection = useLab((s) => s.selection);
@@ -170,116 +205,107 @@ function Hud() {
     selection?.kind === 'vessel' ? selection.id : (cameraTarget ?? vessels[0]?.id ?? null);
 
   return (
+    <div className="segmented" role="radiogroup" aria-label="Camera">
+      {CAMERAS.map((c) => {
+        const disabled = c.needsVessel && !selectedVessel;
+        return (
+          <button
+            key={c.mode}
+            type="button"
+            role="radio"
+            aria-checked={camera === c.mode}
+            disabled={disabled}
+            onClick={() => lab().setCamera(c.mode, c.needsVessel ? selectedVessel : cameraTarget)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              const enabled = CAMERAS.filter((x) => !(x.needsVessel && !selectedVessel));
+              const i = enabled.findIndex((x) => x.mode === camera);
+              const next =
+                enabled[(i + (e.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]!;
+              lab().setCamera(next.mode, next.needsVessel ? selectedVessel : cameraTarget);
+              const group = e.currentTarget.parentElement;
+              requestAnimationFrame(() =>
+                group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(),
+              );
+            }}
+            tabIndex={camera === c.mode || (camera === 'plane' && groundCamera === c.mode) ? 0 : -1}
+          >
+            {c.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A button of the view that stays pressed while its view is open. */
+function HudToggle(props: {
+  icon: ComponentProps<typeof Icon>['name'];
+  on: boolean;
+  title: string;
+  titleOn: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="hud__plane"
+      aria-pressed={props.on}
+      title={props.on ? props.titleOn : props.title}
+      onClick={props.onClick}
+    >
+      <Icon name={props.icon} size={16} />
+      {props.children}
+    </button>
+  );
+}
+
+function Hud() {
+  const status = useLab((s) => s.status);
+  const error = useLab((s) => s.error);
+  const camera = useLab((s) => s.camera);
+  const overlay = useLab((s) => s.overlay);
+  const sectionOn = useLab((s) => s.section.on);
+  const compare = useLab((s) => s.compare);
+  const lab = useLab.getState;
+
+  return (
     <div className="hud">
       <div className="hud__row">
         <div className="hud__card">
-          <dl className="hud__stats">
-            <div>
-              <dt>t</dt>
-              <dd>{fmt(t, 1, 's')}</dd>
-            </div>
-            <div>
-              <dt>Hs</dt>
-              <dd>{fmt(hs, 2, 'm')}</dd>
-            </div>
-            {weather && (
-              <div title={`Wind from ${weather.windFromDeg.toFixed(0)}° (at the origin)`}>
-                <dt>Wind</dt>
-                <dd>
-                  {fmt(weather.windSpeed, 0, 'm/s')} · Bf {beaufortFromWind(weather.windSpeed)}
-                  {weather.squall > 0.3 ? ' · squall' : weather.rainMmH > 0.5 ? ' · rain' : ''}
-                </dd>
-              </div>
-            )}
-            <HudClock />
-            {lagging && (
-              <div>
-                <dt className="visually-hidden">Status</dt>
-                <dd style={{ color: '#fbbf24' }}>slower than real time</dd>
-              </div>
-            )}
-          </dl>
+          <HudStats />
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <div className="segmented" role="radiogroup" aria-label="Camera">
-            {CAMERAS.map((c) => {
-              const disabled = c.needsVessel && !selectedVessel;
-              return (
-                <button
-                  key={c.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={camera === c.mode}
-                  disabled={disabled}
-                  onClick={() =>
-                    lab().setCamera(c.mode, c.needsVessel ? selectedVessel : cameraTarget)
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-                    e.preventDefault();
-                    const enabled = CAMERAS.filter((x) => !(x.needsVessel && !selectedVessel));
-                    const i = enabled.findIndex((x) => x.mode === camera);
-                    const next =
-                      enabled[
-                        (i + (e.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length
-                      ]!;
-                    lab().setCamera(next.mode, next.needsVessel ? selectedVessel : cameraTarget);
-                    const group = e.currentTarget.parentElement;
-                    requestAnimationFrame(() =>
-                      group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(),
-                    );
-                  }}
-                  tabIndex={
-                    camera === c.mode || (camera === 'plane' && groundCamera === c.mode) ? 0 : -1
-                  }
-                >
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            className="hud__plane"
-            aria-pressed={camera === 'plane'}
-            title={
-              camera === 'plane'
-                ? 'Back to the previous view'
-                : 'Ride one of the lost flights for a bird’s-eye view of the lab'
-            }
+          <CameraPicker />
+          <HudToggle
+            icon="plane"
+            on={camera === 'plane'}
+            title="Ride one of the lost flights for a bird’s-eye view of the lab"
+            titleOn="Back to the previous view"
             onClick={() => lab().togglePlaneView()}
           >
-            <Icon name="plane" size={16} />
             {camera === 'plane' ? 'Land' : 'Plane'}
-          </button>
-          <button
-            type="button"
-            className="hud__plane"
-            aria-pressed={sectionOn}
-            title={
-              sectionOn
-                ? 'Close the cross-section'
-                : 'Cut the sea open to see how the water moves below the surface (X)'
-            }
+          </HudToggle>
+          <HudToggle
+            icon="section"
+            on={sectionOn}
+            title="Cut the sea open to see how the water moves below the surface (X)"
+            titleOn="Close the cross-section"
             onClick={() => lab().setSection({ on: !sectionOn })}
           >
-            <Icon name="section" size={16} />
             Cross-section
-          </button>
-          <button
-            type="button"
-            className="hud__plane"
-            aria-pressed={compare}
-            title={
-              compare
-                ? 'Close the split screen'
-                : 'Run another version of this scene beside it, on the same clock (S)'
-            }
+          </HudToggle>
+          <HudToggle
+            icon="split"
+            on={compare}
+            title="Run another version of this scene beside it, on the same clock (S)"
+            titleOn="Close the split screen"
             onClick={() => useLab.setState({ compare: !compare })}
           >
-            <Icon name="split" size={16} />
             Split screen
-          </button>
+          </HudToggle>
           <ExpandViewButton />
           <label className="visually-hidden" htmlFor="overlay-select">
             Surface overlay

@@ -930,6 +930,7 @@ input[type='range'] {
 /* ------------------------------------------------------------------ viewport */
 
 .viewport {
+  container: viewport / size;
   position: relative;
   overflow: hidden;
   background: #04070d;
@@ -944,9 +945,6 @@ input[type='range'] {
 }
 
 /* Split screen: two views side by side, one above the other where it is narrow. */
-.viewport {
-  container: viewport / size;
-}
 .viewport__stage {
   display: flex;
   height: 100%;

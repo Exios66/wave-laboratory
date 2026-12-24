@@ -97,6 +97,8 @@ export class GridSolver {
   private readonly mx0: Float64Array;
   private readonly my0: Float64Array;
   private readonly line: Line;
+  /** Water and momentum through the face at hand. */
+  private readonly flux = new Float64Array(2);
   /** Factors of the solves along x and along y, and the mask they were made for. */
   private readonly fx: Factors;
   private readonly fy: Factors;
@@ -350,8 +352,8 @@ export class GridSolver {
     rn: Float64Array,
     rt: Float64Array,
   ): void {
-    const { h: H, z: Z, g, rh, line: l } = this;
-    const { eta, h, u, v, etaL, etaR, hL, hR, uL, uR, vL, vR } = l;
+    const { h: H, z: Z, line: l } = this;
+    const { eta, h, u, v } = l;
     const m = n + 2 * G;
     for (let i = 0, k = start - G * s; i < m; i++, k += s) {
       h[i] = H[k]!;
@@ -359,65 +361,30 @@ export class GridSolver {
       u[i] = this.velocity(pn[k]!, H[k]!);
       v[i] = this.velocity(pt[k]!, H[k]!);
     }
-    const dry = this.eps;
-    // Values at the left (L) and right (R) face of each cell.
-    for (let i = 1; i < m - 1; i++) {
-      if (h[i - 1]! < dry || h[i]! < dry || h[i + 1]! < dry) {
-        etaL[i] = etaR[i] = eta[i]!;
-        hL[i] = hR[i] = h[i]!;
-        uL[i] = uR[i] = u[i]!;
-        vL[i] = vR[i] = v[i]!;
-        continue;
-      }
-      const e0 = eta[i]! - eta[i - 1]!;
-      const e1 = eta[i + 1]! - eta[i]!;
-      etaR[i] = eta[i]! + 0.5 * koren(e0, e1);
-      etaL[i] = eta[i]! - 0.5 * koren(e1, e0);
-      const h0 = h[i]! - h[i - 1]!;
-      const h1 = h[i + 1]! - h[i]!;
-      hR[i] = h[i]! + 0.5 * koren(h0, h1);
-      hL[i] = h[i]! - 0.5 * koren(h1, h0);
-      const u0 = u[i]! - u[i - 1]!;
-      const u1 = u[i + 1]! - u[i]!;
-      uR[i] = u[i]! + 0.5 * koren(u0, u1);
-      uL[i] = u[i]! - 0.5 * koren(u1, u0);
-      const v0 = v[i]! - v[i - 1]!;
-      const v1 = v[i + 1]! - v[i]!;
-      vR[i] = v[i]! + 0.5 * koren(v0, v1);
-      vL[i] = v[i]! - 0.5 * koren(v1, v0);
-    }
-    const k0 = start - G * s;
+    reconstruct(l, m, this.eps);
+    this.faces(start - G * s, s, n, dx, rn, rt);
+  }
+
+  /** Flux through each face of the line from its reconstructed values, added to the rates. */
+  private faces(
+    k0: number,
+    s: number,
+    n: number,
+    dx: number,
+    rn: Float64Array,
+    rt: Float64Array,
+  ): void {
+    const { g, rh, flux } = this;
+    const { etaL, etaR, hL, hR, uL, uR, vL, vR } = this.line;
     for (let i = G - 1; i < n + G; i++) {
       // Face between cells i and i + 1, with the higher bed of the two sides.
       const a = i + 1;
       const zf = Math.max(etaR[i]! - hR[i]!, etaL[a]! - hL[a]!);
       const ha = Math.max(0, etaR[i]! - zf);
       const hb = Math.max(0, etaL[a]! - zf);
-      const ua = uR[i]!;
-      const ub = uL[a]!;
-      let fh = 0;
-      let fn = 0;
-      if (ha > 0 || hb > 0) {
-        const ca = Math.sqrt(g * ha);
-        const cb = Math.sqrt(g * hb);
-        const sa = ha > 0 ? (hb > 0 ? Math.min(ua - ca, ub - cb) : ua - ca) : ub - 2 * cb;
-        const sb = hb > 0 ? (ha > 0 ? Math.max(ua + ca, ub + cb) : ub + cb) : ua + 2 * ca;
-        const qa = ha * ua;
-        const qb = hb * ub;
-        const na = qa * ua + 0.5 * g * ha * ha;
-        const nb = qb * ub + 0.5 * g * hb * hb;
-        if (sa >= 0) {
-          fh = qa;
-          fn = na;
-        } else if (sb <= 0) {
-          fh = qb;
-          fn = nb;
-        } else {
-          const w = 1 / (sb - sa);
-          fh = w * (sb * qa - sa * qb + sa * sb * (hb - ha));
-          fn = w * (sb * na - sa * nb + sa * sb * (qb - qa));
-        }
-      }
+      hll(g, ha, uR[i]!, hb, uL[a]!, flux);
+      const fh = flux[0]!;
+      const fn = flux[1]!;
       const ft = fh >= 0 ? fh * vR[i]! : fh * vL[a]!;
       if (i >= G) {
         const k = k0 + i * s;
@@ -660,4 +627,63 @@ type Line = Record<(typeof LINE_FIELDS)[number], Float64Array>;
 
 function makeLine(n: number): Line {
   return Object.fromEntries(LINE_FIELDS.map((f) => [f, new Float64Array(n)])) as Line;
+}
+
+/** Values at the left (L) and right (R) face of each of the `m` cells of a line. */
+function reconstruct(line: Line, m: number, dry: number): void {
+  const { eta, h, u, v, etaL, etaR, hL, hR, uL, uR, vL, vR } = line;
+  for (let i = 1; i < m - 1; i++) {
+    if (h[i - 1]! < dry || h[i]! < dry || h[i + 1]! < dry) {
+      etaL[i] = etaR[i] = eta[i]!;
+      hL[i] = hR[i] = h[i]!;
+      uL[i] = uR[i] = u[i]!;
+      vL[i] = vR[i] = v[i]!;
+      continue;
+    }
+    const e0 = eta[i]! - eta[i - 1]!;
+    const e1 = eta[i + 1]! - eta[i]!;
+    etaR[i] = eta[i]! + 0.5 * koren(e0, e1);
+    etaL[i] = eta[i]! - 0.5 * koren(e1, e0);
+    const h0 = h[i]! - h[i - 1]!;
+    const h1 = h[i + 1]! - h[i]!;
+    hR[i] = h[i]! + 0.5 * koren(h0, h1);
+    hL[i] = h[i]! - 0.5 * koren(h1, h0);
+    const u0 = u[i]! - u[i - 1]!;
+    const u1 = u[i + 1]! - u[i]!;
+    uR[i] = u[i]! + 0.5 * koren(u0, u1);
+    uL[i] = u[i]! - 0.5 * koren(u1, u0);
+    const v0 = v[i]! - v[i - 1]!;
+    const v1 = v[i + 1]! - v[i]!;
+    vR[i] = v[i]! + 0.5 * koren(v0, v1);
+    vL[i] = v[i]! - 0.5 * koren(v1, v0);
+  }
+}
+
+/**
+ * HLL flux of water and momentum between depths `ha` and `hb` moving at `ua` and `ub`, into `out`.
+ * Next to a dry side the wave speed is that of the front of a dam break.
+ */
+function hll(g: number, ha: number, ua: number, hb: number, ub: number, out: Float64Array): void {
+  out[0] = 0;
+  out[1] = 0;
+  if (!(ha > 0 || hb > 0)) return;
+  const ca = Math.sqrt(g * ha);
+  const cb = Math.sqrt(g * hb);
+  const sa = ha > 0 ? (hb > 0 ? Math.min(ua - ca, ub - cb) : ua - ca) : ub - 2 * cb;
+  const sb = hb > 0 ? (ha > 0 ? Math.max(ua + ca, ub + cb) : ub + cb) : ua + 2 * ca;
+  const qa = ha * ua;
+  const qb = hb * ub;
+  const na = qa * ua + 0.5 * g * ha * ha;
+  const nb = qb * ub + 0.5 * g * hb * hb;
+  if (sa >= 0) {
+    out[0] = qa;
+    out[1] = na;
+  } else if (sb <= 0) {
+    out[0] = qb;
+    out[1] = nb;
+  } else {
+    const w = 1 / (sb - sa);
+    out[0] = w * (sb * qa - sa * qb + sa * sb * (hb - ha));
+    out[1] = w * (sb * na - sa * nb + sa * sb * (qb - qa));
+  }
 }

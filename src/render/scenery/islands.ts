@@ -1407,6 +1407,23 @@ gl_Position = projectionMatrix * mvPosition;`,
       shape2.set([sh.a[2], sh.p[2], (spec.seed % 1000) / 1000, 0], l * 4);
       l++;
     }
+    this.placeProps();
+    for (const m of [...this.palmMeshes, ...this.bushMeshes]) {
+      m.visible = m.count > 0 || !this.pack;
+      m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
+      // Room for the wind's sway.
+      if (m.boundingSphere) m.boundingSphere.radius += 3;
+    }
+    this.lagoonMesh.count = l;
+    this.lagoonMesh.instanceMatrix.needsUpdate = true;
+    this.lagoonShape.needsUpdate = true;
+    this.lagoonShape2.needsUpdate = true;
+    this.lagoonMesh.computeBoundingSphere();
+  }
+
+  /** Huts, boats and the like: an instance of its model for every prop in view. */
+  private placeProps(): void {
     const counts = new Map<IslandModel, number>();
     for (const slot of this.modelMode ? this.active.values() : []) {
       const cx = slot.spec!.x;
@@ -1426,18 +1443,6 @@ gl_Position = projectionMatrix * mvPosition;`,
       }
     }
     for (const [name, inst] of this.modelInstances) inst.commit(counts.get(name) ?? 0);
-    for (const m of [...this.palmMeshes, ...this.bushMeshes]) {
-      m.visible = m.count > 0 || !this.pack;
-      m.instanceMatrix.needsUpdate = true;
-      m.computeBoundingSphere();
-      // Room for the wind's sway.
-      if (m.boundingSphere) m.boundingSphere.radius += 3;
-    }
-    this.lagoonMesh.count = l;
-    this.lagoonMesh.instanceMatrix.needsUpdate = true;
-    this.lagoonShape.needsUpdate = true;
-    this.lagoonShape2.needsUpdate = true;
-    this.lagoonMesh.computeBoundingSphere();
   }
 
   /** The rocks standing in the sea around the islands in view, in Three.js axes. */
