@@ -2,6 +2,7 @@ import { beaufortFromWind } from '../../core/units';
 import { useEffect, useRef, useState } from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
 import { legendSpec } from '../overlayLegend';
+import { SectionCard } from './SectionCard';
 import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../../render/rideViews';
 import { errorText, isChunkLoadError } from '../errorText';
 import { getRuntime } from '../runtime';
@@ -43,8 +44,9 @@ export function Viewport() {
     const rt = getRuntime();
     // The renderer (three.js and every scenery layer) is its own chunk: the app shell paints
     // first. The runtime disposes a renderer that resolves after this effect was cleaned up.
-    void rt.attach(canvas, async (c) => {
+    void rt.attach(canvas, async (c, current) => {
       const { LabRenderer } = await import('../../render/LabRenderer');
+      if (!current()) return null;
       return new LabRenderer(c, {
         onContextLost: () =>
           useLab.getState().notify('warning', 'Graphics context lost — trying to restore…'),
@@ -135,6 +137,7 @@ function Hud() {
   const error = useLab((s) => s.error);
   const camera = useLab((s) => s.camera);
   const overlay = useLab((s) => s.overlay);
+  const sectionOn = useLab((s) => s.section.on);
   const cameraTarget = useLab((s) => s.cameraTarget);
   const groundCamera = useLab((s) => s.groundCamera);
   const selection = useLab((s) => s.selection);
@@ -227,6 +230,20 @@ function Hud() {
             <Icon name="plane" size={16} />
             {camera === 'plane' ? 'Land' : 'Plane'}
           </button>
+          <button
+            type="button"
+            className="hud__plane"
+            aria-pressed={sectionOn}
+            title={
+              sectionOn
+                ? 'Close the cross-section'
+                : 'Cut the sea open to see how the water moves below the surface (X)'
+            }
+            onClick={() => lab().setSection({ on: !sectionOn })}
+          >
+            <Icon name="section" size={16} />
+            Cross-section
+          </button>
           <ExpandViewButton />
           <label className="visually-hidden" htmlFor="overlay-select">
             Surface overlay
@@ -257,6 +274,7 @@ function Hud() {
         {camera === 'plane' && <RideHud />}
         <DepthBadge />
         <div className="hud__corner">
+          {sectionOn && <SectionCard />}
           {overlay !== 'none' && <Legend mode={overlay} />}
           <Minimap />
         </div>

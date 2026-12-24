@@ -1,0 +1,80 @@
+import { useEffect, useState } from 'react';
+import type { SectionAlign, SectionField } from '../../render/api';
+import { sectionLegend } from '../overlayLegend';
+import { getRuntime } from '../runtime';
+import { useLab } from '../store';
+
+/** Controls, colour scale and readout of the cross-section view. */
+export function SectionCard() {
+  const { align, field, orbits } = useLab((s) => s.section);
+  const hasShip = useLab((s) => s.experiment.vessels.length > 0);
+  const hs = useLab((s) => s.oceanHs);
+  const rho = useLab((s) => s.experiment.environment.waterDensity);
+  const g = useLab((s) => s.experiment.environment.gravity);
+  const [size, setSize] = useState<{ length: number; depth: number } | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const next = getRuntime().rendererApi?.stats.section ?? null;
+      setSize((was) =>
+        was?.length === next?.length && was?.depth === next?.depth ? was : next && { ...next },
+      );
+    };
+    read();
+    const id = window.setInterval(read, 250);
+    return () => window.clearInterval(id);
+  }, []);
+  const set = useLab.getState().setSection;
+  const spec = sectionLegend(field, { hs, rho, g });
+  return (
+    <section className="hud__card legend section-card" aria-label="Cross-section">
+      <div className="section-card__selects">
+        <label>
+          Colour by
+          <select value={field} onChange={(e) => set({ field: e.target.value as SectionField })}>
+            <option value="pressure">Pressure</option>
+            <option value="speed">Water speed</option>
+          </select>
+        </label>
+        <label>
+          Cut along
+          <select
+            value={align === 'ship' && !hasShip ? 'waves' : align}
+            onChange={(e) => set({ align: e.target.value as SectionAlign })}
+          >
+            <option value="waves">The waves</option>
+            <option value="ship" disabled={!hasShip}>
+              The ship
+            </option>
+            <option value="view">The screen</option>
+          </select>
+        </label>
+      </div>
+      <div className="legend__bar" style={{ background: spec.gradient }} aria-hidden="true" />
+      <div className="legend__ticks">
+        {spec.ticks.map((t) => (
+          <span key={t}>{t}</span>
+        ))}
+      </div>
+      <p className="legend__note">
+        <strong>{spec.title}.</strong> {spec.note}
+      </p>
+      <label className="legend__toggle">
+        <input
+          type="checkbox"
+          checked={orbits}
+          onChange={(e) => set({ orbits: e.target.checked })}
+        />
+        Show water particles and their paths
+      </label>
+      <p className="legend__note" data-testid="section-size">
+        {size
+          ? `${metres(size.length)} long, ${metres(size.depth)} deep. Zoom to change it.`
+          : 'Cutting the sea…'}
+      </p>
+    </section>
+  );
+}
+
+function metres(v: number): string {
+  return v >= 1000 ? `${(v / 1000).toFixed(1)} km` : `${v.toFixed(v < 10 ? 1 : 0)} m`;
+}

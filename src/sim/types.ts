@@ -3,6 +3,7 @@ import type { CoastWindow } from '../ocean/coast/coastField';
 import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
 import type { SampleBlock } from './recorder';
+import type { SectionRequest, SectionSlice } from './section';
 import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
 import type { VesselCommand, VesselDefinition, VesselTelemetry } from '../vessel/api';
 
@@ -36,6 +37,8 @@ export interface SimFrame {
    * throws breaking-crest spray and spindrift from.
    */
   crests?: CrestSpot[];
+  /** The cross-section the probe asked for (absent unless it did). */
+  section?: SectionSlice;
 }
 
 /** Surface height [m] and its rate of change [m/s] at the point the camera asked about. */
@@ -52,6 +55,8 @@ export interface CameraProbe {
   crests?: { x: number; y: number };
   /** World-plane point [m] to centre the coast window on; the probe point itself without it. */
   coast?: { x: number; y: number };
+  /** A vertical slice through the sea to sample for the cross-section view. */
+  section?: SectionRequest;
 }
 
 /** One vessel-to-vessel impact. */

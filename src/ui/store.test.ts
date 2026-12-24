@@ -27,6 +27,22 @@ describe('lab store', () => {
     expect(lab().camera).toBe('orbit');
   });
 
+  it('opens the cross-section in Orbit or Follow and closes it for the other cameras', () => {
+    const id = lab().experiment.vessels[0]!.id;
+    lab().setCamera('top');
+    lab().setSection({ on: true });
+    expect(lab().camera).toBe('orbit');
+    lab().setCamera('follow', id);
+    expect(lab().section.on).toBe(true);
+    lab().setSection({ field: 'speed' });
+    lab().setCamera('bridge', id);
+    expect(lab().section).toMatchObject({ on: false, field: 'speed' });
+    // Closed, a change of settings leaves the camera alone.
+    lab().setSection({ align: 'ship' });
+    expect(lab().camera).toBe('bridge');
+    lab().setCamera('orbit');
+  });
+
   it('drops a selection that undo removes', () => {
     const before = lab().experiment.probes.length;
     lab().updateExperiment((d) => {

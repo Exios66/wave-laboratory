@@ -84,6 +84,19 @@ describe('mean wave period', () => {
     }
   });
 
+  it('names the direction of the system with the most energy', () => {
+    const from = (id: string, hs: number, directionDeg: number) => ({
+      ...jonswap(hs, 9),
+      id,
+      directionDeg,
+    });
+    const main = buildGpuOceanData([from('a', 1, 0), from('b', 2, 270)], env(), 'low');
+    // Waves coming from the west run east.
+    expect(main.mainDirection![0]).toBeCloseTo(1, 6);
+    expect(main.mainDirection![1]).toBeCloseTo(0, 6);
+    expect(buildGpuOceanData([], env(), 'low').mainDirection).toBeNull();
+  });
+
   it('is zero for a flat sea', () => {
     expect(buildGpuOceanData([], env(), 'low').meanPeriod).toBe(0);
   });

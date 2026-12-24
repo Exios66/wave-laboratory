@@ -12,7 +12,7 @@ import {
   type CoastWindow,
   windowCorner,
 } from '../ocean/coast/coastField';
-import { OceanField } from '../ocean/oceanField';
+import { createColumnSample, OceanField } from '../ocean/oceanField';
 import { deepestDraft } from '../render/underwater/seafloor';
 import type { Experiment, OceanQuality, VesselConfig } from '../schema/experiment';
 import type {
@@ -27,6 +27,7 @@ import { footprintContact, resolveContact, verticallyClear } from './collisions'
 import { CREST_SPOT_SLOT, crestSpots, type CrestSpot } from './crestSpots';
 import { seaDiagnostics } from './diagnostics';
 import { Recorder } from './recorder';
+import { cleanSectionRequest, sampleSection, SECTION_LEVELS } from './section';
 import { WeatherField } from '../weather/weather';
 import type {
   CameraProbe,
@@ -85,6 +86,7 @@ export class Simulation {
   private pendingCollisions: CollisionEvent[] = [];
   private crestCache: { slot: number; x: number; y: number; spots: CrestSpot[] } | null = null;
   private readonly lastPairEvent = new Map<string, number>();
+  private readonly sectionScratch = createColumnSample(SECTION_LEVELS);
 
   constructor(experiment: Experiment, options: SimulationOptions) {
     this.experiment = experiment;
@@ -238,6 +240,10 @@ export class Simulation {
     const focus = cameraProbe?.crests;
     if (focus && Number.isFinite(focus.x) && Number.isFinite(focus.y)) {
       frame.crests = this.crestsNear(focus.x, focus.y);
+    }
+    const section = cleanSectionRequest(cameraProbe?.section);
+    if (section) {
+      frame.section = sampleSection(this.field, section, this.clock.time, this.sectionScratch);
     }
     return frame;
   }

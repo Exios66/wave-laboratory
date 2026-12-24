@@ -997,6 +997,9 @@ vec3 milkyWay(vec3 c, out float density) {
 }`;
 
 export const OCEAN_FRAG = /* glsl */ `
+#ifdef SECTION
+uniform vec3 uSection;
+#endif
 uniform vec2 uDrift;
 uniform float uWind;
 uniform float uTime;
@@ -1481,6 +1484,10 @@ vec2 foamSample(sampler2D tex, float size, vec2 p) {
 }
 
 void main() {
+#ifdef SECTION
+  // The cross-section view: the sea on the camera's side of the slice is cut away.
+  if (dot(uSection.xy, vec2(vThreePos.x, -vThreePos.z)) > uSection.z) discard;
+#endif
   vec2 label = vLabel;
   // Total slopes of the surface (spectral cascades + analytic waves) at this particle label.
   vec4 s0 = vec4(0.0);

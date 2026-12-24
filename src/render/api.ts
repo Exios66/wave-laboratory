@@ -11,9 +11,12 @@ import type { AmbienceSettings } from './scenery/types';
 import type { GpuPass } from './gpuTimer';
 import type { RideView } from './rideViews';
 import type { AircraftKind } from './scenery/planes';
+import type { SectionSettings } from './section/settings';
 
 export type { AmbienceSettings } from './scenery/types';
 export { DAY_LENGTH_RANGE, DEFAULT_AMBIENCE } from './scenery/types';
+export type { SectionAlign, SectionField, SectionSettings } from './section/settings';
+export { DEFAULT_SECTION } from './section/settings';
 
 /** Display preferences for the HDR post chain (not experiment data). */
 export interface PostSettings {
@@ -109,6 +112,8 @@ export interface RendererStats {
   water: WaterStats;
   /** Close-up ship detail as of the last frame, for the quality-switch tests. */
   ship: ShipStats;
+  /** The cross-section as drawn (size [m]), or null while it is off. */
+  section: { length: number; depth: number } | null;
   /** Chance events in the sky as of the last frame (render/sky). */
   events: EventStats;
   /**
@@ -212,6 +217,8 @@ export interface LabRendererApi {
   setOverlayArrows(on: boolean): void;
   /** Depth under the mean surface [m] the pressure overlay is evaluated at (default 0). */
   setOverlayDepth(depth: number): void;
+  /** The cross-section view: a vertical cut through the sea, in the Orbit and Follow views. */
+  setSection(settings: SectionSettings): void;
   setCamera(mode: CameraMode, targetId?: string | null): void;
   setSelection(id: string | null): void;
   /**

@@ -62,6 +62,7 @@ const SHORTCUTS: [string, string][] = [
   ['O', 'Cycle surface overlay'],
   ['F', 'Follow the selected vessel'],
   ['V', 'Enlarge the 3D view (hide or restore the side panels and charts)'],
+  ['X', 'Open or close the cross-section'],
   ['Esc', 'Clear selection / close dialog (in the Plane view: land)'],
   ['C (Plane view)', 'Cycle the plane camera (chase, cockpit, wing, fly-by)'],
   ['N (Plane view)', 'Change to the next aircraft'],

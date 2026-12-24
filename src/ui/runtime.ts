@@ -140,6 +140,7 @@ export class LabRuntime {
     if (s.overlay !== prev.overlay) renderer.setOverlay(s.overlay);
     if (s.overlayArrows !== prev.overlayArrows) renderer.setOverlayArrows(s.overlayArrows);
     if (s.overlayDepth !== prev.overlayDepth) renderer.setOverlayDepth(s.overlayDepth);
+    if (s.section !== prev.section) renderer.setSection(s.section);
     if (s.duckMode !== prev.duckMode) renderer.setDuckMode(s.duckMode);
     if (s.camera !== prev.camera || s.cameraTarget !== prev.cameraTarget) {
       renderer.setCamera(s.camera, s.cameraTarget);
@@ -272,24 +273,31 @@ export class LabRuntime {
    * Attach the 3D view. `createRenderer` may throw or reject (no WebGL 2, or the renderer's code
    * chunk failed to load); either is reported as unsupported. It may also resolve later, e.g.
    * from a dynamic import: a renderer that arrives after `detach()` (or after a newer `attach`)
-   * is disposed instead of wired up.
+   * is disposed instead of wired up. `current()` says whether this attach still stands; a factory
+   * that waits for its code returns null when it does not, because a second WebGL renderer built
+   * on the same canvas resets GL state (the depth test) under the one that is kept.
    */
   async attach(
     canvas: HTMLCanvasElement,
-    createRenderer: (c: HTMLCanvasElement) => LabRendererApi | Promise<LabRendererApi>,
+    createRenderer: (
+      c: HTMLCanvasElement,
+      current: () => boolean,
+    ) => LabRendererApi | null | Promise<LabRendererApi | null>,
   ): Promise<void> {
     this.detach();
     const generation = this.attachGeneration;
-    let renderer: LabRendererApi;
+    const current = () => generation === this.attachGeneration;
+    let renderer: LabRendererApi | null;
     try {
-      renderer = await createRenderer(canvas);
+      renderer = await createRenderer(canvas, current);
     } catch (err) {
-      if (generation !== this.attachGeneration) return;
+      if (!current()) return;
       const message = err instanceof Error ? err.message : String(err);
       useLab.getState().simUnsupported(message);
       return;
     }
-    if (generation !== this.attachGeneration) {
+    if (!renderer) return;
+    if (!current()) {
       renderer.dispose();
       return;
     }
@@ -309,6 +317,7 @@ export class LabRuntime {
     this.renderer.setOverlay(s.overlay);
     this.renderer.setOverlayArrows(s.overlayArrows);
     this.renderer.setOverlayDepth(s.overlayDepth);
+    this.renderer.setSection(s.section);
     this.renderer.setDuckMode(s.duckMode);
     this.renderer.setCamera(s.camera, s.cameraTarget);
     this.renderer.setRideView(s.rideView);
@@ -508,7 +517,13 @@ export class LabRuntime {
     const last = this.surfaceProbe;
     const near = (a: { x: number; y: number }, b: { x: number; y: number }) =>
       Math.hypot(a.x - b.x, a.y - b.y) < 0.5;
-    if (last && near(probe, last) && near(probe.coast ?? probe, last.coast ?? last)) return;
+    if (
+      last &&
+      near(probe, last) &&
+      near(probe.coast ?? probe, last.coast ?? last) &&
+      sameSection(probe.section, last.section)
+    )
+      return;
     if (this.client.probe(probe)) this.surfaceProbe = probe;
   }
 
@@ -558,6 +573,17 @@ export class LabRuntime {
     for (const u of this.unsubscribers) u();
     this.client.dispose();
   }
+}
+
+/** Whether two slices would look the same, so a paused view need not ask again. */
+function sameSection(a: CameraProbe['section'], b: CameraProbe['section']): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.length === b.length &&
+    a.depth === b.depth &&
+    Math.hypot(a.x - b.x, a.y - b.y) < 0.5 &&
+    a.dirX * b.dirX + a.dirY * b.dirY > 0.99999
+  );
 }
 
 function selectionId(sel: ReturnType<typeof useLab.getState>['selection']): string | null {

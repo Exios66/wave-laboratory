@@ -119,6 +119,11 @@ function useGlobalShortcuts(): void {
             useLab.getState().layout.sceneCollapsed ? '3D view enlarged' : 'Panels restored',
           );
           break;
+        case 'x':
+        case 'X':
+          lab.setSection({ on: !lab.section.on });
+          lab.notify('info', lab.section.on ? 'Cross-section closed' : 'Cross-section open');
+          break;
         case 'n':
         case 'N':
           if (lab.camera !== 'plane') return;

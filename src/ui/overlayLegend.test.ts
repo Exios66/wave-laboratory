@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BREAKING_JACOBIAN } from '../ocean/overlays';
-import { legendSpec } from './overlayLegend';
+import { legendSpec, sectionLegend } from './overlayLegend';
 
 const sea = { hs: 2, rho: 1025, g: 9.80665 };
 
@@ -36,6 +36,13 @@ describe('overlay legends', () => {
     expect(legendSpec('pressure', { ...sea, depth: 5 }).title).toMatch(/at 5 m/);
     expect(legendSpec('pressure', { ...sea, depth: 2.5 }).title).toMatch(/at 2\.5 m/);
     expect(legendSpec('energy', { ...sea, depth: 0 }).note).toMatch(/instantaneous/i);
+  });
+
+  it('gives the cross-section the ranges its face is coloured by', () => {
+    const input = { hs: 2, rho: 1025, g: 9.81 };
+    // Top of the scale: the pressure under 0.75 H_s of water, 15.1 kPa.
+    expect(sectionLegend('pressure', input).ticks).toEqual(['−15.1 kPa', '0', '+15.1 kPa']);
+    expect(sectionLegend('speed', input).ticks.at(-1)).toMatch(/^1\.71 m\/s$/);
   });
 
   it('explains the breaking flag with its threshold', () => {

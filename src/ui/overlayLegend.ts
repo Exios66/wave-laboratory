@@ -3,7 +3,7 @@
  * same helper the renderer sets the shader's colour scale from, so the numbers shown are the
  * numbers drawn. Every legend states quantity, unit and range in words.
  */
-import type { OverlayMode } from '../render/api';
+import type { OverlayMode, SectionField } from '../render/api';
 import { BREAKING_JACOBIAN, overlayScale } from '../ocean/overlays';
 
 export interface LegendInput {
@@ -37,6 +37,29 @@ function depthLabel(d: number): string {
 
 function num(v: number): string {
   return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+}
+
+/** Legend of the cross-section's cut face (colours: render/section/SectionView.ts). */
+export function sectionLegend(
+  field: SectionField,
+  input: Pick<LegendInput, 'hs' | 'rho' | 'g'>,
+): LegendSpec {
+  const sc = overlayScale(input.hs, input.rho, input.g);
+  if (field === 'speed') {
+    return {
+      title: 'Speed of the water',
+      gradient: 'linear-gradient(90deg,#083048,#339e8c 45%,#ffeb59)',
+      ticks: ['0', `${num(sc.velocity / 2)}`, `${num(sc.velocity)} m/s`],
+      note: 'Motion caused by the waves; the current is left out.',
+    };
+  }
+  const kpa = sc.pressure / 1000;
+  return {
+    title: 'Pressure from the waves',
+    gradient: 'linear-gradient(90deg,#c7ebff,#408cf2 38%,#083048 50%,#f07326 62%,#ffd473)',
+    ticks: [`−${num(kpa)} kPa`, '0', `+${num(kpa)} kPa`],
+    note: 'Added to the still-water pressure: up under crests, down under troughs.',
+  };
 }
 
 export function legendSpec(mode: Exclude<OverlayMode, 'none'>, input: LegendInput): LegendSpec {

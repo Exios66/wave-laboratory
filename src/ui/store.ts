@@ -7,9 +7,11 @@ import { create } from 'zustand';
 import {
   DAY_LENGTH_RANGE,
   DEFAULT_AMBIENCE,
+  DEFAULT_SECTION,
   type AmbienceSettings,
   type CameraMode,
   type OverlayMode,
+  type SectionSettings,
 } from '../render/api';
 import {
   parseExperiment,
@@ -82,6 +84,8 @@ export interface LabState {
   overlayArrows: boolean;
   /** Depth under the mean surface [m] of the pressure overlay. */
   overlayDepth: number;
+  /** The cross-section view: how the sea is cut open and coloured (not saved in files). */
+  section: SectionSettings;
   /**
    * H_s [m] of the sea the renderer draws (`GpuOceanData.hs`), which sets every overlay's colour
    * range. The legend reads this one so its numbers match the colours on the water.
@@ -125,6 +129,7 @@ export interface LabState {
   setOverlay(mode: OverlayMode): void;
   setOverlayArrows(on: boolean): void;
   setOverlayDepth(depth: number): void;
+  setSection(patch: Partial<SectionSettings>): void;
   setOceanHs(hs: number): void;
   setCamera(mode: CameraMode, target?: string | null): void;
   /** Ride one of the lost flights over the lab, or come back down to the previous view. */
@@ -274,6 +279,7 @@ export const useLab = create<LabState>()((set, get) => ({
 
   overlay: 'none',
   overlayArrows: true,
+  section: DEFAULT_SECTION,
   overlayDepth: 0,
   oceanHs: 1,
   camera: 'orbit',
@@ -403,6 +409,16 @@ export const useLab = create<LabState>()((set, get) => ({
   setOverlayDepth(depth) {
     set({ overlayDepth: Math.min(200, Math.max(0, Number.isFinite(depth) ? depth : 0)) });
   },
+  setSection(patch) {
+    set((s) => {
+      const section = { ...s.section, ...patch };
+      // The cut is seen from outside: the other cameras go back to Orbit for it.
+      const outside = s.camera === 'orbit' || s.camera === 'follow';
+      return section.on && !outside
+        ? { section, camera: 'orbit', groundCamera: 'orbit' }
+        : { section };
+    });
+  },
   setOceanHs(hs) {
     if (Number.isFinite(hs) && hs >= 0) set({ oceanHs: hs });
   },
@@ -410,6 +426,10 @@ export const useLab = create<LabState>()((set, get) => ({
     set((s) => ({
       camera,
       cameraTarget: target === undefined ? s.cameraTarget : target,
+      section:
+        s.section.on && camera !== 'orbit' && camera !== 'follow'
+          ? { ...s.section, on: false }
+          : s.section,
       groundCamera: camera === 'plane' ? s.groundCamera : camera,
     }));
   },

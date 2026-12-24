@@ -155,6 +155,31 @@ export function dispersionFor(env: Environment): DispersionParams {
   };
 }
 
+/**
+ * Unit direction (x east, y north) the main waves of a sea run toward: that of the wave system
+ * with the most energy. Null on a flat sea.
+ */
+export function mainWaveDirection(
+  sea: Pick<ResolvedSea, 'spectral' | 'regular' | 'nonlinear'>,
+): [number, number] | null {
+  const systems = new Map<string, { e: number; x: number; y: number }>();
+  const add = (id: string, e: number, x: number, y: number) => {
+    const s = systems.get(id) ?? { e: 0, x: 0, y: 0 };
+    s.e += e;
+    s.x += e * x;
+    s.y += e * y;
+    systems.set(id, s);
+  };
+  for (const s of sea.spectral) add(s.id, s.hs ** 2 / 16, Math.cos(s.theta0), Math.sin(s.theta0));
+  for (const r of sea.regular)
+    add(r.swellOf ?? r.group ?? r.id, r.amplitude ** 2 / 2, r.dirX, r.dirY);
+  for (const w of sea.nonlinear) add(w.id, w.height ** 2 / 8, w.dirX, w.dirY);
+  let best: { e: number; x: number; y: number } | null = null;
+  for (const s of systems.values()) if (s.e > (best?.e ?? 0)) best = s;
+  const norm = best ? Math.hypot(best.x, best.y) : 0;
+  return best && norm > 0 ? [best.x / norm, best.y / norm] : null;
+}
+
 export function resolveSea(waves: readonly WaveSystem[], env: Environment): ResolvedSea {
   const dispersion = dispersionFor(env);
   const tmaDepth = env.depth < DEEP_WATER_DEPTH ? env.depth : undefined;

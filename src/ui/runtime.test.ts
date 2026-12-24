@@ -292,6 +292,40 @@ describe('LabRuntime.attach with an async renderer', () => {
     expect(runtime!.rendererApi).toBe(fake);
   });
 
+  it('tells a superseded factory not to build a second renderer on the canvas', async () => {
+    const canvas = fakeCanvas();
+    const fake = fakeRenderer();
+    const build = vi.fn(() => fake);
+    const factory = async (_: HTMLCanvasElement, current: () => boolean) => {
+      await Promise.resolve();
+      return current() ? build() : null;
+    };
+    const first = runtime!.attach(canvas, factory);
+    const second = runtime!.attach(canvas, factory);
+    await Promise.all([first, second]);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(runtime!.rendererApi).toBe(fake);
+  });
+
+  it('asks a paused simulation for a new slice only when the cross-section moved', async () => {
+    const fake = fakeRenderer();
+    const slice = { x: 0, y: 0, dirX: 1, dirY: 0, length: 100, depth: 20 };
+    const probe = (section: typeof slice) => ({ x: 0, y: 0, section });
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(probe(slice));
+    await runtime!.attach(fakeCanvas(), () => fake);
+    const r = runtime as unknown as {
+      client: { probe: ReturnType<typeof vi.fn> };
+      probeWhilePaused(p: unknown): void;
+    };
+    r.client.probe = vi.fn(() => true);
+    r.probeWhilePaused(probe(slice));
+    r.probeWhilePaused(probe({ ...slice }));
+    expect(r.client.probe).toHaveBeenCalledTimes(1);
+    r.probeWhilePaused(probe({ ...slice, length: 125 }));
+    r.probeWhilePaused(probe({ ...slice, length: 125, dirX: 0, dirY: 1 }));
+    expect(r.client.probe).toHaveBeenCalledTimes(3);
+  });
+
   it('hands the coast window to the renderer, also to one that attaches later', async () => {
     const window = {
       originX: -1024,

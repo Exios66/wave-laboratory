@@ -7,6 +7,10 @@ import * as THREE from 'three';
 import { GpuTimer } from './gpuTimer';
 import { coastFocus } from './coastFocus';
 import { FlowArrows } from './overlays/flowArrows';
+import { SectionView } from './section/SectionView';
+import { sectionSize } from './section/sectionMath';
+import { DEFAULT_SECTION, type SectionSettings } from './section/settings';
+import type { SectionRequest } from '../sim/section';
 import { framingRadius } from './framing';
 import { ScenePrepass } from './water/ScenePrepass';
 import { SkyEnvironment } from './sky/SkyEnvironment';
@@ -453,6 +457,7 @@ export class LabRenderer implements LabRendererApi {
     geometries: 0,
     textures: 0,
     frames: 0,
+    section: null,
     water: { defines: [], program: null, coast: false, detailSize: 0, spray: 0, mist: 0 },
     ship: { detail: false, ao: 'off', dressed: 0, shadowSpan: MAX_SHADOW_SPAN },
     events: { rainbow: 0, meteor: false, spout: false, glowNight: 0 },
@@ -512,6 +517,14 @@ export class LabRenderer implements LabRendererApi {
   private readonly spout = new WaterspoutLayer();
   /** Velocity arrows of the orbital-velocity overlay. */
   private readonly flowArrows: FlowArrows;
+  private readonly section = new SectionView();
+  private sectionSettings: SectionSettings = DEFAULT_SECTION;
+  /** Whether the cut is drawn this frame. */
+  private sectionOn = false;
+  /** Orbit angles the camera glides to so that it faces a newly placed slice. */
+  private sectionSwing: { yaw: number; polar: number } | null = null;
+  private sectionFacePending = false;
+  private mainDirection: [number, number] | null = null;
   private arrowsWanted = true;
   /** Whether the meteor and spout shaders have been built (see `MeteorLayer.warm`). */
   private meteorsWarm = false;
@@ -800,6 +813,7 @@ export class LabRenderer implements LabRendererApi {
       uWakeBox: { value: this.wakes.box },
     });
 
+    this.ocean.uniforms.uSection = { value: this.section.plane };
     this.oceanMesh = new THREE.Mesh(
       createRadialOceanGeometry(OCEAN_SLICES[this.quality]),
       new THREE.ShaderMaterial({
@@ -880,7 +894,7 @@ export class LabRenderer implements LabRendererApi {
     this.scene.add(this.meteors.object);
     this.scene.add(this.spout.object);
     this.flowArrows = new FlowArrows(this.ocean.uniforms);
-    this.scene.add(this.flowArrows.object);
+    this.scene.add(this.flowArrows.object, this.section.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -969,6 +983,7 @@ export class LabRenderer implements LabRendererApi {
     this.hs = data.hs;
     this.applyOverlay();
     this.wavePeriod = data.meanPeriod > 0 ? data.meanPeriod : Number.NaN;
+    this.mainDirection = data.mainDirection;
     this.hasOcean = true;
   }
 
@@ -1175,6 +1190,7 @@ export class LabRenderer implements LabRendererApi {
     const mat = this.oceanMesh.material as THREE.ShaderMaterial;
     const next = oceanDefines(this.quality, this.cinematic);
     if (this.ocean.coastOn) next.COAST = '';
+    if (this.sectionOn) next.SECTION = '';
     if (sameDefines(mat.defines ?? {}, next)) return;
     mat.defines = next;
     mat.needsUpdate = true;
@@ -1766,6 +1782,7 @@ export class LabRenderer implements LabRendererApi {
       if (view) this.applyDamageLook(view, state.health);
     }
     this.applySelection();
+    if (frame.section) this.section.setSlice(frame.section, this.wavePeriod);
   }
 
   /** Draw the sea and ships at a time that moves every animation frame. */
@@ -1873,6 +1890,79 @@ export class LabRenderer implements LabRendererApi {
     this.ocean.setOverlayFields(mode === 'velocity' || mode === 'pressure', depth, scale);
   }
 
+  setSection(settings: SectionSettings): void {
+    const was = this.sectionSettings;
+    this.sectionSettings = settings;
+    this.section.setStyle(settings.field, settings.orbits);
+    if (settings.on && (!was.on || was.align !== settings.align)) this.sectionFacePending = true;
+  }
+
+  /** The slice the worker should sample now, or null while the section is not shown. */
+  private sectionRequest(): SectionRequest | null {
+    if (!this.sectionSettings.on || (this.mode !== 'orbit' && this.mode !== 'follow')) return null;
+    const c = this.orbitCentre;
+    const cam = this.camera.position;
+    let [dirX, dirY] = this.mainDirection ?? [1, 0];
+    const focus = this.sectionSettings.align === 'ship' ? this.focusVessel() : undefined;
+    if (this.sectionSettings.align === 'view') {
+      dirX = cam.z - c.z;
+      dirY = cam.x - c.x;
+    } else if (focus) {
+      const bow = this.tmpV.set(1, 0, 0).applyQuaternion(focus.group.quaternion);
+      dirX = bow.x;
+      dirY = -bow.z;
+    }
+    const norm = Math.hypot(dirX, dirY);
+    if (norm < 1e-3) return null;
+    const size = sectionSize(cam.distanceTo(c), this.deepestDraft(), this.env?.depth ?? 4000);
+    return { x: c.x, y: -c.z, dirX: dirX / norm, dirY: dirY / norm, ...size };
+  }
+
+  /**
+   * Draw the cut at time t, or put the whole sea back. Runs once the camera is placed; the sea on
+   * the camera's side goes only when there is a face to show in its place.
+   */
+  private updateSection(t: number): void {
+    const wanted = this.sectionRequest();
+    if (!wanted) this.section.setSlice(null, 0);
+    const on = wanted !== null && this.section.ready;
+    if (wanted && this.sectionFacePending) {
+      this.sectionFacePending = false;
+      this.faceSection(wanted);
+    }
+    if (on !== this.sectionOn) {
+      this.sectionOn = on;
+      this.section.object.visible = on;
+      this.applyOceanDefines();
+    }
+    const drawn = this.section.current;
+    this.stats.section = on && drawn ? { length: drawn.length, depth: drawn.depth } : null;
+    if (!on) return;
+    const scale = overlayScale(this.hs, 1025, this.env?.gravity ?? 9.80665);
+    this.section.update(
+      t,
+      this.camera,
+      { height: scale.height, velocity: scale.velocity },
+      0.45 + 0.55 * this.lightLevel,
+      this.renderer.getPixelRatio(),
+    );
+  }
+
+  /** Swing the orbit camera, the short way, to look at the slice from just off its normal. */
+  private faceSection(s: SectionRequest): void {
+    const cam = this.camera.position;
+    const now = Math.atan2(cam.x - this.orbitCentre.x, cam.z - this.orbitCentre.z);
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    let turn = 0;
+    if (this.sectionSettings.align !== 'view') {
+      const face = Math.atan2(-s.dirY, -s.dirX);
+      const a = wrap(face + 0.3 - now);
+      const b = wrap(face + Math.PI + 0.3 - now);
+      turn = Math.abs(a) < Math.abs(b) ? a : b;
+    }
+    this.sectionSwing = { yaw: this.yaw + turn, polar: 1.36 };
+  }
+
   setCamera(mode: CameraMode, targetId?: string | null): void {
     if (mode !== this.mode) this.freshRideCamera();
     this.mode = mode;
@@ -1888,12 +1978,14 @@ export class LabRenderer implements LabRendererApi {
       : undefined;
     const probe: CameraProbe = { x: p.x, y: -p.z };
     if (crests) probe.crests = crests;
+    const section = this.sectionRequest();
+    if (section) probe.section = section;
     if (this.env && this.env.coast.kind !== 'none')
       probe.coast = coastFocus(probe, { x: this.orbitCentre.x, y: -this.orbitCentre.z });
     // Far above the waves nothing else here depends on the surface height: do not ask for it.
     const high =
       this.mode !== 'underwater' && !this.underwater && p.y > 4 * Math.max(1, this.hs) + 6;
-    return high && !probe.crests && !probe.coast ? null : probe;
+    return high && !probe.crests && !probe.coast && !section ? null : probe;
   }
 
   setCameraSurface(surface: CameraSurface | null, t: number): void {
@@ -1984,7 +2076,9 @@ export class LabRenderer implements LabRendererApi {
     this.ocean.update(t);
     this.gpuTimer.end();
     this.tickWall(t0);
+    this.swingToSection();
     this.updateCamera();
+    this.updateSection(t);
     this.constrainToSurface(t);
     this.fitNearPlane();
     this.updateScenery(t);
@@ -2286,6 +2380,7 @@ export class LabRenderer implements LabRendererApi {
         this.spray.object,
         this.smoke.object,
         this.flowArrows.object,
+        this.section.object,
         ...(this.mist ? [this.mist.object] : []),
       ],
       reflection: level > 1,
@@ -2558,7 +2653,26 @@ export class LabRenderer implements LabRendererApi {
       return;
     }
     this.yaw += yaw;
-    this.polar = THREE.MathUtils.clamp(this.polar + polar, 0.12, 1.42);
+    this.sectionSwing = null;
+    // With the near water cut away the eye may sink to the water line and just under it.
+    const lowest = this.sectionOn ? 1.58 : 1.42;
+    this.polar = THREE.MathUtils.clamp(this.polar + polar, 0.12, lowest);
+  }
+
+  /** Glide toward the angles that face a new slice; without the cut, come back above water. */
+  private swingToSection(): void {
+    if (!this.sectionSettings.on) {
+      this.sectionSwing = null;
+      this.polar = Math.min(this.polar, 1.42);
+      return;
+    }
+    const to = this.sectionSwing;
+    if (!to) return;
+    const k = 1 - Math.exp(-5 * this.wallDt);
+    this.yaw += (to.yaw - this.yaw) * k;
+    this.polar += (to.polar - this.polar) * k;
+    if (Math.abs(to.yaw - this.yaw) + Math.abs(to.polar - this.polar) < 0.002)
+      this.sectionSwing = null;
   }
 
   /** Wheel, pinch or +/−: orbit distance, or how far behind the aircraft the plane view sits. */
@@ -2605,6 +2719,7 @@ export class LabRenderer implements LabRendererApi {
     this.scene.remove(this.spout.object);
     this.spout.dispose();
     this.flowArrows.dispose();
+    this.section.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.models = null;
@@ -3148,7 +3263,9 @@ export class LabRenderer implements LabRendererApi {
     if (this.mode === 'underwater') {
       cam.y = clampBelowSurface(cam.y, this.surfaceNow, UNDERWATER_VIEW.margin);
     }
-    this.underwater = nextUnderwaterState(cam.y, this.surfaceNow, this.underwater);
+    // In front of a cross-section there is no water for the eye to be in.
+    this.underwater =
+      !this.sectionOn && nextUnderwaterState(cam.y, this.surfaceNow, this.underwater);
     this.stats.underwater = this.underwater;
     this.stats.cameraDepth = this.underwater ? Math.max(0, this.surfaceNow - cam.y) : 0;
   }

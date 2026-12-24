@@ -1214,6 +1214,16 @@ input[type='range'] {
   gap: 6px;
   font-size: 11px;
 }
+.section-card__selects {
+  display: flex;
+  gap: 8px;
+}
+.section-card__selects label {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  font-size: 11px;
+}
 .legend__ticks {
   display: flex;
   justify-content: space-between;
