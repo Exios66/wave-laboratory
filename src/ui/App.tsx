@@ -124,6 +124,11 @@ function useGlobalShortcuts(): void {
           lab.setSection({ on: !lab.section.on });
           lab.notify('info', lab.section.on ? 'Cross-section closed' : 'Cross-section open');
           break;
+        case 's':
+        case 'S':
+          useLab.setState({ compare: !lab.compare });
+          lab.notify('info', lab.compare ? 'Split screen closed' : 'Split screen open');
+          break;
         case 'n':
         case 'N':
           if (lab.camera !== 'plane') return;

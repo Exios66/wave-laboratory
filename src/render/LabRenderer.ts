@@ -54,6 +54,7 @@ import type {
   PostSettings,
   RendererStats,
   RideTelemetry,
+  ViewState,
 } from './api';
 import { buildDuck } from './effects/duck';
 import { WHITECAP_CAL } from './ocean/foamGate';
@@ -2119,6 +2120,27 @@ export class LabRenderer implements LabRendererApi {
     this.exploreFrom.copy(this.orbitCentre);
     this.explore = new THREE.Vector3(point.x, 0, -point.y);
     this.exploreGlide = 0;
+  }
+
+  viewState(): ViewState {
+    const { yaw, polar, radius, userMoved, explore } = this;
+    return {
+      yaw,
+      polar,
+      radius,
+      userMoved,
+      explore: explore ? { x: explore.x, y: -explore.z } : null,
+    };
+  }
+
+  setViewState(v: ViewState): void {
+    this.yaw = v.yaw;
+    this.polar = v.polar;
+    this.radius = v.radius;
+    this.userMoved = v.userMoved;
+    this.sectionSwing = null;
+    const now = this.viewState().explore;
+    if (v.explore?.x !== now?.x || v.explore?.y !== now?.y) this.setExplorePoint(v.explore);
   }
 
   setSelection(id: string | null): void {

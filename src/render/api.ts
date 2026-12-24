@@ -73,6 +73,16 @@ export interface NavigationView {
   explore: { x: number; y: number } | null;
 }
 
+/** How the viewer has turned the camera, whatever it looks at: two views can share it. */
+export interface ViewState {
+  yaw: number;
+  polar: number;
+  radius: number;
+  /** Turned or zoomed by hand, so the view no longer frames the fleet by itself. */
+  userMoved: boolean;
+  explore: { x: number; y: number } | null;
+}
+
 /** An island as the minimap draws it. */
 export interface MapIsland {
   key: string;
@@ -256,6 +266,9 @@ export interface LabRendererApi {
    * null goes back to the fleet. Follow and bridge views clear it.
    */
   setExplorePoint(point: { x: number; y: number } | null): void;
+  /** The orbit the viewer has set, to give to another view of the same scene. */
+  viewState(): ViewState;
+  setViewState(view: ViewState): void;
   /** Easter egg: draw every hull as a rubber duck. The physics is unchanged. */
   setDuckMode(on: boolean): void;
   readonly stats: RendererStats;

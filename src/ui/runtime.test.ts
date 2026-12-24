@@ -5,7 +5,7 @@ import { useLab } from './store';
 import { experimentFromLocation } from './fileOps';
 import { LabRuntime } from './runtime';
 import type { FromWorker, SimFrame, ToWorker } from '../sim/types';
-import { telemetry } from './telemetry';
+import { telemetry, TelemetryHistory } from './telemetry';
 import type { LabRendererApi } from '../render/api';
 
 const lab = useLab.getState;
@@ -387,6 +387,95 @@ describe('LabRuntime.attach with an async renderer', () => {
     loadReply();
     tick();
     expect(asked()).toBe(2);
+  });
+
+  it('keeps a second version of the scene on the same clock, camera and scene', async () => {
+    const view = (yaw: number) => ({ yaw, polar: 1, radius: 90, userMoved: true, explore: null });
+    const renderer = () => {
+      let state = view(0);
+      const r = fakeRenderer();
+      vi.mocked(r.viewState).mockImplementation(() => state);
+      vi.mocked(r.setViewState).mockImplementation((v) => void (state = v as typeof state));
+      vi.mocked(r.cameraProbePoint).mockReturnValue(null);
+      return { r, turn: (yaw: number) => void (state = view(yaw)), yaw: () => state.yaw };
+    };
+    const loops: ((t: number) => void)[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((f: (t: number) => void) => loops.push(f)),
+    );
+    const tick = (ms = 100) => {
+      now += ms;
+      for (const f of loops.splice(0)) f(now);
+    };
+    loadReply(0);
+    lab().setPlaying(true);
+    const [left, right] = [renderer(), renderer()];
+    await runtime!.attach(fakeCanvas(), () => left.r);
+    const output = {
+      telemetry: new TelemetryHistory(),
+      loaded: vi.fn(),
+      oceanHs: vi.fn(),
+      frame: vi.fn(),
+      error: vi.fn(),
+      unsupported: vi.fn(),
+      renderScale: vi.fn(),
+      ready: () => true,
+      lastFrame: () => null,
+    };
+    const second = new LabRuntime({
+      lead: runtime!,
+      variant: (e) => ({ ...e, title: 'other' }),
+      order: (cmd) => ({ ...cmd, speedKn: 3 }),
+      output,
+    });
+    const other = FakeWorker.instances.at(-1)!;
+    await second.attach(fakeCanvas(), () => right.r);
+    // Both start again; the second runs its own version.
+    expect(worker.sent.at(-1)!.type).toBe('load');
+    expect(other.sent).toMatchObject([{ type: 'load', experiment: { title: 'other' } }]);
+    loadReply(0);
+    const advances = (w: FakeWorker) =>
+      w.sent.flatMap((m) => (m.type === 'advance' && m.dt > 0 ? [m.dt] : []));
+    const before = advances(worker).length;
+    tick();
+    expect(advances(worker)).toHaveLength(before); // waits for the other side to load
+    other.dispatch(LOADED);
+    other.dispatch(frame(0));
+    tick();
+    expect(advances(worker)).toHaveLength(before + 1);
+    // The second goes exactly to where the first is, not by its own clock.
+    worker.dispatch(frame(0.2));
+    tick();
+    expect(advances(other)).toEqual([0.2]);
+    // A slow second side holds the first back.
+    worker.dispatch(frame(0.6));
+    const held = advances(worker).length;
+    tick();
+    tick();
+    expect(advances(worker)).toHaveLength(held);
+    // Turning either camera turns the other.
+    left.turn(1);
+    tick();
+    expect(right.yaw()).toBe(1);
+    right.turn(2);
+    tick();
+    expect(left.yaw()).toBe(2);
+    // Orders go to both, as each takes them; the second's frames stay out of the lab's store.
+    runtime!.command('v1', { speedKn: 9 });
+    expect(worker.sent.at(-1)).toMatchObject({ type: 'command', command: { speedKn: 9 } });
+    expect(other.sent.at(-1)).toMatchObject({ type: 'command', command: { speedKn: 3 } });
+    other.dispatch({ type: 'error', message: 'broken' } as FromWorker);
+    expect(output.error).toHaveBeenCalledWith('broken');
+    expect(lab().status).toBe('ready');
+    // Neither a broken nor a closed second side holds the first back.
+    tick();
+    expect(advances(worker).length).toBeGreaterThan(held);
+    second.dispose();
+    expect(other.terminated).toBe(true);
+    const count = other.sent.length;
+    runtime!.restart();
+    expect(other.sent).toHaveLength(count);
   });
 
   it('disposes a renderer that resolves after detach', async () => {

@@ -1,5 +1,5 @@
 import { beaufortFromWind } from '../../core/units';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
 import { legendSpec } from '../overlayLegend';
 import { SectionCard } from './SectionCard';
@@ -8,11 +8,15 @@ import { errorText, isChunkLoadError } from '../errorText';
 import { getRuntime } from '../runtime';
 import { useLab } from '../store';
 import { dayPhase, formatClock } from './clock';
+import { ErrorBoundary } from './ErrorBoundary';
 import { fmt } from './fields';
 import { Icon } from './icons';
 import { Minimap } from './Minimap';
 import { formatRideTelemetry } from './rideHud';
 import { ExpandViewButton, RevealButtons } from './Splitters';
+
+/** The second view and everything only it needs. */
+const ComparePane = lazy(() => import('./ComparePane'));
 
 const CAMERAS: { mode: CameraMode; label: string; needsVessel: boolean }[] = [
   { mode: 'orbit', label: 'Orbit', needsVessel: false },
@@ -37,6 +41,7 @@ export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const status = useLab((s) => s.status);
   const error = useLab((s) => s.error);
+  const compare = useLab((s) => s.compare);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -57,45 +62,61 @@ export function Viewport() {
   }, []);
 
   return (
-    <main className="viewport app__viewport" aria-labelledby="viewport-title" id="viewport">
+    <main
+      className="viewport app__viewport"
+      aria-labelledby="viewport-title"
+      id="viewport"
+      data-compare={compare || undefined}
+    >
       <h2 id="viewport-title" className="visually-hidden">
         3D view
       </h2>
-      <canvas
-        ref={canvasRef}
-        id="viewport-canvas"
-        tabIndex={0}
-        aria-label="3D ocean view. Drag to orbit, scroll to zoom, click a vessel or gauge to select it. With the view focused, use arrow keys to orbit, plus and minus to zoom and Home to reset."
-        aria-describedby="viewport-desc"
-        onKeyDown={(e) => {
-          const r = getRuntime().rendererApi;
-          if (!r) return;
-          const map: Record<string, Parameters<typeof r.nudgeCamera>[0]> = {
-            ArrowLeft: 'left',
-            ArrowRight: 'right',
-            ArrowUp: 'up',
-            ArrowDown: 'down',
-            '+': 'in',
-            '=': 'in',
-            '-': 'out',
-            Home: 'reset',
-          };
-          const action = map[e.key];
-          if (action) {
-            e.preventDefault();
-            r.nudgeCamera(action);
-          }
-        }}
-        onClick={(e) => {
-          const r = getRuntime().rendererApi;
-          if (!r) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top);
-          const lab = useLab.getState();
-          if (hit?.kind === 'vessel' && hit.id) lab.select({ kind: 'vessel', id: hit.id });
-          else if (hit?.kind === 'probe' && hit.id) lab.select({ kind: 'probe', id: hit.id });
-        }}
-      />
+      <div className="viewport__stage">
+        <div className="viewport__pane">
+          <canvas
+            ref={canvasRef}
+            id="viewport-canvas"
+            tabIndex={0}
+            aria-label="3D ocean view. Drag to orbit, scroll to zoom, click a vessel or gauge to select it. With the view focused, use arrow keys to orbit, plus and minus to zoom and Home to reset."
+            aria-describedby="viewport-desc"
+            onKeyDown={(e) => {
+              const r = getRuntime().rendererApi;
+              if (!r) return;
+              const map: Record<string, Parameters<typeof r.nudgeCamera>[0]> = {
+                ArrowLeft: 'left',
+                ArrowRight: 'right',
+                ArrowUp: 'up',
+                ArrowDown: 'down',
+                '+': 'in',
+                '=': 'in',
+                '-': 'out',
+                Home: 'reset',
+              };
+              const action = map[e.key];
+              if (action) {
+                e.preventDefault();
+                r.nudgeCamera(action);
+              }
+            }}
+            onClick={(e) => {
+              const r = getRuntime().rendererApi;
+              if (!r) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top);
+              const lab = useLab.getState();
+              if (hit?.kind === 'vessel' && hit.id) lab.select({ kind: 'vessel', id: hit.id });
+              else if (hit?.kind === 'probe' && hit.id) lab.select({ kind: 'probe', id: hit.id });
+            }}
+          />
+        </div>
+        {compare && status !== 'unsupported' && (
+          <ErrorBoundary area="comparison">
+            <Suspense fallback={null}>
+              <ComparePane />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+      </div>
       <p id="viewport-desc" className="visually-hidden">
         The scene shows the simulated sea surface and vessels. All values shown visually are also
         available as text in the inspector and in the statistics tab.
@@ -138,6 +159,7 @@ function Hud() {
   const camera = useLab((s) => s.camera);
   const overlay = useLab((s) => s.overlay);
   const sectionOn = useLab((s) => s.section.on);
+  const compare = useLab((s) => s.compare);
   const cameraTarget = useLab((s) => s.cameraTarget);
   const groundCamera = useLab((s) => s.groundCamera);
   const selection = useLab((s) => s.selection);
@@ -243,6 +265,20 @@ function Hud() {
           >
             <Icon name="section" size={16} />
             Cross-section
+          </button>
+          <button
+            type="button"
+            className="hud__plane"
+            aria-pressed={compare}
+            title={
+              compare
+                ? 'Close the split screen'
+                : 'Run another version of this scene beside it, on the same clock (S)'
+            }
+            onClick={() => useLab.setState({ compare: !compare })}
+          >
+            <Icon name="split" size={16} />
+            Split screen
           </button>
           <ExpandViewButton />
           <label className="visually-hidden" htmlFor="overlay-select">

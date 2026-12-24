@@ -943,6 +943,89 @@ input[type='range'] {
   touch-action: none;
 }
 
+/* Split screen: two views side by side, one above the other where it is narrow. */
+.viewport {
+  container: viewport / size;
+}
+.viewport__stage {
+  display: flex;
+  height: 100%;
+}
+.viewport__pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.viewport__pane--compare {
+  border-left: 2px solid #e6edf7;
+}
+.viewport[data-compare] .hud {
+  right: 50%;
+}
+.compare__bar {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.compare__bar select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid rgb(148 163 184 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(8 14 26 / 0.78);
+  color: #e6edf7;
+  font-size: 13px;
+}
+.compare__table,
+.compare__error {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid rgb(148 163 184 / 0.25);
+  border-radius: var(--radius);
+  background: rgb(8 14 26 / 0.78);
+  color: #e6edf7;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.compare__table :is(th, td) {
+  padding: 1px 0 1px 14px;
+  text-align: right;
+  font-weight: 400;
+}
+.compare__table :is(th, td):first-child {
+  padding-left: 0;
+  color: #a9b6cc;
+  text-align: left;
+}
+@container viewport (max-width: 620px) {
+  .viewport[data-compare] .hud {
+    right: 0;
+    bottom: 50%;
+  }
+  .viewport__stage {
+    flex-direction: column;
+  }
+  .viewport__pane--compare {
+    border-left: 0;
+    border-top: 2px solid #e6edf7;
+  }
+  .compare__table {
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+}
+
 .hud {
   position: absolute;
   inset: 0;

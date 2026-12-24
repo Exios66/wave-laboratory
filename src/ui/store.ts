@@ -86,6 +86,8 @@ export interface LabState {
   overlayArrows: boolean;
   /** Depth under the mean surface [m] of the pressure overlay. */
   overlayDepth: number;
+  /** Split screen: a second view runs another version of the scene (not saved in files). */
+  compare: boolean;
   /** The cross-section view: how the sea is cut open and coloured (not saved in files). */
   section: SectionSettings;
   /**
@@ -283,6 +285,7 @@ export const useLab = create<LabState>()((set, get) => ({
 
   overlay: 'none',
   overlayArrows: true,
+  compare: false,
   section: DEFAULT_SECTION,
   overlayDepth: 0,
   oceanHs: 1,
