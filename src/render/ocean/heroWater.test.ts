@@ -17,7 +17,7 @@ import { SkyLighting } from '../scenery/lighting';
 
 // COAST and SECTION are resolved too (off): with neither, the programs must be the whole open
 // sea's, byte for byte.
-const HERO = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST', 'COAST', 'SECTION']);
+const HERO = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST', 'COAST', 'SECTION', 'SPRITE']);
 
 async function sha256(s: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));

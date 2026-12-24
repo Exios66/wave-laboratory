@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { deriveSeed, Pcg32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
+import { foamRingTexture, SPRAY_SPRITE_GLSL, sprayTexture } from '../scene/effects';
 import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
@@ -1693,10 +1694,53 @@ uniform vec2 uTail;`,
   return mat;
 }
 
-/** Unlit spray material with a per-instance alpha (aAlpha). */
-function sprayMaterial(): THREE.MeshBasicMaterial {
+/**
+ * Splashes as painted sprites that turn to face the camera. `aSpray` is the opacity, a random
+ * number that picks the picture, and which row of the sheet it comes from (0 drops, 1 mist).
+ */
+function splashMaterial(): THREE.MeshBasicMaterial {
   const mat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSprayTex = { value: sprayTexture() };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute vec3 aSpray;\nvarying vec3 vSpray;\nvarying vec2 vAt;',
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vSpray = aSpray;
+vAt = position.xy;
+vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+mvPosition.xy += position.xy * length(instanceMatrix[0].xyz);
+gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nvarying vec3 vSpray;\nvarying vec2 vAt;\n${SPRAY_SPRITE_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+vec4 art = spraySprite(vAt, vSpray.y, vSpray.z);
+diffuseColor.rgb *= art.r;
+diffuseColor.a *= vSpray.x * art.a * smoothstep(1.0, 0.85, length(vAt));`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'wildlife-splash';
+  return mat;
+}
+
+/** Rings of lace foam lying on the sea; the foam breaks into holes as `aAlpha` runs out. */
+function foamMaterial(): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: foamRingTexture(),
     transparent: true,
     depthWrite: false,
   });
@@ -1709,8 +1753,13 @@ function sprayMaterial(): THREE.MeshBasicMaterial {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vAlpha;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vAlpha;');
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+diffuseColor.a = smoothstep(0.75 * (1.0 - vAlpha), 1.0, diffuseColor.a) * min(1.0, 1.6 * vAlpha);`,
+      );
   };
+  mat.customProgramCacheKey = () => 'wildlife-foam';
   return mat;
 }
 
@@ -1800,11 +1849,11 @@ export class WildlifeLayer implements SceneryLayer {
     for (const s of ALL_SPECIES)
       this.addCreature(s, 0, 1, simple[s], creatureMaterial(...TAIL[s]), `wildlife-${s}`);
 
-    this.sprayMat = sprayMaterial();
-    const sprayGeo = new THREE.IcosahedronGeometry(1, 0);
-    this.sprayAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1);
+    this.sprayMat = splashMaterial();
+    const sprayGeo = new THREE.PlaneGeometry(2, 2);
+    this.sprayAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
     this.sprayAlpha.setUsage(THREE.DynamicDrawUsage);
-    sprayGeo.setAttribute('aAlpha', this.sprayAlpha);
+    sprayGeo.setAttribute('aSpray', this.sprayAlpha);
     this.spray = new THREE.InstancedMesh(sprayGeo, this.sprayMat, MAX_PARTICLES);
     this.spray.name = 'wildlife-spray';
     this.spray.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1813,8 +1862,8 @@ export class WildlifeLayer implements SceneryLayer {
     this.spray.renderOrder = 2;
     this.object.add(this.spray);
 
-    this.ringMat = sprayMaterial();
-    const ringGeo = new THREE.RingGeometry(0.8, 1, 28, 1);
+    this.ringMat = foamMaterial();
+    const ringGeo = new THREE.PlaneGeometry(2.3, 2.3);
     ringGeo.rotateX(-Math.PI / 2);
     this.ringAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_RINGS), 1);
     this.ringAlpha.setUsage(THREE.DynamicDrawUsage);
@@ -1982,14 +2031,18 @@ export class WildlifeLayer implements SceneryLayer {
     const ident = this.q.identity();
     let k = 0;
     const sa = this.sprayAlpha.array as Float32Array;
-    for (const pa of this.sim.particles) {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const pa = this.sim.particles[i]!;
       if (!pa.alive) continue;
       const f = pa.age / pa.life;
       this.p.set(pa.x, pa.y, pa.z);
-      this.s.setScalar(pa.kind === 1 ? pa.size : pa.size * (1 - 0.5 * f));
+      // Drops are drawn as clusters, wider than the droplet the simulation throws.
+      this.s.setScalar(pa.kind === 1 ? 1.5 * pa.size : pa.size * (2.6 + 1.2 * f));
       this.m.compose(this.p, ident, this.s);
       this.spray.setMatrixAt(k, this.m);
-      sa[k] = pa.kind === 1 ? 0.42 * (1 - f) * (1 - f) : 0.9 * (1 - f * f);
+      sa[3 * k] = pa.kind === 1 ? 0.6 * (1 - f) * (1 - f) : 0.95 * (1 - f * f);
+      sa[3 * k + 1] = (i * 0.618034) % 1;
+      sa[3 * k + 2] = pa.kind === 1 ? 1 : 0;
       k++;
     }
     this.spray.count = k;

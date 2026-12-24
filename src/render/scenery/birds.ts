@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
 import { KN } from './wildlife';
+import { splashCrownTexture } from '../scene/effects';
 import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
@@ -677,35 +678,18 @@ function outerWingGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** A splash: a ring of spray spikes flaring outward over a flat foam disc. Unit size. */
+/** A splash: a flared sheet of water torn into jets, to wear the painted crown. Unit size. */
 function crownGeometry(): THREE.BufferGeometry {
-  const N = 11;
-  const pos: number[] = [];
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * TAU;
-    const w = (0.5 / N) * TAU;
-    const h = 0.65 + 0.35 * Math.abs(Math.sin(i * 2.7));
-    pos.push(
-      Math.cos(a - w) * 0.45,
-      0,
-      Math.sin(a - w) * 0.45,
-      Math.cos(a + w) * 0.45,
-      0,
-      Math.sin(a + w) * 0.45,
-      Math.cos(a) * 1.0,
-      h,
-      Math.sin(a) * 1.0,
-    );
+  const g = new THREE.CylinderGeometry(1, 0.42, 1, 28, 3, true);
+  g.translate(0, 0.5, 0);
+  // The sheet curls outward toward its lip.
+  const pos = g.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const k = (0.42 + 0.58 * y * y) / (0.42 + 0.58 * y);
+    pos.setX(i, pos.getX(i) * k);
+    pos.setZ(i, pos.getZ(i) * k);
   }
-  for (let i = 0; i < 14; i++) {
-    const a0 = (i / 14) * TAU;
-    const a1 = ((i + 1) / 14) * TAU;
-    pos.push(0, 0.03, 0, Math.cos(a1) * 0.7, 0.03, Math.sin(a1) * 0.7);
-    pos.push(Math.cos(a0) * 0.7, 0.03, Math.sin(a0) * 0.7);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeBoundingSphere();
   return g;
 }
 
@@ -949,6 +933,7 @@ export class SeabirdLayer implements SceneryLayer {
     for (let i = 0; i < SPLASHES; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf4f8fb,
+        map: splashCrownTexture(),
         transparent: true,
         opacity: 0,
         depthWrite: false,
