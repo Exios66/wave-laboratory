@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** Pack → atlas edge [px]. */
-const PACKS = { sea: 1536, birds: 1024, crew: 1536, reef: 1536 };
+const PACKS = { sea: 1536, birds: 1024, crew: 1536, reef: 1536, seabed: 2048 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.resolve(here, '..', 'public', 'models');

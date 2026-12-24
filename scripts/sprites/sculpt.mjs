@@ -263,6 +263,18 @@ export function block(cx, cy, cz, sx, sy, sz, e = 6) {
   };
 }
 
+/** The faces of a plain box (no underside) as [surface, facing] pairs, for `exact` 1 × 1 patches. */
+export function slab(x0, x1, y0, y1, z0, z1) {
+  const quad = (a, b, d) => (u, v) => a.map((k, i) => k + (b[i] - k) * u + (d[i] - k) * v);
+  return [
+    [quad([x0, y0, z1], [x1, y0, z1], [x0, y1, z1]), [0, 0, 1]],
+    [quad([x0, y0, z0], [x1, y0, z0], [x0, y1, z0]), [0, 0, -1]],
+    [quad([x1, y0, z0], [x1, y0, z1], [x1, y1, z0]), [1, 0, 0]],
+    [quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z0]), [-1, 0, 0]],
+    [quad([x0, y1, z0], [x1, y1, z0], [x0, y1, z1]), [0, 1, 0]],
+  ];
+}
+
 export const mirrorZ = (fn) => (u, v) => {
   const p = fn(u, 1 - v);
   return [p[0], p[1], -p[2]];
@@ -294,7 +306,7 @@ export const turn =
 const PAD = 3;
 
 export class Pack {
-  /** @param size atlas edge [px] */
+  /** Set `far` to write a half-detail `<name>-far` beside every model. @param size atlas edge [px] */
   constructor(name, size) {
     this.name = name;
     this.size = size;
@@ -310,19 +322,33 @@ export class Pack {
        * Add a surface. `seg` = [along u, around v]; `paint(ctx)` gets { p, n, u, v } and returns
        * { c: [r, g, b], h?: relief [m] }; `tex` scales the share of the atlas; `rig`: up to three
        * values in 0–1 the app's shaders animate and tint by, as an array or (p, u, v) → array;
-       * `share`: patches given the same key are painted once and use the same picture.
+       * `share`: patches given the same key are painted once and use the same picture;
+       * `exact`: use `seg` as given, however coarse; `near`: leave it out of the far model;
+       * `out`: which way a flat surface faces (closed shapes work that out for themselves).
        */
       patch: (
         fn,
         seg,
         paint,
-        { tex = 1, rig = null, inside = false, twin = null, share = null } = {},
+        {
+          tex = 1,
+          rig = null,
+          inside = false,
+          twin = null,
+          share = null,
+          exact = false,
+          near = false,
+          out = null,
+        } = {},
       ) => {
         const like = share ? this.shared.get(share) : undefined;
         const d = this.detail ?? 1;
         const patch = {
           fn,
-          seg: seg.map((n) => Math.max(4, Math.round(n * d))),
+          seg: exact ? seg : seg.map((n) => Math.max(4, Math.round(n * d))),
+          exact,
+          near,
+          out,
           paint,
           tex,
           rig,
@@ -390,7 +416,12 @@ export class Pack {
       .setMetallicFactor(0);
     const scene = doc.createScene();
     let total = 0;
-    for (const m of this.models) {
+    const out = this.models.flatMap((m) =>
+      this.far
+        ? [m, { name: `${m.name}-far`, patches: m.patches.filter((p) => !p.near).map(coarser) }]
+        : [m],
+    );
+    for (const m of out) {
       const g = join(m.patches, S);
       total += g.index.length / 3;
       const acc = (type, array) =>
@@ -408,7 +439,7 @@ export class Pack {
     await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 13 }));
     const file = `${dir}/${this.name}.glb`;
     await io.write(file, doc);
-    return `${this.name}: ${this.models.length} models, ${total} triangles, atlas ${S} px filled ${Math.round(100 * scale.fill)} %`;
+    return `${this.name}: ${out.length} models, ${total} triangles, atlas ${S} px filled ${Math.round(100 * scale.fill)} %`;
   }
 
   /** Give every patch a rectangle of the atlas in proportion to its real size (shelf packing). */
@@ -505,6 +536,15 @@ export class Pack {
   }
 }
 
+/** The same patch with half as many segments, reading the same picture. */
+function coarser(p) {
+  const least = p.exact ? 1 : 3;
+  const q = { ...p, seg: p.seg.map((n) => Math.max(least, Math.round(n / 2))) };
+  if (p.exact) q.seg[1] = Math.max(q.seg[1], Math.min(3, p.seg[1]));
+  tessellate(q);
+  return q;
+}
+
 /** Point and outward normal of a patch. */
 function frame(p, u, v) {
   const e = 0.004;
@@ -540,7 +580,7 @@ function tessellate(p) {
   for (let i = 0; i <= 8; i++) {
     const ring = probe.slice(i * 8, i * 8 + 8);
     const c = [0, 1, 2].map((k) => ring.reduce((s, r) => s + r[2][k], 0) / 8);
-    for (const [u, v, q] of ring) vote += Math.sign(dot(frame(p, u, v).n, sub(q, c)));
+    for (const [u, v, q] of ring) vote += Math.sign(dot(frame(p, u, v).n, p.out ?? sub(q, c)));
   }
   p.sign = (vote >= 0 ? 1 : -1) * (p.inside ? -1 : 1);
   const n = (nu + 1) * (nv + 1);

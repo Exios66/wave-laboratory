@@ -21,6 +21,9 @@
  *  - `mid`:  ≤ 3 (seabed, plants, coral/rock heads; particles in blue water);
  *  - `full`: ≤ 7 (seabed, plants, coral/rock heads, wrecks, seabed life, particles, and the shafts
  *    drawn by the absorption pass; no floor layers in blue water).
+ * Those are for the simple shapes drawn until the seabed sprite pack has loaded. With the pack each
+ * layer is one draw per look (three plants, two rocks, five corals, two wrecks) and detail level:
+ * `UNDERWATER_SPRITE_BUDGET`.
  * Above the surface (`!frame.underwater`), `object.visible = false` → 0 draw calls and no updates.
  */
 import * as THREE from 'three';
@@ -29,7 +32,8 @@ import { mulberry32 } from '../../core/rng';
 import { waterOptics } from '../../ocean/waterTypes';
 import type { CoastKind, WaterType } from '../../schema/experiment';
 import { homeReefNear, islandReefs } from '../../world/coastSeabed';
-import type { SceneryFrame, SceneryLayer } from '../scenery/types';
+import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from '../scenery/sprites';
+import type { SceneryFrame, SceneryLayer, SceneryTier } from '../scenery/types';
 import {
   realDraft,
   floorDepthAt,
@@ -50,6 +54,7 @@ import {
 } from './uwGeometry';
 import { sandRipple } from './ripples';
 import { buildLifeGeometry, LIFE_CAP, LIFE_GLSL, LIFE_RANGE, seabedLifeNear } from './seabedLife';
+import { buildLifeModels } from './lifeModels';
 import { bloomParticles, kelpLook, reefGlow } from './reefLook';
 import {
   createUwUniforms,
@@ -371,6 +376,37 @@ function vertexHash(x: number, y: number): number {
 export const MAX_PLANTS = 5600;
 const MAX_HARD = 260;
 const MAX_WRECKS = 16;
+/** Plants, rocks and corals farther than this [m] use the pack's half-detail models. */
+const LOD_RANGE = 34;
+
+/** Models of the seabed sprite pack, by layer. */
+export const SEABED_LOOKS = {
+  plants: ['kelp-giant', 'kelp-ribbon', 'seagrass'],
+  hard: [
+    'rock-a',
+    'rock-b',
+    'coral-brain',
+    'coral-staghorn',
+    'coral-blue',
+    'coral-pillar',
+    'coral-plate',
+  ],
+  wrecks: ['wreck-avenger', 'wreck-trawler'],
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * Most draw calls per tier once the pack is in: one per look and detail level in place of one per
+ * layer (their materials are shared, so the extra calls are cheap).
+ */
+export const UNDERWATER_SPRITE_BUDGET: Record<SceneryTier, number> = { full: 26, mid: 11, lite: 1 };
+
+const farOf = (name: string): string => `${name}-far`;
+
+/** A number in 0–1 for instance `k` of a feature, apart from the stream that places it. */
+function lookRoll(seed: number, k: number): number {
+  const s = Math.sin((seed % 9973) * 12.9898 + k * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
 const MAX_PARTICLES = 1500;
 
 export class UnderwaterSceneryLayer implements SceneryLayer {
@@ -384,6 +420,8 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private readonly plantMat: THREE.MeshStandardMaterial;
   private readonly hardMat: THREE.MeshStandardMaterial;
   private readonly lifeMat: THREE.MeshStandardMaterial;
+  /** Every patched material: caustics, detail and the hull's shadow are switched on them all. */
+  private readonly mats: THREE.MeshStandardMaterial[];
   /** Strength of the reef's night glow (`reefGlow`), shared with the life material. */
   private readonly lifeGlowUniform = { value: 0 };
   /** Reach of the pieces kept [m] (`lifeFar`), shared with the life material's distance fade. */
@@ -396,9 +434,15 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   private lifeKey = '';
   private lifeSpecs = 0;
   private reefSpecs = 0;
-  private readonly plantMesh: THREE.InstancedMesh;
-  private readonly hardMesh: THREE.InstancedMesh;
-  private readonly wreckMesh: THREE.InstancedMesh;
+  /**
+   * Instanced meshes: one simple shape per layer until the seabed sprite pack has loaded, then one
+   * per look in `SEABED_LOOKS` order, followed by their far versions.
+   */
+  private plants: THREE.InstancedMesh[];
+  private hards: THREE.InstancedMesh[];
+  private wrecks: THREE.InstancedMesh[];
+  private sprites: SpriteLibrary | null = null;
+  private pack: SpritePack | null = null;
   private readonly particles = new MarineParticles(MAX_PARTICLES);
   private particleCountNow = 0;
   private flarePts: readonly THREE.Vector3[] = [];
@@ -465,20 +509,18 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     patchUnderwaterMaterial(this.lifeMat, this.uniforms);
     patchSeabedLife(this.lifeMat, this.lifeGlowUniform, this.lifeFarUniform, this.lifePxUniform);
 
+    this.mats = [this.seabedMat, this.plantMat, this.hardMat, this.lifeMat];
+
     this.seabedMesh = new THREE.Mesh(buildSeabedGeometry(), this.seabedMat);
     this.seabedMesh.name = 'underwater-seabed';
     this.seabedMesh.frustumCulled = false;
     this.object.add(this.seabedMesh);
 
-    this.plantMesh = this.makeInstanced(buildPlantGeometry(), this.plantMat, MAX_PLANTS, 'plants');
-    this.hardMesh = this.makeInstanced(buildHardGeometry(), this.hardMat, MAX_HARD, 'hard');
-    this.wreckMesh = this.makeInstanced(
-      buildWreckGeometry(),
-      this.seabedMat,
-      MAX_WRECKS,
-      'wrecks',
-      false,
-    );
+    this.plants = [this.makeInstanced(buildPlantGeometry(), this.plantMat, MAX_PLANTS, 'plants')];
+    this.hards = [this.makeInstanced(buildHardGeometry(), this.hardMat, MAX_HARD, 'hard')];
+    this.wrecks = [
+      this.makeInstanced(buildWreckGeometry(), this.seabedMat, MAX_WRECKS, 'wrecks', false),
+    ];
     this.lifeMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.lifeMat);
     this.lifeMesh.name = 'underwater-life';
     this.lifeMesh.frustumCulled = false;
@@ -506,13 +548,65 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     return mesh;
   }
 
+  /** Take plants, corals, rocks, creatures and wrecks from here once their pack has loaded. */
+  setSprites(sprites: SpriteLibrary): void {
+    this.sprites = sprites;
+  }
+
+  /** Swap the simple shapes for the pack's models once it is here. */
+  private adoptSprites(): void {
+    const pack = this.pack ? null : this.sprites?.get('seabed');
+    if (!pack) return;
+    const both = (names: readonly string[]) => modelsOf(pack, [...names, ...names.map(farOf)]);
+    const plants = both(SEABED_LOOKS.plants);
+    const hards = both(SEABED_LOOKS.hard);
+    const wrecks = modelsOf(pack, SEABED_LOOKS.wrecks);
+    this.pack = pack;
+    for (const m of [...this.plants, ...this.hards, ...this.wrecks]) {
+      this.object.remove(m);
+      m.geometry.dispose();
+      m.dispose();
+    }
+    for (const g of plants) {
+      // Off the midrib everywhere: the leaves' ribs are painted.
+      const across = new Float32Array(g.getAttribute('position').count).fill(1);
+      g.setAttribute('aAcross', new THREE.BufferAttribute(across, 1));
+    }
+    const wreckMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.05 });
+    wreckMat.side = THREE.DoubleSide;
+    patchUnderwaterMaterial(wreckMat, this.uniforms);
+    setUnderwaterShadow(wreckMat, 'UW_SHADOW' in (this.hardMat.defines ?? {}));
+    this.mats.push(wreckMat);
+    for (const mat of [this.plantMat, this.hardMat, this.lifeMat, wreckMat]) {
+      Object.assign(mat, packMaps(pack));
+      mat.flatShading = false;
+      // Only the merged life mesh carries its tints per vertex.
+      mat.vertexColors = mat === this.lifeMat;
+      mat.needsUpdate = true;
+    }
+    this.hardMat.side = THREE.DoubleSide;
+    const label = (names: readonly string[], i: number) =>
+      i < names.length ? names[i]! : farOf(names[i - names.length]!);
+    this.plants = plants.map((g, i) =>
+      this.makeInstanced(g, this.plantMat, MAX_PLANTS, label(SEABED_LOOKS.plants, i)),
+    );
+    this.hards = hards.map((g, i) =>
+      this.makeInstanced(g, this.hardMat, MAX_HARD, label(SEABED_LOOKS.hard, i)),
+    );
+    this.wrecks = wrecks.map((g, i) =>
+      this.makeInstanced(g, wreckMat, MAX_WRECKS, SEABED_LOOKS.wrecks[i]!, false),
+    );
+    this.floraKey = '';
+    this.lifeKey = '';
+  }
+
   /** Darken caustics under the hull with its shadow map, or stop (null). */
   setShadow(shadow: { texture: THREE.Texture; matrix: THREE.Matrix4 } | null): void {
     if (shadow) {
       this.uniforms.uUwShadow.value = shadow.texture;
       this.uniforms.uUwShadowMatrix.value.copy(shadow.matrix);
     }
-    for (const m of [this.seabedMat, this.plantMat, this.hardMat, this.lifeMat]) {
+    for (const m of this.mats) {
       setUnderwaterShadow(m, shadow !== null);
     }
     this.particles.setShadow(shadow);
@@ -525,7 +619,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
 
   /** Plant instances placed (kelp and seagrass). */
   get plantCount(): number {
-    return this.plantMesh.count;
+    return this.plants.reduce((sum, m) => sum + m.count, 0);
   }
 
   /** Specks of marine snow and plankton drawn this frame. */
@@ -575,7 +669,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
   get activeDrawCalls(): number {
     if (!this.object.visible) return 0;
     let calls = this.seabedMesh.visible ? 1 : 0;
-    for (const m of [this.plantMesh, this.hardMesh, this.wreckMesh]) {
+    for (const m of [...this.plants, ...this.hards, ...this.wrecks]) {
       if (m.visible && m.count > 0) calls++;
     }
     if (this.lifeMesh.visible && this.lifeSpecs > 0) calls++;
@@ -591,6 +685,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
       return;
     }
     this.object.visible = true;
+    this.adoptSprites();
     // Pixels per metre at 1 m: half the screen height over tan(half the vertical field of view).
     const proj = frame.camera.projectionMatrix.elements[5]!;
     const px = 0.5 * (frame.heightPx ?? Number.NaN) * proj;
@@ -635,7 +730,7 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     u.uUwSway.value = kelpSwayAmplitude(frame.hs) * 3.2;
     // Material detail (sand ripples, rock and plant detail) on the full tier only.
     const detail = tier === 'full';
-    for (const m of [this.seabedMat, this.plantMat, this.hardMat, this.lifeMat]) {
+    for (const m of this.mats) {
       setUnderwaterDetail(m, detail);
     }
     this.particles.setDetail(detail);
@@ -651,9 +746,9 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     if (draws.seabed) this.updateSeabed(camX, camZ, envDepth, reefs);
 
     // 2. Plants, coral / rock heads, wrecks (shelf only).
-    this.plantMesh.visible = draws.plants;
-    this.hardMesh.visible = draws.hard;
-    this.wreckMesh.visible = draws.wrecks;
+    for (const m of this.plants) m.visible = draws.plants;
+    for (const m of this.hards) m.visible = draws.hard;
+    for (const m of this.wrecks) m.visible = draws.wrecks;
     if (draws.plants || draws.hard || draws.wrecks) {
       const moved = Math.hypot(worldX - this.floraX, worldY - this.floraY) > 10;
       this.plantDensity = frame.cinematic === true && tier === 'full' ? 2 : 1;
@@ -678,9 +773,10 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
         this.lifeKey = key;
         const specs = seabedLifeNear(worldX, worldY, LIFE_RANGE, envDepth, reefs);
         this.lifeMesh.geometry.dispose();
-        this.lifeMesh.geometry = buildLifeGeometry(specs, (x, y) =>
-          seabedDepthAt(x, y, envDepth, reefs),
-        );
+        const floor = (x: number, y: number) => seabedDepthAt(x, y, envDepth, reefs);
+        this.lifeMesh.geometry = this.pack
+          ? buildLifeModels(specs, floor, this.pack, worldX, worldY)
+          : buildLifeGeometry(specs, floor);
         const pieces = this.lifeMesh.geometry.userData.pieces as number;
         this.lifeSpecs = pieces;
         // Nearest first: when the cap or the vertex budget cut the list short, the last piece
@@ -776,20 +872,25 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
     const features = underwaterFeaturesNear(worldX, worldY, UW_FLORA_RANGE, envDepth, reefs);
     let plantIdx = 0;
     let hardIdx = 0;
+    for (const m of [...this.plants, ...this.hards, ...this.wrecks]) m.count = 0;
+    /** The mesh for a look: its far version on the mid tier and beyond `LOD_RANGE`. */
+    const meshFor = (list: THREE.InstancedMesh[], look: number, x: number, y: number) => {
+      const near = full && Math.hypot(x - worldX, y - worldY) < LOD_RANGE;
+      return list[near ? look : look + list.length / 2]!;
+    };
     // High and Ultra keep half the slots; Cinematic may fill them all.
     const plantCap = (MAX_PLANTS / 2) * this.plantDensity;
-    let wreckIdx = 0;
     const up = new THREE.Vector3(0, 1, 0);
     for (const f of features) {
       const near = Math.hypot(f.x - worldX, f.y - worldY) <= UW_FLORA_RANGE + f.spread;
       if (f.kind === 'wreck-trawler' || f.kind === 'wreck-avenger') {
-        if (!draws.wrecks || wreckIdx >= MAX_WRECKS) continue;
+        if (!draws.wrecks || this.wrecks[0]!.count >= MAX_WRECKS) continue;
         this.tmpP.set(f.x, -f.depth + 0.3, -f.y);
         this.tmpE.set(0.18, f.yaw, -0.22);
         this.tmpQ.setFromEuler(this.tmpE);
         this.tmpS.setScalar(f.scale * (f.kind === 'wreck-trawler' ? 1.4 : 1.0));
         this.tmpM.compose(this.tmpP, this.tmpQ, this.tmpS);
-        this.wreckMesh.setMatrixAt(wreckIdx++, this.tmpM);
+        this.put(this.wrecks[this.pack && f.kind === 'wreck-trawler' ? 1 : 0]!);
         continue;
       }
       if (!near) continue;
@@ -821,9 +922,21 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
             this.tmpC.setHSL(0.24 + 0.1 * rnd(), 0.55, 0.38 + 0.1 * rnd());
           }
           this.tmpM.compose(this.tmpP, this.tmpQ, this.tmpS);
-          this.plantMesh.setMatrixAt(plantIdx, this.tmpM);
-          this.plantMesh.setColorAt(plantIdx, this.tmpC);
           plantIdx++;
+          if (this.pack) {
+            // The pack's leaves are painted green: the instance colour only varies them.
+            const { r, g, b } = this.tmpC;
+            const lift = 1.6 / Math.max(r, g, b, 1e-3);
+            this.tmpC.setRGB(
+              0.55 + 0.28 * r * lift,
+              0.55 + 0.28 * g * lift,
+              0.55 + 0.28 * b * lift,
+            );
+            // Tall golden stands on rock are giant kelp; elsewhere the two kelps mix.
+            const tall = this.tmpS.y > 1.45 * sc;
+            const look = f.kind === 'grass' ? 2 : tall || lookRoll(f.seed, k) < 0.3 ? 0 : 1;
+            this.put(meshFor(this.plants, look, ox, oy), true);
+          } else this.put(this.plants[0]!, true);
         } else {
           this.tmpQ.setFromAxisAngle(up, rnd() * Math.PI * 2);
           if (f.kind === 'coral') {
@@ -841,35 +954,50 @@ export class UnderwaterSceneryLayer implements SceneryLayer {
             const g = 0.3 + 0.18 * rnd();
             this.tmpC.setRGB(g, g * 0.96, g * 0.9);
           }
-          this.tmpM.compose(this.tmpP, this.tmpQ, this.tmpS);
-          this.hardMesh.setMatrixAt(hardIdx, this.tmpM);
-          this.hardMesh.setColorAt(hardIdx, this.tmpC);
           hardIdx++;
+          if (!this.pack) {
+            this.tmpM.compose(this.tmpP, this.tmpQ, this.tmpS);
+            this.put(this.hards[0]!, true);
+            continue;
+          }
+          const pick = lookRoll(f.seed, k);
+          let look = pick < 0.5 ? 0 : 1;
+          if (f.kind === 'coral') {
+            look = 2 + Math.min(4, Math.floor(pick * 5));
+            // Colonies keep their proportions; pillars and thickets stand taller than domes.
+            const size = sc * (0.95 + 0.4 * lookRoll(f.seed, k + 500));
+            this.tmpS.set(size, size * (0.9 + 0.3 * lookRoll(f.seed, k + 900)), size);
+          }
+          const b = 0.85 + 0.3 * lookRoll(f.seed, k + 1300);
+          const warm = 0.12 * (lookRoll(f.seed, k + 1700) - 0.5);
+          this.tmpC.setRGB(b * (1 + warm), b, b * (1 - warm));
+          this.tmpM.compose(this.tmpP, this.tmpQ, this.tmpS);
+          this.put(meshFor(this.hards, look, ox, oy), true);
         }
       }
     }
-    this.commit(this.plantMesh, plantIdx, true);
-    this.commit(this.hardMesh, hardIdx, true);
-    this.commit(this.wreckMesh, wreckIdx, false);
+    for (const m of [...this.plants, ...this.hards, ...this.wrecks]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
   }
 
-  private commit(mesh: THREE.InstancedMesh, count: number, colored: boolean): void {
-    mesh.count = count;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (colored && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  /** Add an instance at `tmpM`, coloured `tmpC` when asked. */
+  private put(mesh: THREE.InstancedMesh, coloured = false): void {
+    const i = mesh.count++;
+    mesh.setMatrixAt(i, this.tmpM);
+    if (coloured) mesh.setColorAt(i, this.tmpC);
   }
 
   dispose(): void {
     this.seabedMesh.geometry.dispose();
     this.lifeMesh.geometry.dispose();
-    this.lifeMat.dispose();
-    for (const m of [this.plantMesh, this.hardMesh, this.wreckMesh]) {
-      m.geometry.dispose();
+    for (const m of [...this.plants, ...this.hards, ...this.wrecks]) {
+      // The pack's geometries belong to the sprite library.
+      if (!this.pack) m.geometry.dispose();
       m.dispose();
     }
-    this.seabedMat.dispose();
-    this.plantMat.dispose();
-    this.hardMat.dispose();
+    for (const m of this.mats) m.dispose();
     this.particles.dispose();
     this.object.clear();
   }

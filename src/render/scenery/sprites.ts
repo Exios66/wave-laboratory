@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
-export type PackName = 'sea' | 'birds' | 'reef' | 'crew' | 'shore';
+export type PackName = 'sea' | 'birds' | 'reef' | 'seabed' | 'crew' | 'shore';
 
 /** One loaded pack. Its geometries carry position, normal, uv and, where animated, `aRig`. */
 export interface SpritePack {

@@ -16,6 +16,7 @@ const BUDGET_KB = {
   sea: 450,
   crew: 560,
   reef: 560,
+  seabed: 1000,
 };
 const DEFAULT_KB = 300;
 
