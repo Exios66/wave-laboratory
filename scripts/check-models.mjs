@@ -15,6 +15,7 @@ const BUDGET_KB = {
   // Sprite packs: a dozen or more models each, in one file (scripts/build-sprites.mjs).
   sea: 450,
   crew: 560,
+  reef: 560,
 };
 const DEFAULT_KB = 300;
 

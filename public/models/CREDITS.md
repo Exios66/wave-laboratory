@@ -25,3 +25,4 @@ code in `scripts/sprites/` and written by `scripts/build-sprites.mjs`. They use 
 | `sea.glb`   | Dolphins, whales, turtles and flying fish                                 |
 | `birds.glb` | Gulls, a skua, a tern, a gannet, a pelican, albatrosses and a frigatebird |
 | `crew.glb`  | Ships' crews: outfits, faces, hair, beards, hats and what they carry      |
+| `reef.glb`  | Reef fish, shoaling fish, tuna, barracuda, sharks, rays and jellyfish     |

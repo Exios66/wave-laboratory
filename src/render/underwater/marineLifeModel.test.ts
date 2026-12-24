@@ -4,13 +4,16 @@ import {
   fishPose,
   makeFishPose,
   marineInstanceCap,
+  marineLook,
   marineMinDepth,
   MARINE_BUDGET,
+  MARINE_LOOKS,
   MARINE_RANGE,
   MARINE_SPECIES,
   marineSchoolsInCell,
   planMarineLife,
   reefSchoolForSite,
+  type MarineSpecies,
   type ReefSite,
 } from './marineLifeModel';
 import { seabedDepthAt, underwaterFeaturesNear } from './scenery';
@@ -34,15 +37,34 @@ describe('marine life model', () => {
     );
   });
 
+  it('keeps shoals to one kind and mixes the reef', () => {
+    const kinds = (species: MarineSpecies, seed: number): Set<number> =>
+      new Set(Array.from({ length: 24 }, (_, i) => marineLook({ species, seed }, i)));
+    const met = new Set<number>();
+    for (let seed = 1; seed < 60; seed++) {
+      expect(kinds('baitfish', seed).size).toBe(1);
+      expect(kinds('tuna', seed).size).toBe(1);
+      for (const k of kinds('reef', seed)) {
+        expect(MARINE_LOOKS.reef[k]).toBeDefined();
+        met.add(k);
+      }
+    }
+    expect(met.size).toBe(MARINE_LOOKS.reef.length);
+  });
+
   it('keeps the draw-call and instance budgets per tier', () => {
     expect(marineInstanceCap('full')).toBeLessThanOrEqual(600);
     expect(marineInstanceCap('mid')).toBeLessThanOrEqual(250);
-    expect(MARINE_BUDGET.full.drawCalls).toBeLessThanOrEqual(6);
-    expect(MARINE_BUDGET.mid.drawCalls).toBeLessThanOrEqual(3);
-    expect(MARINE_BUDGET.lite.drawCalls).toBeLessThanOrEqual(1);
+    // One draw call per kind of fish (they share one atlas and, within a species, one material).
+    expect(MARINE_BUDGET.full.drawCalls).toBeLessThanOrEqual(16);
+    expect(MARINE_BUDGET.mid.drawCalls).toBeLessThanOrEqual(10);
+    expect(MARINE_BUDGET.lite.drawCalls).toBeLessThanOrEqual(2);
     for (const tier of TIERS) {
       const budget = MARINE_BUDGET[tier];
-      expect(Object.keys(budget.caps).length).toBeLessThanOrEqual(budget.drawCalls);
+      const kinds = (Object.keys(budget.caps) as MarineSpecies[]).map(
+        (sp) => MARINE_LOOKS[sp].length,
+      );
+      expect(kinds.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(budget.drawCalls);
       for (let n = 0; n < 40; n++) {
         const x = n * 377 - 4000;
         const y = n * -211 + 900;

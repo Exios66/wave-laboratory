@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import birdsFile from '../../../public/models/birds.glb?raw';
 import crewFile from '../../../public/models/crew.glb?raw';
+import reefFile from '../../../public/models/reef.glb?raw';
 import seaFile from '../../../public/models/sea.glb?raw';
 import { crewLook } from './crewLooks';
 import { LOOKS } from './wildlife';
 import { birdLook, createBirdSlots } from './birds';
 import { CAPTAIN_VARIANTS, OUTFITS, SAILOR_VARIANTS } from './sailors';
+import { MARINE_LOOKS } from '../underwater/marineLifeModel';
 import { modelsOf, packFromScene, SpriteLibrary } from './sprites';
 
 /** The names in a committed pack: a .glb opens with a JSON chunk that lists its meshes. */
@@ -83,6 +85,8 @@ describe('sprite packs', () => {
   it('holds every animal and bird', () => {
     const sea = namesIn(seaFile);
     for (const names of Object.values(LOOKS)) for (const n of names) expect(sea).toContain(n);
+    const reef = namesIn(reefFile);
+    for (const l of Object.values(MARINE_LOOKS).flat()) expect(reef).toContain(l.model);
     const birds = namesIn(birdsFile);
     for (const slot of createBirdSlots(20260)) expect(birds).toContain(birdLook(slot).model);
   });

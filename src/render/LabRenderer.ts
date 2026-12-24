@@ -775,6 +775,7 @@ export class LabRenderer implements LabRendererApi {
     this.wildlife.setSprites(this.sprites);
     this.birds.setSprites(this.sprites);
     this.sailors.setSprites(this.sprites);
+    this.marineLife.setSprites(this.sprites);
     if (!this.lightTier) {
       this.models = new ModelLibrary(`${import.meta.env.BASE_URL}models/`);
       this.islands.setModels(this.models);

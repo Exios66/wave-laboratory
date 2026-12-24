@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import type { SpriteLibrary, SpritePack } from '../scenery/sprites';
 import type { SceneryFrame } from '../scenery/types';
 import { MarineLifeLayer } from './marineLife';
 import { createUwUniforms } from './uwMaterials';
@@ -8,6 +9,7 @@ import {
   makeFishPose,
   marineInstanceCap,
   MARINE_BUDGET,
+  MARINE_LOOKS,
   MARINE_RANGE,
   planMarineLife,
 } from './marineLifeModel';
@@ -158,6 +160,50 @@ describe('MarineLifeLayer', () => {
       }
       layer.dispose();
     }
+  });
+});
+
+describe('fish from the sprite pack', () => {
+  const pack: SpritePack = {
+    models: new Map(
+      Object.values(MARINE_LOOKS)
+        .flat()
+        .map((l) => [l.model, new THREE.BoxGeometry()]),
+    ),
+    map: new THREE.Texture(),
+    normalMap: null,
+  };
+  const library = (ready: () => boolean) =>
+    ({ get: () => (ready() ? pack : null) }) as unknown as SpriteLibrary;
+
+  it('replaces the simple shapes when the pack arrives, with the same fish in the same places', () => {
+    let ready = false;
+    const layer = new MarineLifeLayer();
+    layer.setSprites(library(() => ready));
+    const f = frame();
+    f.camera.position.set(-4, -8, 150);
+    layer.update(f);
+    const places = () => {
+      const m = new THREE.Matrix4();
+      const out: string[] = [];
+      for (const o of layer.object.children as THREE.InstancedMesh[])
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, m);
+          out.push([12, 13, 14].map((k) => m.elements[k]!.toFixed(3)).join());
+        }
+      return out.sort();
+    };
+    const before = places();
+    expect(before.length).toBeGreaterThan(20);
+    expect(layer.object.getObjectByName('marine-reef')).toBeDefined();
+    ready = true;
+    layer.update(f);
+    expect(layer.object.getObjectByName('marine-reef')).toBeUndefined();
+    expect(layer.object.getObjectByName('marine-reef-clown')).toBeDefined();
+    expect(places()).toEqual(before);
+    expect(layer.activeDrawCalls).toBeLessThanOrEqual(MARINE_BUDGET.full.drawCalls);
+    layer.dispose();
+    expect(layer.object.children).toHaveLength(0);
   });
 });
 

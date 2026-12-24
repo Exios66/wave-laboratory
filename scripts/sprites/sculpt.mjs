@@ -210,12 +210,13 @@ export function tube(path, radius, squash = 1) {
 /**
  * A fin, flipper or wing: spans from root (u = 0) to tip (u = 1). Leading and trailing edges are
  * curves of 3D points; the section between them is a thin aerofoil. `normal` is roughly the
- * thickness direction. `camber(u, c)` lifts the surface along it.
+ * thickness direction; `thick` is a number, keys along the span or a function. `camber(u, c)` lifts the surface along it.
  */
 export function fin(lead, trail, thick, normal, camber = () => 0) {
   const L = curve(lead);
   const T = curve(trail);
-  const th = typeof thick === 'function' ? thick : curve(thick);
+  const th =
+    typeof thick === 'function' ? thick : Array.isArray(thick) ? curve(thick) : () => thick;
   const n = norm(normal);
   return (u, v) => {
     const a = L(u);
