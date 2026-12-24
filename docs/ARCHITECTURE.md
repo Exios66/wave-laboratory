@@ -53,6 +53,24 @@
   picks the frame-rate cap through `capForPreference` in `ui/framePacing.ts`; see Frame pacing
   below. Skipped refreshes do no work, and the next drawn frame advances the simulation by the
   whole gap.
+- **Cross-section.** The renderer sends the slice it wants with its camera probe, and the worker
+  samples `OceanField.column` along it (`sim/section.ts`), so the cut shows what the ships feel for
+  every kind of wave. `render/section/` draws it; the ocean shader drops the water in front of the
+  cut under a `SECTION` define.
+- **Basin.** `ocean/basin/` solves the water in the worker and hands its surface to the frame.
+  `OceanField` answers from it inside the walls, so ships, gauges and the cross-section need no code
+  of their own. `render/basin/BasinView.ts` draws the bed, walls and water, and the open sea is cut
+  away there (`BASIN` define). Programs without the two defines are unchanged, pinned by hash in
+  `heroWater.test.ts`.
+- **Scripts.** `script/lab.ts` is the whole API over `sim/Simulation`; the Script tab and
+  `scripts/lab.mjs` both run it. In the app the script becomes a module in a `blob:` worker
+  (`script/wrap.ts`), which inherits the page's content security policy: no `eval`, no foreign
+  requests or imports, and a worker has no access to the page or its storage. Stop terminates it. The
+  policy was not loosened for this. Scripts are kept in the browser and never go into share links.
+- **Split screen.** `ui/compare.ts` starts a second `LabRuntime` with its own worker and renderer, on
+  a version of the open experiment from `ui/variants.ts`. It has no clock: it always asks its worker
+  to go to the lab's time, and the lab waits when it is more than 0.25 s ahead. The camera moved last
+  moves the other. The code loads on first use.
 - **Post chain.** `render/post/PostStack.ts` draws the scene into a half-float target (with a
   depth texture for later passes), then runs bloom (threshold 1.2, so only the sun disc, the sharp
   sun glint and lightning glow), an optional vignette and film grain pass, and a final output pass

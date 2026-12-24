@@ -2222,7 +2222,7 @@ void main() {
   soft *= 0.35 + 1.1 * art.a;
   #else
   vec4 art = spraySprite(q, vRnd, 0.0);
-  soft = mix(soft, art.a * smoothstep(1.0, 0.8, r), 0.8);
+  soft = mix(soft, art.a * (1.0 - smoothstep(0.8, 1.0, r)), 0.8);
   #endif
 #endif
   // Soft particles: fade out over the last 0.8 m in front of whatever the prepass drew (hulls,

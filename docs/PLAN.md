@@ -2,7 +2,7 @@
 
 **A real-time, scientifically grounded 3D ocean-wave sandbox for setting up wave experiments and dropping ships into them.**
 
-Status: v0.1 in the repository · Last updated: 2026-10-02
+Status: v0.1 in the repository · Last updated: 2026-12-24
 
 ---
 
@@ -38,7 +38,14 @@ commits the static build into `docs/` on `main`. There is no GitHub Actions work
 | Peregrine breather (NLS rogue wave) in deep water                                                                        | ✅                     |
 | Response (RAO) sweep of one ship in regular waves                                                                        | ✅                     |
 | Velocity arrows on the orbital-velocity overlay                                                                          | ✅                     |
-| Second-order bound waves, event scheduler, grid (SWE/Boussinesq) solvers, scripting API                                  | ⏳ Later phases        |
+| Cross-section view: a vertical cut coloured by pressure or water speed, with drifting particles                          | ✅                     |
+| Second-order bound waves of irregular seas, V3b validated                                                                | ✅                     |
+| Event schedule: wind, wave heights, weather, ship orders and rogue waves by time                                         | ✅                     |
+| Walled basin solved on a grid: shallow water and Boussinesq, V5 and V6 validated (V7 needs the published data)           | ✅                     |
+| Scripting API: Script tab and `pnpm lab` for batch runs                                                                  | ✅                     |
+| Split screen: another version of the scene on the same clock and camera                                                  | ✅                     |
+| Sculpted sprite packs: crews, sea life, corals, wrecks, palms and passing ships                                          | ✅                     |
+| Wavemaker (V8), bathymetry import, two-way basin coupling, benchmark hulls (KCS, DTMB), strip theory, rewind             | ⏳ Later phases        |
 
 **Deviation from §2:** the renderer uses **WebGL 2 through Three.js**, not raw WebGPU. Every
 current desktop and mobile browser supports WebGL 2. Playwright runs it under SwiftShader, and
@@ -337,7 +344,7 @@ These are for problems where linear superposition breaks down: shoaling, refract
 ### 6.4 Scientific visualization modes (toggle overlays)
 
 - Color the surface by: η, slope, steepness, Jacobian, orbital velocity, dynamic pressure, energy density, or breaking flag.
-  Shipped: all of these as surface overlays (see ARCHITECTURE, Scientific overlays). Velocity arrows are shipped on the velocity overlay. Not done: other vector glyphs, cross-section plane, hull heatmap, split screen, time-averaged energy density.
+  Shipped: all of these as surface overlays (see ARCHITECTURE, Scientific overlays). Velocity arrows are shipped on the velocity overlay. The cross-section plane (`sim/section.ts`, `render/section/`) and the split screen (`ui/compare.ts`) are shipped too. Not done: other vector glyphs, hull heatmap, time-averaged energy density.
 - Vector glyphs (surface velocity, current), wave rays/crests, group envelopes.
 - Underwater cross-section plane showing orbital motion and the pressure field.
 - Hull pressure heatmap, wetted-area outline, force/moment arrows, CoG/CoB/metacenter markers, GZ curve overlay.
@@ -423,6 +430,8 @@ Orbit, free-fly, ship follow (chase), on-deck/bridge (with the ship's motion, op
 
 - A headless runner (Node + WebGPU via Dawn, or a CPU-only Reference mode) for parameter sweeps in CI or on a workstation.
 
+  Shipped: the Script tab and `pnpm lab file.js` run the same plain-JavaScript `lab` API (`src/script/lab.ts`) on the CPU physics. It differs from the sketch above: calls are synchronous (`await` does no harm), there is one mode, and there is no KCS hull. See PHYSICS and ARCHITECTURE for the details.
+
 ---
 
 ## 8. Scientific validation plan
@@ -438,6 +447,7 @@ yet, and there is no generated validation report.
 | V2  | Spectrum reproduction: H_s, T_p and PSD shape from virtual gauges           | Input spectrum             | H_s within 3 %; PSD within 95 % CI          |
 | V3  | Wave statistics: crest/height distributions (linear sea)                    | Rayleigh                   | KS test p > 0.05                            |
 | V4  | Stokes 5th-order profile                                                    | Fenton (1985)              | < 1 % of H                                  |
+| V3b | Second-order skewness of a long-crested random sea                          | Longuet-Higgins (1963)     | Added skewness within the test's tolerance  |
 | V5  | Dam break (SWE)                                                             | Ritter analytic solution   | L1 error convergence order ≥ 1              |
 | V6  | Solitary-wave run-up on a plane beach                                       | Synolakis (1987)           | Run-up within 5 %                           |
 | V7  | Shoal refraction/diffraction (Boussinesq)                                   | Berkhoff et al. (1982)     | Matches the transect data                   |

@@ -22,10 +22,10 @@ feature is off.
   conditions in finite depth (equal to Sharma & Dean 1981 / Dalzell 1999).
 - The choppy (Lagrangian) surface already carries part of the second order. The field adds only
   the difference between the exact kernel and what choppiness gives, so nothing counts twice.
-- Interactions inside each of the two longest cascades. The worker evaluates the field per
-  snapshot on a 64² grid and sends it with the frame; the view adds that same texture.
+- Interactions inside each of the two longest cascades. The worker sums them per snapshot on the
+  128² physics grid and adds them to the spectrum; the view receives and adds the same spectrum.
 
-## 3. Event schedule (`src/sim/events.ts`)
+## 3. Event schedule (`src/sim/schedule.ts`)
 
 - `experiment.events` (default empty): wind ramps, wave-system height ramps, a rogue wave at a time
   and place, ship orders, weather ramps. Pure function of time, so runs stay reproducible.
@@ -34,7 +34,7 @@ feature is off.
 ## 4. Shallow-water basin (`src/ocean/basin/`)
 
 - `experiment.basin` (absent by default): a walled rectangle of the world solved on a grid.
-  Tier A: nonlinear shallow water, Kurganov–Petrova 2007, wet/dry, Manning friction, SSP-RK2.
+  Tier A: nonlinear shallow water, finite volumes with hydrostatic reconstruction (Audusse et al. 2004) and HLL fluxes, wet/dry, Manning friction, SSP-RK2.
   Tier B: Madsen–Sørensen 1992 Boussinesq terms on the same grid (Tonelli & Petti 2009 hybrid),
   switched off where waves break.
 - One-way: ships and gauges inside feel the basin; it can be driven by a wavemaker or by the open
@@ -53,7 +53,7 @@ feature is off.
 
 - A second worker and renderer run a variant of the open experiment (linear waves, second order,
   light or deep loading, no coast, or a pinned copy), advanced by the same clock, with the camera
-  shared.
+  shared. As built it can also turn the ships, raise the waves and swap the basin's water model.
 
 ## Order and checks
 
