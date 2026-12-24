@@ -18,7 +18,7 @@ const CASES = [
     note: /Stokes fifth/,
   },
   { button: /Shoaling swell/, name: 'Shoaling swell · cnoidal waves', note: /Cnoidal \(KdV\)/ },
-  { button: /Solitary wave/, name: 'Solitary wave · shallow basin', note: /Solitary wave:/ },
+  { button: /Solitary wave ·/, name: 'Solitary wave · shallow basin', note: /Solitary wave:/ },
   {
     button: /Peregrine breather/,
     name: 'Peregrine breather · trawler',

@@ -320,7 +320,7 @@ const ship = lab.ships.spawn('trawler');
 for (const heading of range(0, 180, 45)) {
   lab.reset();
   ship.setHeading(heading);
-  lab.run({ seconds: 120, settle: 20 });
+  lab.run({ seconds: 60, settle: 20 });
   lab.report.add({ heading, 'roll rms': ship.stats.roll.rms });
 }
 lab.report.plot('heading', 'roll rms');
