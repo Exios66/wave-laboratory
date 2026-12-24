@@ -80,6 +80,8 @@ export function choppyCoefficient(
 }
 
 interface Component {
+  from: CascadeSpectrum;
+  cell: number;
   mx: number;
   my: number;
   omega: number;
@@ -104,7 +106,11 @@ export class SecondOrder {
   readonly ht: Float64Array;
 
   /** Mean level the choppy surface lost [m]; a sea's mean stays at the still-water level. */
-  private readonly level: number;
+  private level = 0;
+  /** Where each wave's amplitude comes from (a scheduled sea changes them). */
+  private readonly parents: { from: CascadeSpectrum; cell: number }[];
+  private readonly cascades: readonly CascadeSpectrum[];
+  private readonly choppy: (k: number) => number;
   private readonly h0: Float64Array;
   private readonly omega: Float64Array;
   /** Per pair (i ≤ j, row by row): grid cell of the sum and difference wave (−1: none) … */
@@ -148,20 +154,11 @@ export class SecondOrder {
     const n = cascades[base]!.n;
     const dk = (2 * Math.PI) / cascades[base]!.spec.size;
     this.base = base;
+    this.cascades = cascades;
+    this.choppy = (k) => choppyCoefficient(k, 0, k, 0, depth, choppiness);
     this.n = n;
     let total = 0;
-    let level = 0;
-    for (const c of cascades) {
-      for (let q = 0; q < c.omega.length; q++) {
-        const e = c.h0[2 * q]! ** 2 + c.h0[2 * q + 1]! ** 2;
-        if (e === 0) continue;
-        total += e;
-        const k = Math.hypot(signedIndex(q % c.n, c.n), signedIndex(Math.floor(q / c.n), c.n));
-        const kr = (k * 2 * Math.PI) / c.spec.size;
-        level += 2 * e * choppyCoefficient(kr, 0, kr, 0, depth, choppiness);
-      }
-    }
-    this.level = level;
+    for (const c of cascades) for (const v of c.h0) total += v * v;
     const list = componentsOn(cascades, base)
       .sort((a, b) => b.e - a.e || a.my - b.my || a.mx - b.mx)
       .slice(0, MAX_COMPONENTS);
@@ -169,7 +166,9 @@ export class SecondOrder {
     let kept = 0;
     for (const q of list) kept += q.e;
     this.share = total > 0 ? kept / total : 0;
-    this.h0 = Float64Array.from(list.flatMap((q) => [q.re, q.im]));
+    this.parents = list.map(({ from, cell }) => ({ from, cell }));
+    this.h0 = new Float64Array(2 * m);
+    this.refresh();
     this.omega = Float64Array.from(list, (q) => q.omega);
     const pairs = (m * (m + 1)) / 2;
     this.cells = new Int32Array(2 * pairs);
@@ -209,6 +208,24 @@ export class SecondOrder {
 
   get components(): number {
     return this.omega.length;
+  }
+
+  /** Read the wave amplitudes again after the sea's heights changed. */
+  refresh(): void {
+    this.parents.forEach(({ from, cell }, i) => {
+      this.h0[2 * i] = from.h0[2 * cell]!;
+      this.h0[2 * i + 1] = from.h0[2 * cell + 1]!;
+    });
+    let level = 0;
+    for (const { h0, omega, n, spec } of this.cascades) {
+      for (let q = 0; q < omega.length; q++) {
+        const e = h0[2 * q]! ** 2 + h0[2 * q + 1]! ** 2;
+        if (e === 0) continue;
+        const m = Math.hypot(signedIndex(q % n, n), signedIndex(Math.floor(q / n), n));
+        level += 2 * e * this.choppy((m * 2 * Math.PI) / spec.size);
+      }
+    }
+    this.level = level;
   }
 
   /** Bring `h` and `ht` to time t. */
@@ -291,7 +308,16 @@ function componentsOn(cascades: readonly CascadeSpectrum[], base: number): Compo
       const mx = step * signedIndex(cell % cascades[c]!.n, cascades[c]!.n);
       const my = step * signedIndex(Math.floor(cell / cascades[c]!.n), cascades[c]!.n);
       if (Math.abs(mx) >= n / 2 || Math.abs(my) >= n / 2) continue;
-      out.push({ mx, my, omega: omega[cell]!, re, im, e: re * re + im * im });
+      out.push({
+        from: cascades[c]!,
+        cell,
+        mx,
+        my,
+        omega: omega[cell]!,
+        re,
+        im,
+        e: re * re + im * im,
+      });
     }
   }
   return out;

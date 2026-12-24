@@ -262,7 +262,9 @@ export class GpuOcean {
   }
 
   setData(data: GpuOceanData): void {
-    this.disposeSources();
+    // Heights that change on a schedule: the same waves, so the foam and the checks carry on.
+    const ramp = data.ramp === true && data.cascades[0]?.n === this.n && this.data !== null;
+    if (!ramp) this.disposeSources();
     this.data = data;
     this.lambda = data.choppiness;
     this.depth = data.depth;
@@ -270,6 +272,12 @@ export class GpuOcean {
     const n = data.cascades[0]?.n ?? 0;
     if (n !== this.n) this.allocate(n);
     data.cascades.slice(0, MAX_CASCADES).forEach((c, i) => {
+      const old = this.sources[i];
+      if (ramp && old) {
+        old.image.data = c.h0;
+        old.needsUpdate = true;
+        return;
+      }
       const tex = new THREE.DataTexture(c.h0, c.n, c.n, THREE.RGBAFormat, THREE.FloatType);
       tex.colorSpace = THREE.NoColorSpace;
       tex.flipY = false;
@@ -299,9 +307,10 @@ export class GpuOcean {
     this.coast.setRegularBands(data.regularBand);
     this.coast.setNonlinearBands(data.nonlinearBand);
     this.setSlopes(data);
+    this.dirty = true;
+    if (ramp) return;
     this.foam.setCount(Math.min(this.foamWanted, count));
     this.foam.reset();
-    this.dirty = true;
     this.verified = false;
     this.velocityVerified = false;
     this.lastT = Number.NaN;

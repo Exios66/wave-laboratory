@@ -79,18 +79,24 @@ function hash01(seed: number, i: number): number {
 
 export class WeatherField {
   weather: Weather;
-  /** Mean 10 m wind speed [m/s] and the unit vector it blows toward. */
-  readonly meanSpeed: number;
+  /** Mean 10 m wind speed now [m/s] (scheduled events change it: `setMeanWind`). */
+  meanSpeed: number;
+  /** Mean wind speed and the unit vector it blew toward at the start: gusts and fronts move so. */
+  readonly baseSpeed: number;
   readonly dirX: number;
   readonly dirY: number;
   readonly modes: GustMode[];
   private readonly seed: number;
+  private readonly baseFrom: number;
+  /** Turn of the mean wind since the start [rad], counter-clockwise positive. */
+  private turn = 0;
   /** Speed used for advection of gusts and squall fronts [m/s] (never zero). */
   readonly advection: number;
 
   constructor(weather: Weather, env: Pick<Environment, 'windSpeed' | 'windDirectionDeg'>) {
     this.weather = weather;
-    this.meanSpeed = env.windSpeed;
+    this.meanSpeed = this.baseSpeed = env.windSpeed;
+    this.baseFrom = env.windDirectionDeg;
     // Wind direction is a compass "from" bearing; the air moves the opposite way.
     const theta = (-90 - env.windDirectionDeg) * DEG;
     this.dirX = Math.cos(theta);
@@ -112,6 +118,15 @@ export class WeatherField {
       visibilityKm: w.visibilityKm,
       lightning: w.lightning,
     };
+  }
+
+  /**
+   * A new mean wind, now. The gust patches and squall fronts keep the pattern and the speed over
+   * the ground they started with, so nothing in the wind jumps; its strength and direction change.
+   */
+  setMeanWind(speed: number, fromDeg: number): void {
+    this.meanSpeed = speed;
+    this.turn = -(fromDeg - this.baseFrom) * DEG;
   }
 
   /** Time the k-th squall front passes the origin [s]. */
@@ -179,7 +194,8 @@ export class WeatherField {
     const turb = 1 + 0.5 * sq; // gustier inside a squall
     const along = U * mult * (1 + this.g.u * turb);
     const lateral = U * mult * this.g.v * turb;
-    const veer = -s.veerDeg * DEG * sq; // clockwise veer = negative mathematical rotation
+    // Clockwise veer = negative mathematical rotation.
+    const veer = this.turn - s.veerDeg * DEG * sq;
     const c = Math.cos(veer);
     const sn = Math.sin(veer);
     const dx = this.dirX * c - this.dirY * sn;

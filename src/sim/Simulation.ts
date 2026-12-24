@@ -12,9 +12,17 @@ import {
   type CoastWindow,
   windowCorner,
 } from '../ocean/coast/coastField';
+import { cascadeSpecs, visualGridSize } from '../ocean/cascades';
 import { createColumnSample, OceanField } from '../ocean/oceanField';
+import { SeaMix } from '../ocean/seaMix';
 import { deepestDraft } from '../render/underwater/seafloor';
-import type { Experiment, OceanQuality, VesselConfig } from '../schema/experiment';
+import type {
+  Experiment,
+  OceanQuality,
+  VesselConfig,
+  WaveSystem,
+  Weather,
+} from '../schema/experiment';
 import type {
   DamageCause,
   HullFootprint,
@@ -27,6 +35,7 @@ import { footprintContact, resolveContact, verticallyClear } from './collisions'
 import { CREST_SPOT_SLOT, crestSpots, type CrestSpot } from './crestSpots';
 import { seaDiagnostics } from './diagnostics';
 import { Recorder } from './recorder';
+import { Schedule, scheduledWaves } from './schedule';
 import { cleanSectionRequest, sampleSection, SECTION_LEVELS } from './section';
 import { WeatherField } from '../weather/weather';
 import type {
@@ -88,11 +97,24 @@ export class Simulation {
   private readonly lastPairEvent = new Map<string, number>();
   /** Times of the second-order spectra the last frames carried. */
   private boundSent: number[] = [];
+  /** Every wave system of the sea, the scheduled rogue waves included. */
+  private readonly waves: readonly WaveSystem[];
+  private schedule: Schedule;
+  /** Scheduled events begun so far, and those no frame has told of yet. */
+  private begun = 0;
+  private pendingEvents: { id: string; t: number }[] = [];
+  /** The view's sea kept apart by system, and the height factors it was last built with. */
+  private seaMix: { quality: OceanQuality; mix: SeaMix } | null = null;
+  private seaSent = '';
   private readonly sectionScratch = createColumnSample(SECTION_LEVELS);
 
   constructor(experiment: Experiment, options: SimulationOptions) {
     this.experiment = experiment;
-    this.field = new OceanField(experiment.waves, experiment.environment);
+    this.schedule = new Schedule(experiment);
+    this.waves = scheduledWaves(experiment);
+    this.field = new OceanField(this.waves, experiment.environment, {
+      gains: this.schedule.gains,
+    });
     this.weather = new WeatherField(experiment.weather, experiment.environment);
     this.clock = new FixedStepClock(experiment.timestep, 64);
     this.recorder = new Recorder(options.recordRate ?? 10);
@@ -108,6 +130,7 @@ export class Simulation {
       this.field.setCoast(coastFieldFor(coast, experiment.environment, bands, hsOpen, draft));
     }
     this.field.prepare(0);
+    this.runSchedule(0);
     this.recordIfDue();
   }
 
@@ -117,12 +140,69 @@ export class Simulation {
 
   /** Data for the GPU renderer at a given visual quality (default: the experiment's). */
   gpuData(quality: OceanQuality = this.experiment.quality): GpuOceanData {
-    return buildGpuOceanData(
-      this.experiment.waves,
-      this.experiment.environment,
-      quality,
-      this.field.coastBands,
-    );
+    const env = this.experiment.environment;
+    const gains = this.schedule.gains;
+    if (!gains) return buildGpuOceanData(this.waves, env, quality, this.field.coastBands);
+    if (this.seaMix?.quality !== quality) {
+      const { spectral, dispersion } = this.field.sea;
+      const n = visualGridSize(quality);
+      this.seaMix = { quality, mix: new SeaMix(cascadeSpecs(), n, spectral, dispersion, gains) };
+    }
+    this.seaSent = this.seaHeights();
+    return buildGpuOceanData(this.waves, env, quality, this.field.coastBands, {
+      mix: this.seaMix.mix,
+      gains,
+      t: this.clock.time,
+    });
+  }
+
+  /** The scheduled height factors now, as a key. */
+  private seaHeights(): string {
+    const gains = this.schedule.gains;
+    return gains ? gains.ids.map((id) => gains.at(id, this.clock.time)).join() : '';
+  }
+
+  /** The view's sea again when scheduled events have changed its heights since the last one. */
+  seaUpdate(quality?: OceanQuality): GpuOceanData | undefined {
+    if (!this.schedule.gains || this.seaHeights() === this.seaSent) return undefined;
+    return { ...this.gpuData(quality), ramp: true };
+  }
+
+  /** Change rain, cloud, visibility and lightning live; scheduled weather starts from these. */
+  setWeather(weather: Weather): void {
+    this.schedule = new Schedule({ ...this.experiment, weather });
+    this.weather.setAtmosphere(weather);
+    this.applyConditions(this.clock.time);
+  }
+
+  /** Bring the wind and the weather to time t and carry out the orders that are due. */
+  private runSchedule(t: number): void {
+    const { events } = this.schedule;
+    if (events.length === 0) return;
+    this.applyConditions(t);
+    for (; this.begun < events.length; this.begun++) {
+      const { id, time, action } = events[this.begun]!;
+      if (time > t + 1e-9) break;
+      this.pendingEvents.push({ id, t: time });
+      if (action.kind !== 'order') continue;
+      const { headingDeg, speedKn, anchor } = action;
+      const steer = headingDeg !== undefined || speedKn !== undefined;
+      this.command(action.vesselId, {
+        ...(headingDeg !== undefined ? { headingDeg } : {}),
+        ...(speedKn !== undefined ? { speedKn } : {}),
+        ...(steer ? { autopilot: true } : {}),
+        ...(anchor ? { anchor } : {}),
+      });
+    }
+  }
+
+  private applyConditions(t: number): void {
+    const s = this.schedule;
+    if (s.movesWind) {
+      const w = s.windAt(t);
+      this.weather.setMeanWind(w.windSpeed, w.windDirectionDeg);
+    }
+    if (s.movesWeather) this.weather.setAtmosphere(s.atmosphereAt(t));
   }
 
   /** Tile the last coast window was centred on; `null` before the first. */
@@ -171,9 +251,10 @@ export class Simulation {
   diagnostics(): SeaDiagnostics {
     return seaDiagnostics(
       this.field.sea,
-      4 * Math.sqrt(this.field.representedVariance),
+      this.field.hsAt(0),
       { x: this.field.currentX, y: this.field.currentY },
       this.field.env.secondOrder ? this.field.secondOrder : undefined,
+      (t) => this.field.hsAt(t),
     );
   }
 
@@ -181,6 +262,7 @@ export class Simulation {
   stepOnce(): void {
     const dt = this.clock.dt;
     const t = this.clock.time;
+    this.runSchedule(t);
     this.field.prepare(t + dt);
     for (const v of this.vessels) v.step(dt, t);
     this.collide(t + dt);
@@ -249,6 +331,15 @@ export class Simulation {
     if (bound.length > 0) {
       this.boundSent = this.field.boundSnapshots().map((b) => b.t);
       frame.bound = bound;
+    }
+    if (this.schedule.gains) frame.hs = this.field.hsAt(this.clock.time);
+    if (this.pendingEvents.length > 0) {
+      frame.events = this.pendingEvents;
+      this.pendingEvents = [];
+    }
+    if (this.schedule.movesWind || this.schedule.movesWeather) {
+      const t = this.clock.time;
+      frame.conditions = { ...this.schedule.windAt(t), ...this.schedule.atmosphereAt(t) };
     }
     const section = cleanSectionRequest(cameraProbe?.section);
     if (section) {

@@ -7,6 +7,7 @@ import {
   EnvironmentSchema,
   ExperimentSchema,
   SCHEMA_VERSION,
+  type EventAction,
   type Weather,
   type Environment,
   type Experiment,
@@ -65,6 +66,7 @@ function experiment(
   vessels: VesselConfig[],
   probes: ProbeConfig[],
   weather?: Weather,
+  events: Experiment['events'] = [],
 ): Experiment {
   return ExperimentSchema.parse({
     schemaVersion: SCHEMA_VERSION,
@@ -75,6 +77,7 @@ function experiment(
     waves,
     vessels,
     probes,
+    events,
     timestep: 1 / 120,
     quality: 'high',
   });
@@ -86,6 +89,13 @@ function weatherOf(id: string, o: Partial<Weather> = {}): Weather {
   if (!p) throw new Error(`Unknown weather preset ${id}`);
   return { ...structuredClone(p.weather), ...o };
 }
+
+const event = (
+  id: string,
+  name: string,
+  time: number,
+  action: EventAction,
+): Experiment['events'][number] => ({ id, name, enabled: true, time, action });
 
 const weatherSea = (
   id: string,
@@ -717,6 +727,81 @@ export const PRESETS: readonly Preset[] = [
       [
         gauge(-300, 0, 'gauge-out', 'Outside the reef'),
         gauge(-200, 0, 'gauge-in', 'Inside the lagoon'),
+      ],
+    ),
+  },
+  {
+    id: 'storm-builds',
+    title: 'A storm builds',
+    summary:
+      'Two minutes from a moderate sea to a gale, on a schedule: the wind rises and backs, the sea grows, rain closes in, the trawler turns to face it and a rogue wave finds her.',
+    experiment: experiment(
+      'A storm builds',
+      'Everything here is on the schedule in the scene panel. The wind goes from a breeze to a ' +
+        'gale while the wind sea grows to its full height; the trawler is ordered head to sea; ' +
+        'and a focused group meets near her at 150 s. Move the times and run it again.',
+      env({ windSpeed: 7, windDirectionDeg: 300 }),
+      [
+        {
+          id: 'storm-sea',
+          name: 'Storm sea',
+          kind: 'spectrum',
+          enabled: true,
+          spectrum: 'jonswap',
+          hs: 5,
+          tp: 10,
+          gamma: 3.3,
+          directionDeg: 270,
+          depthLimited: false,
+          swell: false,
+          spreading: spreading(10),
+          seed: 150,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 0, speedKn: 6 })],
+      [gauge(60, 0)],
+      weatherOf('breeze'),
+      [
+        event('sea-start', 'Moderate sea', 0, {
+          kind: 'waves',
+          waveId: 'storm-sea',
+          gain: 0.25,
+          duration: 0,
+        }),
+        event('wind-rises', 'The wind rises', 15, {
+          kind: 'wind',
+          windSpeed: 21,
+          windDirectionDeg: 270,
+          duration: 90,
+        }),
+        event('sea-grows', 'The sea grows', 20, {
+          kind: 'waves',
+          waveId: 'storm-sea',
+          gain: 1,
+          duration: 100,
+        }),
+        event('rain', 'Rain closes in', 40, {
+          kind: 'weather',
+          rainMmH: 18,
+          cloudCover: 1,
+          visibilityKm: 5,
+          lightning: true,
+          duration: 60,
+        }),
+        event('head-to-sea', 'Trawler: head to sea', 60, {
+          kind: 'order',
+          vesselId: 'trawler-1',
+          headingDeg: 270,
+          speedKn: 5,
+        }),
+        event('rogue', 'Rogue wave', 150, {
+          kind: 'rogue',
+          crestHeight: 9,
+          tp: 12,
+          directionDeg: 270,
+          x: -100,
+          y: 80,
+        }),
       ],
     ),
   },

@@ -1,9 +1,24 @@
 import { useMemo, type ReactNode } from 'react';
 import { beaufortFromWind } from '../../core/units';
 import { seaMismatch, weatherFollowingSea } from '../../ocean/seaAgreement';
-import type { VesselType, WaveSystem, Weather } from '../../schema/experiment';
+import {
+  MAX_EVENTS,
+  type EventAction,
+  type Experiment,
+  type ScheduledEvent,
+  type VesselType,
+  type WaveSystem,
+  type Weather,
+} from '../../schema/experiment';
 import { coastLabel } from '../coast';
-import { newProbe, newVessel, newWaveSystem, VESSEL_TYPE_LABELS } from '../factories';
+import {
+  EVENT_LABELS,
+  newEvent,
+  newProbe,
+  newVessel,
+  newWaveSystem,
+  VESSEL_TYPE_LABELS,
+} from '../factories';
 import { healthPercent, healthTone } from '../health';
 import { seaNotice } from '../seaNotice';
 import { useLab, type Selection } from '../store';
@@ -40,6 +55,24 @@ function waveMeta(w: WaveSystem): string {
       return `Crest ${w.crestHeight.toFixed(1)} m at ${w.focusTime.toFixed(0)} s`;
     case 'breather':
       return `H ${w.height.toFixed(1)} m · peaks at ${w.focusTime.toFixed(0)} s`;
+  }
+}
+
+/** What an event does, in a few characters. */
+function eventMeta(e: ScheduledEvent, exp: Experiment): string {
+  const a = e.action;
+  const at = `${e.time.toFixed(0)} s`;
+  switch (a.kind) {
+    case 'wind':
+      return `${at} · ${a.windSpeed.toFixed(0)} m/s`;
+    case 'waves':
+      return `${at} · ${exp.waves.some((w) => w.id === a.waveId) ? `×${a.gain}` : 'no waves'}`;
+    case 'rogue':
+      return `${at} · ${a.crestHeight.toFixed(0)} m`;
+    case 'order':
+      return exp.vessels.some((v) => v.id === a.vesselId) ? at : `${at} · no ship`;
+    case 'weather':
+      return at;
   }
 }
 
@@ -165,7 +198,19 @@ export function ScenePanel() {
     });
     if (added) lab().select({ kind: 'wave', id: w.id });
   };
-  const remove = (kind: 'waves' | 'vessels' | 'probes', id: string, label: string) => {
+  const addEvent = (kind: EventAction['kind']) => {
+    const e = newEvent(kind, exp);
+    if (!e) {
+      lab().notify('warning', kind === 'order' ? 'Add a vessel first.' : 'Add waves first.');
+      return;
+    }
+    const added = lab().updateExperiment((d) => {
+      d.events.push(e);
+    });
+    if (added) lab().select({ kind: 'event', id: e.id });
+  };
+  const events = useMemo(() => [...exp.events].sort((a, b) => a.time - b.time), [exp.events]);
+  const remove = (kind: 'waves' | 'vessels' | 'probes' | 'events', id: string, label: string) => {
     const removed = lab().updateExperiment((d) => {
       const list = d[kind] as { id: string }[];
       const i = list.findIndex((x) => x.id === id);
@@ -334,6 +379,45 @@ export function ScenePanel() {
                   current={isSelected(selection, 'probe', p.id)}
                   onSelect={() => lab().select({ kind: 'probe', id: p.id })}
                   onRemove={() => remove('probes', p.id, p.name)}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="tree-section" aria-labelledby="events-h">
+          <div className="tree-section__head">
+            <h3 id="events-h">Schedule</h3>
+            {exp.events.length < MAX_EVENTS && (
+              <Menu
+                ariaLabel="Add event"
+                className="btn btn--ghost"
+                label={
+                  <>
+                    <Icon name="plus" size={16} /> Add
+                  </>
+                }
+                items={(Object.keys(EVENT_LABELS) as EventAction['kind'][]).map((k) => ({
+                  label: EVENT_LABELS[k],
+                  onSelect: () => addEvent(k),
+                }))}
+              />
+            )}
+          </div>
+          {events.length === 0 ? (
+            <p className="empty">Nothing planned. Add an event to change things during the run.</p>
+          ) : (
+            <ul className="tree">
+              {events.map((e) => (
+                <TreeItem
+                  key={e.id}
+                  icon="clock"
+                  label={e.name}
+                  meta={eventMeta(e, exp)}
+                  disabled={!e.enabled}
+                  current={isSelected(selection, 'event', e.id)}
+                  onSelect={() => lab().select({ kind: 'event', id: e.id })}
+                  onRemove={() => remove('events', e.id, e.name)}
                 />
               ))}
             </ul>

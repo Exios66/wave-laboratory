@@ -36,10 +36,12 @@ import {
   type NonlinearKinematics,
   type NonlinearSurface,
 } from './nonlinearEval';
+import { SeaMix, type SeaGains } from './seaMix';
 import { currentVelocity } from './current';
 import {
   equivalentWave,
   resolveSea,
+  systemOf,
   type ResolvedNonlinearWave,
   type ResolvedRegularWave,
   type ResolvedSea,
@@ -144,6 +146,8 @@ export interface OceanFieldOptions {
   cascadeSizes?: readonly number[];
   /** Physics grid resolution (tests may lower it). */
   physicsGrid?: number;
+  /** Height factors over time of the wave systems that scheduled events change. */
+  gains?: SeaGains | null;
 }
 
 export class OceanField {
@@ -171,6 +175,12 @@ export class OceanField {
   private nlBand: Int32Array;
   /** Coast factors at the last label point, per band; all 1 on the open sea. */
   private readonly fac = new Float64Array(4).fill(1);
+  /** The wave systems of the cascades, kept apart while events change their heights. */
+  private readonly mix: SeaMix | null;
+  private readonly gains: SeaGains | null;
+  /** Height factor of each analytic wave at `gainT`; all 1 without events. */
+  private readonly regGain: Float64Array;
+  private gainT = Number.NaN;
   /** Second-order bound waves of the spectral sea, when the environment asks for them. */
   readonly secondOrder: SecondOrder | null;
 
@@ -188,9 +198,17 @@ export class OceanField {
     const specs = cascadeSpecs(opts.cascadeSizes ?? CASCADE_SIZES).filter((s) => s.physics);
     // Cascades without energy (e.g. only regular waves, or calm water) are skipped entirely so
     // they cost no FFTs.
-    this.cascades = specs
-      .map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
-      .filter((c) => c.variance > 0);
+    // A scheduled sea starts at its greatest heights: the coast and the second order are set up
+    // for those, and the first snapshot brings it to its time.
+    this.mix = opts.gains
+      ? new SeaMix(specs, this.n, this.sea.spectral, this.sea.dispersion, opts.gains)
+      : null;
+    this.gains = opts.gains ?? null;
+    this.regGain = Float64Array.from(this.sea.regular, (r) => this.gains?.peak(systemOf(r)) ?? 1);
+    this.cascades = (
+      this.mix?.cascades ??
+      specs.map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
+    ).filter((c) => c.variance > 0);
     this.secondOrder = env.secondOrder
       ? SecondOrder.of(this.cascades, env.gravity, env.depth, env.choppiness)
       : null;
@@ -256,6 +274,10 @@ export class OceanField {
     ];
     if (!(variance > 0) && steady.length === 0)
       steady = [...this.sea.regular, ...nonlinear.map(equivalentWave)];
+    steady = steady.map((r) => {
+      const g = this.regGain[this.sea.regular.indexOf(r)] ?? 1;
+      return g === 1 ? r : { ...r, amplitude: g * r.amplitude };
+    });
     for (const r of steady) variance += (r.amplitude * r.amplitude) / 2;
     return {
       bands: coastBands(cascades, steady, this.env.depth, this.g),
@@ -300,6 +322,7 @@ export class OceanField {
   }
 
   private computeSnapshot(t: number, reuse: Snapshot | null): Snapshot {
+    if (this.mix?.setTime(t)) this.secondOrder?.refresh();
     this.secondOrder?.evaluate(t);
     const cascades = this.cascades.map((c, i) => this.evaluateCascade(c, t, reuse?.cascades[i]));
     let bound: Float32Array | null = null;
@@ -441,6 +464,10 @@ export class OceanField {
   // ---------------------------------------------------------------- sampling
 
   private interpWeight(t: number): number {
+    if (this.gains && t !== this.gainT) {
+      this.gainT = t;
+      this.sea.regular.forEach((r, i) => (this.regGain[i] = this.gains!.at(systemOf(r), t)));
+    }
     if (!this.snapA || !this.snapB) this.prepare(t);
     const a = this.snapA!;
     const b = this.snapB!;
@@ -470,7 +497,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const amp = r.amplitude * fac[this.regBand[i]!]!;
+      const amp = r.amplitude * fac[this.regBand[i]!]! * this.regGain[i]!;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const s = -lambda * amp * r.cothKh * Math.sin(theta);
       dx += s * r.dirX;
@@ -539,7 +566,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
@@ -617,7 +644,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
@@ -704,7 +731,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const cs = Math.cos(theta);
@@ -745,10 +772,22 @@ export class OceanField {
 
   /** Total expected H_s represented by the physics cascades + regular components. */
   get representedVariance(): number {
+    return this.varianceAt(this.snapA?.t ?? 0);
+  }
+
+  /** Significant wave height of everything represented at time t [m] (events change it). */
+  hsAt(t: number): number {
+    return 4 * Math.sqrt(this.varianceAt(t));
+  }
+
+  private varianceAt(t: number): number {
     let v = 0;
-    for (const c of this.cascades) v += c.variance;
+    if (this.mix) v = this.mix.varianceAt(t);
+    else for (const c of this.cascades) v += c.variance;
     // Focused-group energy is transient (one passing crest), not part of the stationary H_s.
-    for (const r of this.sea.regular) if (!r.group) v += (r.amplitude * r.amplitude) / 2;
+    for (const r of this.sea.regular) {
+      if (!r.group) v += (r.amplitude * (this.gains?.at(systemOf(r), t) ?? 1)) ** 2 / 2;
+    }
     // A solitary hump carries no stationary variance; periodic waves do.
     for (const w of this.sea.nonlinear) {
       for (const a of w.harmonics) v += (a * a) / 2;

@@ -32,7 +32,7 @@ import {
   type ProbeConfig,
   type Weather,
 } from '../schema/experiment';
-import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
+import type { CameraProbe, CameraSurface, Conditions, SimFrame } from '../sim/types';
 import type { CrestSpot } from '../sim/crestSpots';
 import type { VesselDefinition, VesselTelemetry, VisualMaterial } from '../vessel/api';
 import {
@@ -561,6 +561,10 @@ export class LabRenderer implements LabRendererApi {
   private readonly seenCollisions = new Set<string>();
   private weather: Weather = DEFAULT_WEATHER;
   private env: Environment | null = null;
+  /** The experiment's own weather and environment, before what scheduled events make of them. */
+  private baseWeather: Weather = DEFAULT_WEATHER;
+  private baseEnv: Environment | null = null;
+  private conditions: Conditions | null = null;
   private weatherField: WeatherField | null = null;
   private readonly windSample: WindSample = { u: 0, v: 0, speed: 0, squall: 0 };
   private readonly windThree = new THREE.Vector3();
@@ -1017,15 +1021,17 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setEnvironment(env: Environment): void {
+    this.baseEnv = env;
     this.env = env;
     this.islands.setEnabled(this.islandsShown);
     this.applyOverlay();
-    this.weatherField = new WeatherField(this.weather, env);
+    this.weatherField = new WeatherField(this.baseWeather, env);
     this.uploadGusts();
     this.ocean.setWaveParams(env.choppiness, env.depth);
     const current = currentVelocity(env);
     this.ocean.setCurrent(current.x, current.y);
-    (this.ocean.uniforms.uWind!.value as number) = env.windSpeed;
+    this.applyConditions();
+    this.ocean.uniforms.uWind!.value = this.env?.windSpeed ?? env.windSpeed;
     const optics = waterOptics(env.waterType);
     (this.ocean.uniforms.uScatter!.value as THREE.Vector3).fromArray(optics.scatter);
     (this.ocean.uniforms.uAtten!.value as THREE.Vector3).fromArray(optics.attenuation);
@@ -1091,12 +1097,36 @@ export class LabRenderer implements LabRendererApi {
   }
 
   setWeather(weather: Weather): void {
+    this.baseWeather = weather;
     this.weather = weather;
-    if (this.env) {
-      this.weatherField = new WeatherField(weather, this.env);
+    if (this.baseEnv) {
+      this.weatherField = new WeatherField(weather, this.baseEnv);
       this.uploadGusts();
     }
+    this.applyConditions();
     this.frameFleet();
+  }
+
+  /** The wind and weather that scheduled events have brought about (null: the experiment's own). */
+  private setConditions(c: Conditions | null): void {
+    if (!c && !this.conditions) return;
+    this.conditions = c;
+    if (!c) {
+      if (this.baseEnv) this.env = this.baseEnv;
+      if (this.baseEnv) this.weatherField = new WeatherField(this.baseWeather, this.baseEnv);
+      this.weather = this.baseWeather;
+    }
+    this.applyConditions();
+  }
+
+  private applyConditions(): void {
+    const c = this.conditions;
+    if (!c || !this.baseEnv) return;
+    const { windSpeed, windDirectionDeg } = c;
+    this.env = { ...this.baseEnv, windSpeed, windDirectionDeg };
+    this.weatherField?.setMeanWind(c.windSpeed, c.windDirectionDeg);
+    this.weatherField?.setAtmosphere(c);
+    if (this.weatherField) this.weather = this.weatherField.weather;
   }
 
   setQuality(requested: OceanQuality): void {
@@ -1295,7 +1325,7 @@ export class LabRenderer implements LabRendererApi {
     u.uSkyTime!.value = t;
     const drift = u.uCloudDrift!.value as THREE.Vector2;
     // Cloud deck coordinates are in km; it drifts at ~1.5× the surface wind.
-    const mean = wf ? wf.meanSpeed : 0;
+    const mean = wf ? wf.baseSpeed : 0;
     // The shader samples the deck at (position + drift), so features move by −drift: the
     // offset points upwind for the clouds to travel downwind with the gusts and squalls.
     drift.set(-(wf?.dirX ?? 0) * mean * 1.5 * t * 1e-3, (wf?.dirY ?? 0) * mean * 1.5 * t * 1e-3);
@@ -1792,6 +1822,7 @@ export class LabRenderer implements LabRendererApi {
     if (this.frame && frame.t > this.frame.t + 1e-6) this.prevFrame = this.frame;
     else if (!this.frame || frame.t + 1e-4 < this.frame.t) this.prevFrame = null;
     this.frame = frame;
+    this.setConditions(frame.conditions ?? null);
     this.poseAt(frame.t);
     for (const state of frame.vessels) {
       const view = this.vessels.get(state.id);

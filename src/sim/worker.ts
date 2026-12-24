@@ -3,6 +3,7 @@
  * Simulation Web Worker. Keeps the physics (ocean FFTs, vessel dynamics, instruments) off the
  * main thread so the UI and renderer stay responsive.
  */
+import type { GpuOceanData } from '../ocean/gpuData';
 import { parseExperiment, type OceanQuality } from '../schema/experiment';
 import { createSimVessel } from './vessels';
 import { Simulation } from './Simulation';
@@ -34,6 +35,26 @@ function postCoast(focus: { x: number; y: number } | undefined, budgetMs?: numbe
     { type: 'coast', window },
     window ? [window.factors.buffer as ArrayBuffer, window.aux.buffer as ArrayBuffer] : [],
   );
+}
+
+function postOcean(ocean: GpuOceanData): void {
+  post(
+    { type: 'ocean', ocean },
+    ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
+  );
+}
+
+/** Shortest time between two seas sent to the view while a scheduled change runs [ms]. */
+const SEA_INTERVAL = 250;
+let seaPosted = 0;
+
+/** Send the view the sea again while scheduled events change its heights. */
+function postSea(now = performance.now()): void {
+  if (!sim || now - seaPosted < SEA_INTERVAL) return;
+  const ocean = sim.seaUpdate(visualQuality);
+  if (!ocean) return;
+  seaPosted = now;
+  postOcean(ocean);
 }
 
 function noSimulation(): void {
@@ -75,16 +96,11 @@ function handle(msg: ToWorker): void {
     }
     case 'visual': {
       visualQuality = msg.quality;
-      if (!sim) return;
-      const ocean = sim.gpuData(visualQuality);
-      post(
-        { type: 'ocean', ocean },
-        ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
-      );
+      if (sim) postOcean(sim.gpuData(visualQuality));
       return;
     }
     case 'weather': {
-      sim?.weather.setAtmosphere(msg.weather);
+      sim?.setWeather(msg.weather);
       return;
     }
     case 'advance': {
@@ -95,6 +111,7 @@ function handle(msg: ToWorker): void {
       const frame = sim.frame(msg.cameraProbe);
       // Time beyond the cap is dropped: the run is slower than requested, so say so.
       if (dt > MAX_ADVANCE) frame.lagging = true;
+      postSea();
       post({ type: 'frame', frame });
       postCoast(msg.cameraProbe?.coast ?? msg.cameraProbe);
       return;
@@ -102,6 +119,8 @@ function handle(msg: ToWorker): void {
     case 'step': {
       if (!sim) return noSimulation();
       sim.step(Math.max(0, Math.min(msg.count, 10_000)));
+      seaPosted = 0;
+      postSea();
       post({ type: 'frame', frame: sim.frame(msg.cameraProbe) });
       postCoast(msg.cameraProbe?.coast ?? msg.cameraProbe);
       return;

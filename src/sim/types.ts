@@ -5,7 +5,8 @@ import type { GpuOceanData } from '../ocean/gpuData';
 import type { BoundSnapshot } from '../ocean/oceanField';
 import type { SampleBlock } from './recorder';
 import type { SectionRequest, SectionSlice } from './section';
-import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
+import type { Atmosphere } from './schedule';
+import type { Environment, Experiment, OceanQuality, Weather } from '../schema/experiment';
 import type { VesselCommand, VesselDefinition, VesselTelemetry } from '../vessel/api';
 
 export interface ProbeReading {
@@ -40,9 +41,18 @@ export interface SimFrame {
   crests?: CrestSpot[];
   /** Second-order bound waves round time t that no earlier frame carried (absent when off). */
   bound?: BoundSnapshot[];
+  /** H_s of the sea now [m], when scheduled events change it. */
+  hs?: number;
+  /** Scheduled events that began since the previous frame, in order. */
+  events?: { id: string; t: number }[];
+  /** The mean wind and weather now, when scheduled events change them. */
+  conditions?: Conditions;
   /** The cross-section the probe asked for (absent unless it did). */
   section?: SectionSlice;
 }
+
+/** What the schedule makes of the experiment's wind and weather at one time. */
+export type Conditions = Pick<Environment, 'windSpeed' | 'windDirectionDeg'> & Atmosphere;
 
 /** Surface height [m] and its rate of change [m/s] at the point the camera asked about. */
 export interface CameraSurface {

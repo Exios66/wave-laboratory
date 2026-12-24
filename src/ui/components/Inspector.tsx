@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { beaufortFromWind, wmoSeaState } from '../../core/units';
 import { wavelengthForPeriod, dispersionFor } from '../../ocean/systems';
 import {
@@ -19,7 +19,7 @@ import { WEATHER_PRESETS } from '../../weather/presets';
 import { detectDeviceProfile, effectiveQuality } from '../deviceProfile';
 import { getRuntime } from '../runtime';
 import { findProbe, findVessel, findWave, useLab } from '../store';
-import { VESSEL_TYPE_LABELS } from '../factories';
+import { EVENT_LABELS, VESSEL_TYPE_LABELS } from '../factories';
 import { DAMAGE_CAUSE_LABELS, healthPercent, healthTone } from '../health';
 import { thrustFactor } from '../../vessel/damage';
 import { BOTTOM_CLEARANCE, keelDepthRange, MIN_KEEL_DEPTH } from '../../vessel/depthKeeping';
@@ -30,6 +30,8 @@ import type { VesselTelemetry } from '../../vessel/api';
 import { fmt, NumberField, Readout, SelectField, Switch, TextField } from './fields';
 import { Icon } from './icons';
 import { HidePanelButton } from './Splitters';
+
+const EventInspector = lazy(() => import('./EventInspector'));
 
 export function Inspector() {
   const selection = useLab((s) => s.selection);
@@ -60,6 +62,18 @@ export function Inspector() {
     if (p) {
       title = 'Wave gauge';
       body = <ProbeInspector probe={p} />;
+    }
+  }
+
+  if (selection?.kind === 'event') {
+    const e = exp.events.find((x) => x.id === selection.id);
+    if (e) {
+      title = EVENT_LABELS[e.action.kind];
+      body = (
+        <Suspense fallback={<p className="field__hint">Loading…</p>}>
+          <EventInspector event={e} />
+        </Suspense>
+      );
     }
   }
 
@@ -99,9 +113,11 @@ export function Inspector() {
 function SeaSummary() {
   const diag = useLab((s) => s.diagnostics);
   const exp = useLab((s) => s.experiment);
-  const hs = diag?.hs ?? 0;
+  const hs = useLab((s) => s.frame?.hs ?? s.diagnostics?.hs ?? 0);
+  const wind = useLab((s) => s.frame?.conditions?.windSpeed ?? s.experiment.environment.windSpeed);
   const ss = wmoSeaState(hs);
-  const bf = beaufortFromWind(exp.environment.windSpeed);
+  const bf = beaufortFromWind(wind);
+  const names = new Map([...exp.waves, ...exp.events].map((x) => [x.id, x.name]));
   return (
     <>
       <div className="prose">
@@ -111,7 +127,7 @@ function SeaSummary() {
         items={[
           { label: 'Hs (total)', value: fmt(hs, 2, 'm'), title: 'Significant wave height 4√m₀' },
           { label: 'Sea state', value: `${ss.code} · ${ss.label}`, title: 'WMO sea state code' },
-          { label: 'Wind', value: `${fmt(exp.environment.windSpeed, 0, 'm/s')} · Bf ${bf}` },
+          { label: 'Wind', value: `${fmt(wind, 0, 'm/s')} · Bf ${bf}` },
           {
             label: 'Depth',
             value: exp.environment.depth >= 1000 ? 'Deep' : fmt(exp.environment.depth, 0, 'm'),
@@ -132,7 +148,7 @@ function SeaSummary() {
           <tbody>
             {diag.systems.map((s) => (
               <tr key={s.id}>
-                <th scope="row">{exp.waves.find((w) => w.id === s.id)?.name ?? s.id}</th>
+                <th scope="row">{names.get(s.id) ?? s.id}</th>
                 <td>{fmt(s.hs, 2, 'm')}</td>
                 <td>{fmt(s.tp, 1, 's')}</td>
                 <td>{fmt(s.wavelength, 0, 'm')}</td>

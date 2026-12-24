@@ -19,6 +19,7 @@ type IconName =
   | 'wave'
   | 'ship'
   | 'gauge'
+  | 'clock'
   | 'globe'
   | 'cloud'
   | 'download'
@@ -76,6 +77,12 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M12 3v14" />
       <circle cx="12" cy="18" r="3" />
       <path d="M9 6h6" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
     </>
   ),
   globe: (

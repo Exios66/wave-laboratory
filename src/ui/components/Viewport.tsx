@@ -131,7 +131,7 @@ export function Viewport() {
 function Hud() {
   const t = useLab((s) => s.frame?.t ?? 0);
   const lagging = useLab((s) => s.frame?.lagging ?? false);
-  const hs = useLab((s) => s.diagnostics?.hs);
+  const hs = useLab((s) => s.frame?.hs ?? s.diagnostics?.hs);
   const weather = useLab((s) => s.frame?.weather);
   const status = useLab((s) => s.status);
   const error = useLab((s) => s.error);

@@ -4,10 +4,12 @@
  */
 import type { Environment, OceanQuality, WaveSystem } from '../schema/experiment';
 import { buildCascadeSpectrum, cascadeSpecs, visualGridSize } from './cascades';
+import type { SeaGains, SeaMix } from './seaMix';
 import { type CoastBand, regularBand } from './coast/bands';
 import {
   mainWaveDirection,
   resolveSea,
+  systemOf,
   type ResolvedNonlinearWave,
   type ResolvedRegularWave,
 } from './systems';
@@ -61,6 +63,8 @@ export interface GpuCascade {
 }
 
 export interface GpuOceanData {
+  /** The same sea with other wave heights (a scheduled change under way): keep the foam. */
+  ramp?: boolean;
   cascades: GpuCascade[];
   regular: ResolvedRegularWave[];
   /** Stokes 5 / cnoidal / solitary waves drawn by the nonlinear shader path. */
@@ -113,15 +117,27 @@ export function buildGpuOceanData(
   env: Environment,
   quality: OceanQuality,
   coastBands: readonly CoastBand[] | null = null,
+  /** A scheduled sea: its spectra kept apart by system (one mix per quality), and the time. */
+  scheduled: { mix: SeaMix; gains: SeaGains; t: number } | null = null,
 ): GpuOceanData {
   const sea = resolveSea(waves, env);
+  if (scheduled) {
+    const { mix, gains, t } = scheduled;
+    mix.setTime(t);
+    sea.regular = sea.regular.map((r) => ({
+      ...r,
+      amplitude: r.amplitude * gains.at(systemOf(r), t),
+    }));
+  }
   const n = visualGridSize(quality);
   let variance = 0;
   // Energy-weighted angular frequency, for the mean period.
   let m0 = 0;
   let m1 = 0;
   const cascades = cascadeSpecs().map((spec) => {
-    const c = buildCascadeSpectrum(spec, n, sea.spectral, sea.dispersion);
+    const c = scheduled
+      ? scheduled.mix.cascades[spec.index]!
+      : buildCascadeSpectrum(spec, n, sea.spectral, sea.dispersion);
     variance += c.variance;
     const h0 = new Float32Array(4 * n * n);
     let e0 = 0;

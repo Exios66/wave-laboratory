@@ -338,6 +338,71 @@ export const ProbeSchema = z.object({
 });
 export type ProbeConfig = z.infer<typeof ProbeSchema>;
 
+/** Longest ramp of a scheduled change [s]. */
+const rampTime = () => finite().min(0).max(3600).default(60);
+
+/** What a scheduled event does (see sim/schedule.ts). */
+export const EventActionSchema = z.discriminatedUnion('kind', [
+  /** The mean wind goes to a new speed (and direction, when given) over `duration` seconds. */
+  z.object({
+    kind: z.literal('wind'),
+    windSpeed: finite().min(0).max(45),
+    /** Compass bearing the wind comes FROM [deg]; absent: it keeps its direction. */
+    windDirectionDeg: finite().min(0).max(360).optional(),
+    duration: rampTime(),
+  }),
+  /** A wave system grows or dies down to `gain` × its height in the experiment. */
+  z.object({
+    kind: z.literal('waves'),
+    waveId: objectId(),
+    gain: finite().min(0).max(3),
+    duration: rampTime(),
+  }),
+  /** A focused rogue crest at the event's time and this place. */
+  z.object({
+    kind: z.literal('rogue'),
+    /** Linear crest elevation at the focus [m], added to the sea that is there. */
+    crestHeight: finite().min(0).max(30),
+    /** Peak period of the group [s]. */
+    tp: finite().min(2).max(25),
+    /** Compass bearing the group comes FROM [deg]. */
+    directionDeg: finite().min(0).max(360),
+    x: finite().min(-5000).max(5000).default(0),
+    y: finite().min(-5000).max(5000).default(0),
+  }),
+  /** An order to a ship; what is absent stays as it is. */
+  z.object({
+    kind: z.literal('order'),
+    vesselId: objectId(),
+    headingDeg: finite().min(0).max(360).optional(),
+    speedKn: finite().min(0).max(40).optional(),
+    anchor: z.enum(['drop', 'weigh']).optional(),
+  }),
+  /** Rain, cloud and visibility go to new values; lightning switches at the start. */
+  z.object({
+    kind: z.literal('weather'),
+    rainMmH: finite().min(0).max(150),
+    cloudCover: finite().min(0).max(1),
+    visibilityKm: finite().min(0.1).max(60),
+    lightning: z.boolean().default(false),
+    duration: rampTime(),
+  }),
+]);
+export type EventAction = z.infer<typeof EventActionSchema>;
+
+export const ScheduledEventSchema = z.object({
+  id: objectId(),
+  name: z.string().min(1).max(60),
+  enabled: z.boolean().default(true),
+  /** Simulated time it starts [s]. */
+  time: finite().min(0).max(3600),
+  action: EventActionSchema,
+});
+export type ScheduledEvent = z.infer<typeof ScheduledEventSchema>;
+
+/** Events one experiment can hold. */
+export const MAX_EVENTS = 16;
+
 export const OceanQualitySchema = z.enum(['low', 'medium', 'high', 'ultra']);
 export type OceanQuality = z.infer<typeof OceanQualitySchema>;
 
@@ -353,6 +418,8 @@ export const ExperimentSchema = z.object({
   waves: z.array(WaveSystemSchema).max(MAX_WAVE_SYSTEMS),
   vessels: z.array(VesselSchema).max(8),
   probes: z.array(ProbeSchema).max(8),
+  /** Changes during the run, by simulated time (older files without them parse unchanged). */
+  events: z.array(ScheduledEventSchema).max(MAX_EVENTS).default([]),
   /** Fixed physics timestep [s]. */
   timestep: finite()
     .min(1 / 1000)
@@ -376,7 +443,8 @@ export function parseExperiment(input: unknown): ParseResult {
   if (result.success) {
     const ids = new Set<string>();
     const dupes: string[] = [];
-    for (const item of [...result.data.waves, ...result.data.vessels, ...result.data.probes]) {
+    const { waves, vessels, probes, events } = result.data;
+    for (const item of [...waves, ...vessels, ...probes, ...events]) {
       if (ids.has(item.id)) dupes.push(`Duplicate id "${item.id}"`);
       ids.add(item.id);
     }

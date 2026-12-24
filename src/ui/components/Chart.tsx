@@ -30,6 +30,8 @@ interface ChartProps {
   logY?: boolean;
   /** Redraw when this changes, for data that does not come from the telemetry. */
   revision?: number;
+  /** Moments to mark with a line across a time axis. */
+  marks?: readonly { t: number; label: string }[];
   /** Text summary for assistive tech. */
   summary: string;
 }
@@ -50,6 +52,40 @@ function plotSize(host: HTMLElement): { width: number; height: number } {
   };
 }
 
+/** Dashed lines with a name at the moments given. */
+function drawMarks(u: uPlot, marks: NonNullable<ChartProps['marks']>, colour: string): void {
+  const { min, max } = u.scales.x ?? {};
+  if (typeof min !== 'number' || typeof max !== 'number') return;
+  const { left, top, width, height } = u.bbox;
+  const px = window.devicePixelRatio || 1;
+  u.ctx.save();
+  u.ctx.strokeStyle = colour;
+  u.ctx.fillStyle = colour;
+  u.ctx.lineWidth = px;
+  u.ctx.setLineDash([4 * px, 3 * px]);
+  u.ctx.font = `${11 * px}px system-ui, sans-serif`;
+  u.ctx.textBaseline = 'top';
+  // Names that would run into each other go on lines of their own.
+  const rowEnds: number[] = [];
+  for (const { t, label } of [...marks].sort((a, b) => a.t - b.t)) {
+    if (t < min || t > max) continue;
+    const x = Math.round(u.valToPos(t, 'x', true));
+    u.ctx.beginPath();
+    u.ctx.moveTo(x, top);
+    u.ctx.lineTo(x, top + height);
+    u.ctx.stroke();
+    const w = u.ctx.measureText(label).width + 8 * px;
+    const right = x + w < left + width;
+    const start = right ? x : x - w;
+    let row = rowEnds.findIndex((end) => end <= start);
+    if (row < 0) row = rowEnds.length;
+    rowEnds[row] = start + w;
+    u.ctx.textAlign = right ? 'left' : 'right';
+    u.ctx.fillText(label, x + (right ? 4 : -4) * px, top + (2 + 13 * row) * px);
+  }
+  u.ctx.restore();
+}
+
 export default function Chart({
   title,
   series,
@@ -59,6 +95,7 @@ export default function Chart({
   logX,
   logY,
   revision,
+  marks,
   summary,
 }: ChartProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -66,6 +103,10 @@ export default function Chart({
   const getDataRef = useRef(getData);
   useEffect(() => {
     getDataRef.current = getData;
+  });
+  const marksRef = useRef(marks);
+  useEffect(() => {
+    marksRef.current = marks;
   });
   const theme = useLab((s) => s.theme);
   const seriesKey = series.map((s) => s.label).join('|');
@@ -91,6 +132,7 @@ export default function Chart({
         x: { time: false, ...(logX ? { distr: 3 } : {}) },
         y: logY ? { distr: 3 } : {},
       },
+      hooks: { draw: [(u) => drawMarks(u, marksRef.current ?? [], axis.stroke)] },
       axes: [
         { ...axis, label: xLabel, size: 34, labelSize: 14, labelGap: 0 },
         { ...axis, label: yLabel, size: 56 },

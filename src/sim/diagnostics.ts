@@ -24,6 +24,8 @@ export function seaDiagnostics(
   current: { x: number; y: number } = { x: 0, y: 0 },
   /** The second-order part when it is asked for (null: the sea has no spectral waves). */
   secondOrder?: SecondOrder | null,
+  /** The sea's Hs over time, when scheduled events change it. */
+  hsAt: (t: number) => number = () => representedHs,
 ): SeaDiagnostics {
   const out: Report = {
     hs: representedHs,
@@ -33,7 +35,7 @@ export function seaDiagnostics(
     current,
   };
   for (const s of [...sea.spectral, ...sea.longSwells]) reportSpectral(out, s);
-  for (const f of sea.focused) reportFocused(out, f);
+  for (const f of sea.focused) reportFocused(out, f, hsAt(f.focusTime));
   for (const r of sea.regular) reportRegular(out, r);
   if (sea.regular.length > MAX_REGULAR) {
     out.warnings.push(
@@ -111,7 +113,7 @@ function reportSpectral(out: Report, s: ResolvedSpectralSystem): void {
   checkCurrent(out, s.id, kp, Math.cos(s.theta0), Math.sin(s.theta0));
 }
 
-function reportFocused(out: Report, f: ResolvedFocusedGroup): void {
+function reportFocused(out: Report, f: ResolvedFocusedGroup, hs: number): void {
   out.systems.push({
     id: f.id,
     hs: f.crestHeight,
@@ -137,8 +139,8 @@ function reportFocused(out: Report, f: ResolvedFocusedGroup): void {
         `${limit.toFixed(3)}). Linear theory is approximate this close to breaking.`,
     );
   }
-  if (out.hs > 0.05) {
-    const ratio = f.crestHeight / out.hs;
+  if (hs > 0.05) {
+    const ratio = f.crestHeight / hs;
     if (ratio > 1.8) {
       out.warnings.push(
         `${f.id}: focused crest is ${ratio.toFixed(1)} Hs of the background sea. Recorded ` +

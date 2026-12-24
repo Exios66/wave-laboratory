@@ -47,6 +47,7 @@ export type Selection =
   | { kind: 'wave'; id: string }
   | { kind: 'vessel'; id: string }
   | { kind: 'probe'; id: string }
+  | { kind: 'event'; id: string }
   | null;
 
 export type SimStatus = 'loading' | 'ready' | 'error' | 'unsupported';
@@ -175,7 +176,8 @@ function dropMissingTargets(
   const out: Partial<LabState> = {};
   const sel = s.selection;
   if (sel && 'id' in sel) {
-    const list = sel.kind === 'wave' ? exp.waves : sel.kind === 'vessel' ? exp.vessels : exp.probes;
+    const lists = { wave: exp.waves, vessel: exp.vessels, probe: exp.probes, event: exp.events };
+    const list: { id: string }[] = lists[sel.kind];
     if (!list.some((x) => x.id === sel.id)) out.selection = null;
   }
   if (s.cameraTarget && !exp.vessels.some((v) => v.id === s.cameraTarget)) {

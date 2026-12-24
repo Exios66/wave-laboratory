@@ -103,6 +103,7 @@ export class LabRuntime {
         this.bound = frame.bound;
         this.renderer?.setBoundWaves(frame.bound);
       }
+      for (const e of frame.events ?? []) this.announceEvent(e.id);
       this.renderer?.setFrame(frame);
       this.renderer?.setCameraSurface(frame.cameraSurface ?? null, frame.t);
       const now = performance.now();
@@ -184,6 +185,14 @@ export class LabRuntime {
     for (const message of this.healthNotices.check(frame, names, now)) {
       s.notify('warning', message);
     }
+  }
+
+  /** Say which scheduled event has begun. */
+  private announceEvent(id: string): void {
+    const s = useLab.getState();
+    const event = s.experiment.events.find((e) => e.id === id);
+    // What holds from the start is the scene, not news.
+    if (event && event.time > 0) s.notify('info', event.name);
   }
 
   /** Resolve the display preferences against this device and quality, and hand them over. */

@@ -239,6 +239,7 @@ function GaugeCharts() {
     [probes],
   );
   useTelemetryRevision();
+  const marks = useEventMarks();
   if (probes.length === 0) {
     return (
       <p className="empty">Add a wave gauge in the Scene panel to record surface elevation.</p>
@@ -254,12 +255,22 @@ function GaugeCharts() {
       series={series}
       xLabel="Time [s]"
       yLabel="η [m]"
+      marks={marks}
       summary={`Latest values — ${latest}.`}
       getData={() => {
         const base = telemetry.window(`${probes[0]!.id}:eta`, WINDOW_S);
         return [base.t, ...probes.slice(0, 4).map((p) => alignTo(base.t, `${p.id}:eta`))];
       }}
     />
+  );
+}
+
+/** The scheduled events, for marks on charts over time. */
+function useEventMarks(): { t: number; label: string }[] {
+  const events = useLab((s) => s.experiment.events);
+  return useMemo(
+    () => events.filter((e) => e.enabled).map((e) => ({ t: e.time, label: e.name })),
+    [events],
   );
 }
 
@@ -295,6 +306,7 @@ function MotionCharts() {
     ],
     [],
   );
+  const marks = useEventMarks();
   if (!vessel) return <p className="empty">Add a vessel to see its motions.</p>;
   const ch = (q: string) => `${vessel.id}:${q}`;
   return (
@@ -303,6 +315,7 @@ function MotionCharts() {
         title={`${vessel.name}: roll and pitch`}
         series={angleSeries}
         xLabel="Time [s]"
+        marks={marks}
         yLabel="Angle [°]"
         summary={`Roll ${fmt(telemetry.channel(ch('roll'))?.last(), 1, '°')}, pitch ${fmt(telemetry.channel(ch('pitch'))?.last(), 1, '°')}.`}
         getData={() => {
@@ -314,6 +327,7 @@ function MotionCharts() {
         title={`${vessel.name}: heave and bridge acceleration`}
         series={heaveSeries}
         xLabel="Time [s]"
+        marks={marks}
         yLabel="m · m/s²"
         summary={`Heave ${fmt(telemetry.channel(ch('heave'))?.last(), 2, 'm')}.`}
         getData={() => {

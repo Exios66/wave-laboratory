@@ -132,6 +132,11 @@ export interface ResolvedSea {
   dispersion: DispersionParams;
 }
 
+/** The wave system of the experiment an analytic wave belongs to. */
+export function systemOf(r: Pick<ResolvedRegularWave, 'id' | 'group' | 'swellOf'>): string {
+  return r.swellOf ?? r.group ?? r.id;
+}
+
 /** Convert a compass "coming from" bearing [deg] to a mathematical propagation angle [rad]. */
 export function propagationAngleFromBearing(fromDeg: number): number {
   return (-90 - fromDeg) * DEG;
@@ -171,8 +176,7 @@ export function mainWaveDirection(
     systems.set(id, s);
   };
   for (const s of sea.spectral) add(s.id, s.hs ** 2 / 16, Math.cos(s.theta0), Math.sin(s.theta0));
-  for (const r of sea.regular)
-    add(r.swellOf ?? r.group ?? r.id, r.amplitude ** 2 / 2, r.dirX, r.dirY);
+  for (const r of sea.regular) add(systemOf(r), r.amplitude ** 2 / 2, r.dirX, r.dirY);
   for (const w of sea.nonlinear) add(w.id, w.height ** 2 / 8, w.dirX, w.dirY);
   let best: { e: number; x: number; y: number } | null = null;
   for (const s of systems.values()) if (s.e > (best?.e ?? 0)) best = s;
