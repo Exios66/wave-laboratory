@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BasinSchema, ExperimentSchema } from '../../schema/experiment';
 import { BASIN_LABELS, basinOf, type BasinTemplate } from '../../schema/basins';
 import { env, jonswap, regular } from '../../test/fixtures';
@@ -183,6 +183,29 @@ describe('OceanField with a basin', () => {
     }
     expect(high).toBeGreaterThan(0.1);
     expect(high).toBeLessThan(0.7);
+  });
+
+  it('does not rework the open sea when a ship asks for the water at the end of an interval', () => {
+    const snapshots = (basin?: ReturnType<typeof basinOf>) => {
+      const field = new OceanField([jonswap(1, 6)], env({ depth: 40 }), {
+        physicsGrid: 32,
+        ...(basin && { basin }),
+      });
+      const spy = vi.spyOn(
+        field as unknown as { computeSnapshot: (t: number) => unknown },
+        'computeSnapshot',
+      );
+      const dt = field.snapshotInterval;
+      const out = createColumnSample(1);
+      for (let k = 0; k < 20; k++) {
+        field.prepare(k * dt);
+        field.column(0, 0, (k + 1) * dt, [0], out);
+        field.prepare((k + 0.5) * dt);
+        field.column(0, 0, (k + 0.5) * dt, [0], out);
+      }
+      return spy.mock.calls.length;
+    };
+    expect(snapshots(basinOf('dam'))).toBe(snapshots());
   });
 });
 
