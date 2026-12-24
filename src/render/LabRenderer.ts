@@ -118,6 +118,7 @@ import {
   sheerHeights,
 } from './vessel/weathering';
 import { ModelLibrary } from './scenery/models';
+import { SpriteLibrary } from './scenery/sprites';
 import { setShipDetail } from './vessel/boxDetail';
 import {
   holdShadowSpan,
@@ -485,6 +486,8 @@ export class LabRenderer implements LabRendererApi {
   private readonly traffic = new TrafficLayer();
   /** CC0 scenery models (null on phones and software GPUs, which keep the procedural look). */
   private models: ModelLibrary | null = null;
+  /** Sculpted animals, crew and dressing, fetched the first time a layer needs them. */
+  private readonly sprites = new SpriteLibrary(`${import.meta.env.BASE_URL}models/`);
   private readonly underwaterScenery = new UnderwaterSceneryLayer();
   private readonly marineLife = new MarineLifeLayer();
   private readonly wildlife = new WildlifeLayer(DEFAULT_WILDLIFE_SEED, (out) =>
@@ -769,6 +772,8 @@ export class LabRenderer implements LabRendererApi {
     this.ocean = new GpuOcean(this.renderer, texType);
     this.quality = tier === 'light' ? 'medium' : 'high';
     this.lightTier = tier === 'light';
+    this.wildlife.setSprites(this.sprites);
+    this.birds.setSprites(this.sprites);
     if (!this.lightTier) {
       this.models = new ModelLibrary(`${import.meta.env.BASE_URL}models/`);
       this.islands.setModels(this.models);
@@ -2722,6 +2727,7 @@ export class LabRenderer implements LabRendererApi {
     this.section.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
+    this.sprites.dispose();
     this.models = null;
     this.lighting.dispose();
     this.setProbes([]);
