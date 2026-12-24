@@ -7,7 +7,7 @@ import type { GpuOceanData } from '../ocean/gpuData';
 import { parseExperiment, type OceanQuality } from '../schema/experiment';
 import { createSimVessel } from './vessels';
 import { Simulation } from './Simulation';
-import type { FromWorker, ToWorker } from './types';
+import type { FromWorker, SimFrame, ToWorker } from './types';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -35,6 +35,10 @@ function postCoast(focus: { x: number; y: number } | undefined, budgetMs?: numbe
     { type: 'coast', window },
     window ? [window.factors.buffer as ArrayBuffer, window.aux.buffer as ArrayBuffer] : [],
   );
+}
+
+function postFrame(frame: SimFrame): void {
+  post({ type: 'frame', frame }, frame.basin ? [frame.basin.water.buffer as ArrayBuffer] : []);
 }
 
 function postOcean(ocean: GpuOceanData): void {
@@ -85,13 +89,14 @@ function handle(msg: ToWorker): void {
           vessels: sim.vessels.map((v) => ({ id: v.id, definition: v.definition })),
           diagnostics: sim.diagnostics(),
           coast,
+          basin: sim.field.basin?.info ?? null,
         },
         [
           ...ocean.cascades.map((c) => c.h0.buffer as ArrayBuffer),
           ...(coast ? [coast.factors.buffer as ArrayBuffer, coast.aux.buffer as ArrayBuffer] : []),
         ],
       );
-      post({ type: 'frame', frame: sim.frame() });
+      postFrame(sim.frame());
       return;
     }
     case 'visual': {
@@ -112,7 +117,7 @@ function handle(msg: ToWorker): void {
       // Time beyond the cap is dropped: the run is slower than requested, so say so.
       if (dt > MAX_ADVANCE) frame.lagging = true;
       postSea();
-      post({ type: 'frame', frame });
+      postFrame(frame);
       postCoast(msg.cameraProbe?.coast ?? msg.cameraProbe);
       return;
     }
@@ -121,7 +126,7 @@ function handle(msg: ToWorker): void {
       sim.step(Math.max(0, Math.min(msg.count, 10_000)));
       seaPosted = 0;
       postSea();
-      post({ type: 'frame', frame: sim.frame(msg.cameraProbe) });
+      postFrame(sim.frame(msg.cameraProbe));
       postCoast(msg.cameraProbe?.coast ?? msg.cameraProbe);
       return;
     }

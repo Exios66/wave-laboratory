@@ -138,9 +138,13 @@ function useGlobalShortcuts(): void {
         case 'Backspace': {
           const sel = lab.selection;
           if (!sel || sel.kind === 'environment' || sel.kind === 'weather') return;
-          const key = sel.kind === 'wave' ? 'waves' : sel.kind === 'vessel' ? 'vessels' : 'probes';
           const removed = lab.updateExperiment((d) => {
-            const list = d[key] as { id: string }[];
+            if (sel.kind === 'basin') {
+              delete d.basin;
+              return;
+            }
+            const lists = { wave: d.waves, vessel: d.vessels, probe: d.probes, event: d.events };
+            const list: { id: string }[] = lists[sel.kind];
             const i = list.findIndex((x) => x.id === sel.id);
             if (i >= 0) list.splice(i, 1);
           });

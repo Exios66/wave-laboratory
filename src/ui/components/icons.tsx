@@ -20,6 +20,7 @@ type IconName =
   | 'ship'
   | 'gauge'
   | 'clock'
+  | 'basin'
   | 'globe'
   | 'cloud'
   | 'download'
@@ -79,6 +80,7 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M9 6h6" />
     </>
   ),
+  basin: <path d="M3 6v13h18V6M3 11c2-1.8 4-1.8 6 0s4 1.8 6 0 4-1.8 6 0" />,
   clock: (
     <>
       <circle cx="12" cy="12" r="8.5" />

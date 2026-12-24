@@ -32,6 +32,7 @@ import { Icon } from './icons';
 import { HidePanelButton } from './Splitters';
 
 const EventInspector = lazy(() => import('./EventInspector'));
+const BasinInspector = lazy(() => import('./BasinInspector'));
 
 export function Inspector() {
   const selection = useLab((s) => s.selection);
@@ -75,6 +76,15 @@ export function Inspector() {
         </Suspense>
       );
     }
+  }
+
+  if (selection?.kind === 'basin' && exp.basin) {
+    title = 'Basin';
+    body = (
+      <Suspense fallback={<p className="field__hint">Loading…</p>}>
+        <BasinInspector basin={exp.basin} />
+      </Suspense>
+    );
   }
 
   return (

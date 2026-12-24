@@ -9,6 +9,7 @@ import { coastFocus } from './coastFocus';
 import { FlowArrows } from './overlays/flowArrows';
 import { SectionView } from './section/SectionView';
 import { sectionSize } from './section/sectionMath';
+import { BasinView } from './basin/BasinView';
 import { DEFAULT_SECTION, type SectionSettings } from './section/settings';
 import type { SectionRequest } from '../sim/section';
 import { framingRadius } from './framing';
@@ -20,6 +21,7 @@ import { shaftStrength, sunScreen, type SunOnScreen } from './post/sunShafts';
 import { smoothstep } from '../core/mathUtil';
 import { rotate, type Quat, type Vec3 } from '../core/vec';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BasinInfo } from '../ocean/basin/basin';
 import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import { currentVelocity } from '../ocean/current';
@@ -522,6 +524,7 @@ export class LabRenderer implements LabRendererApi {
   /** Velocity arrows of the orbital-velocity overlay. */
   private readonly flowArrows: FlowArrows;
   private readonly section = new SectionView();
+  private readonly basin = new BasinView();
   private sectionSettings: SectionSettings = DEFAULT_SECTION;
   /** Whether the cut is drawn this frame. */
   private sectionOn = false;
@@ -771,6 +774,8 @@ export class LabRenderer implements LabRendererApi {
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.setClearColor(0x8aa4b8, 1);
     this.renderer.info.autoReset = false;
+    // For what a cross-section cuts away besides the sea.
+    this.renderer.localClippingEnabled = true;
 
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.2, 40000);
     this.post = new PostStack(this.renderer, this.scene, this.camera, tier);
@@ -829,6 +834,8 @@ export class LabRenderer implements LabRendererApi {
     });
 
     this.ocean.uniforms.uSection = { value: this.section.plane };
+    this.ocean.uniforms.uBasin = { value: this.basin.place };
+    this.ocean.uniforms.uBasinHalf = { value: this.basin.half };
     this.oceanMesh = new THREE.Mesh(
       createRadialOceanGeometry(OCEAN_SLICES[this.quality]),
       new THREE.ShaderMaterial({
@@ -909,7 +916,7 @@ export class LabRenderer implements LabRendererApi {
     this.scene.add(this.meteors.object);
     this.scene.add(this.spout.object);
     this.flowArrows = new FlowArrows(this.ocean.uniforms);
-    this.scene.add(this.flowArrows.object, this.section.object);
+    this.scene.add(this.flowArrows.object, this.section.object, this.basin.object);
     this.applyAmbience();
 
     const budget = BUDGET[this.quality];
@@ -1013,6 +1020,13 @@ export class LabRenderer implements LabRendererApi {
     this.applyOceanDefines();
     for (const view of this.vessels.values()) view.wetting.handle.setCoast(this.ocean.coastOn);
     this.flowArrows.setCoast(this.ocean.coastOn);
+  }
+
+  setBasin(info: BasinInfo | null): void {
+    if (!info && !this.basin.on) return;
+    this.basin.set(info);
+    this.applyOceanDefines();
+    this.frameFleet();
   }
 
   /** Islands are drawn when the viewer wants them, and always when they are the coast. */
@@ -1237,6 +1251,7 @@ export class LabRenderer implements LabRendererApi {
     const next = oceanDefines(this.quality, this.cinematic);
     if (this.ocean.coastOn) next.COAST = '';
     if (this.sectionOn) next.SECTION = '';
+    if (this.basin.on) next.BASIN = '';
     if (sameDefines(mat.defines ?? {}, next)) return;
     mat.defines = next;
     mat.needsUpdate = true;
@@ -1748,7 +1763,8 @@ export class LabRenderer implements LabRendererApi {
     const { visibilityKm, rainMmH, squalls } = this.weather;
     // Frame for the worst of it: a squall adds rain (WeatherField.rainAt).
     const rain = rainMmH + (squalls.enabled ? Math.max(25, 2 * rainMmH) : 0);
-    this.radius = framingRadius(this.fleetLength, rainVisibilityKm(visibilityKm, rain) * 1000);
+    const span = Math.max(this.fleetLength, 0.6 * this.basin.span);
+    this.radius = framingRadius(span, rainVisibilityKm(visibilityKm, rain) * 1000);
   }
 
   /** Replace vessel and chain views, dispose their resources, clear wakes, and refresh selection. */
@@ -1829,6 +1845,7 @@ export class LabRenderer implements LabRendererApi {
       if (view) this.applyDamageLook(view, state.health);
     }
     this.applySelection();
+    if (frame.basin) this.basin.show(frame.basin);
     if (frame.section) this.section.setSlice(frame.section, this.wavePeriod);
   }
 
@@ -1984,6 +2001,7 @@ export class LabRenderer implements LabRendererApi {
     }
     const drawn = this.section.current;
     this.stats.section = on && drawn ? { length: drawn.length, depth: drawn.depth } : null;
+    this.basin.cut(on ? this.section.plane : null);
     if (!on) return;
     const scale = overlayScale(this.hs, 1025, this.env?.gravity ?? 9.80665);
     this.section.update(
@@ -2116,6 +2134,7 @@ export class LabRenderer implements LabRendererApi {
     const t = this.shownT || this.frame?.t || 0;
     this.poseAt(t);
     this.updateWakes(t);
+    this.basin.update(t);
     // GPU stages are timed one after another (timer queries cannot nest): the FFT ocean update,
     // the scene prepasses, the scene, and the post chain that follows it.
     this.gpuTimer.frame();
@@ -2767,6 +2786,7 @@ export class LabRenderer implements LabRendererApi {
     this.spout.dispose();
     this.flowArrows.dispose();
     this.section.dispose();
+    this.basin.dispose();
     // After the layers: their instanced meshes draw the library's geometry and materials.
     this.models?.dispose();
     this.sprites.dispose();

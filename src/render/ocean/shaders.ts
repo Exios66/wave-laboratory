@@ -1012,6 +1012,10 @@ export const OCEAN_FRAG = /* glsl */ `
 #ifdef SECTION
 uniform vec3 uSection;
 #endif
+#ifdef BASIN
+uniform vec4 uBasin;
+uniform vec2 uBasinHalf;
+#endif
 uniform vec2 uDrift;
 uniform float uWind;
 uniform float uTime;
@@ -1499,6 +1503,12 @@ void main() {
 #ifdef SECTION
   // The cross-section view: the sea on the camera's side of the slice is cut away.
   if (dot(uSection.xy, vec2(vThreePos.x, -vThreePos.z)) > uSection.z) discard;
+#endif
+#ifdef BASIN
+  // A walled basin holds water of its own.
+  vec2 inBasin = vec2(vThreePos.x, -vThreePos.z) - uBasin.xy;
+  if (abs(dot(inBasin, uBasin.zw)) < uBasinHalf.x &&
+      abs(dot(inBasin, vec2(-uBasin.w, uBasin.z))) < uBasinHalf.y) discard;
 #endif
   vec2 label = vLabel;
   // Total slopes of the surface (spectral cascades + analytic waves) at this particle label.

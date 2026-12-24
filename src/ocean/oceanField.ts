@@ -11,7 +11,7 @@
  * Fields are evaluated at "snapshot" instants and interpolated linearly in time, which is
  * accurate to (ωΔt)²/8 — < 0.4 % for 2 s waves at the default 20 Hz snapshot rate.
  */
-import type { Environment, WaveSystem } from '../schema/experiment';
+import type { Basin as BasinConfig, Environment, WaveSystem } from '../schema/experiment';
 import {
   buildCascadeSpectrum,
   cascadeSpecs,
@@ -36,6 +36,7 @@ import {
   type NonlinearKinematics,
   type NonlinearSurface,
 } from './nonlinearEval';
+import { Basin } from './basin/basin';
 import { SeaMix, type SeaGains } from './seaMix';
 import { currentVelocity } from './current';
 import {
@@ -148,6 +149,8 @@ export interface OceanFieldOptions {
   physicsGrid?: number;
   /** Height factors over time of the wave systems that scheduled events change. */
   gains?: SeaGains | null;
+  /** A walled basin with grid-solved water. */
+  basin?: BasinConfig;
 }
 
 export class OceanField {
@@ -181,6 +184,11 @@ export class OceanField {
   /** Height factor of each analytic wave at `gainT`; all 1 without events. */
   private readonly regGain: Float64Array;
   private gainT = Number.NaN;
+  /** A walled basin with water of its own, inside which every query is answered from it. */
+  readonly basin: Basin | null;
+  private basinT = 0;
+  private readonly basinFlow = { pressure: 0, u: 0, v: 0, w: 0 };
+  private readonly basinEdge: SurfaceSample = { eta: 0, slopeX: 0, slopeY: 0, etaT: 0 };
   /** Second-order bound waves of the spectral sea, when the environment asks for them. */
   readonly secondOrder: SecondOrder | null;
 
@@ -204,6 +212,7 @@ export class OceanField {
       ? new SeaMix(specs, this.n, this.sea.spectral, this.sea.dispersion, opts.gains)
       : null;
     this.gains = opts.gains ?? null;
+    this.basin = opts.basin ? new Basin(opts.basin, env) : null;
     this.regGain = Float64Array.from(this.sea.regular, (r) => this.gains?.peak(systemOf(r)) ?? 1);
     this.cascades = (
       this.mix?.cascades ??
@@ -248,8 +257,9 @@ export class OceanField {
       : new Int32Array(this.sea.nonlinear.length);
   }
 
-  /** Seabed depth [m] at world (x, y): the coast's, or the open sea's `env.depth`. */
+  /** Seabed depth [m] at world (x, y): the basin's, the coast's, or the open sea's `env.depth`. */
   seabedDepth(x: number, y: number): number {
+    if (this.basin?.contains(x, y)) return this.basin.bedDepth(x, y);
     return this.coastField ? this.coastField.depth(x, y) : this.env.depth;
   }
 
@@ -302,6 +312,14 @@ export class OceanField {
 
   /** Make sure snapshots bracket time t (computing new ones as needed). */
   prepare(t: number): void {
+    this.prepareSea(t);
+    if (this.basin && t > this.basinT) {
+      this.basinT = t;
+      this.basin.advance(t, (x, y, at) => this.openSurface(x, y, at, this.basinEdge).eta);
+    }
+  }
+
+  private prepareSea(t: number): void {
     const dt = this.snapshotInterval;
     const i0 = Math.floor(t / dt + 1e-9);
     const t0 = i0 * dt;
@@ -468,11 +486,11 @@ export class OceanField {
       this.gainT = t;
       this.sea.regular.forEach((r, i) => (this.regGain[i] = this.gains!.at(systemOf(r), t)));
     }
-    if (!this.snapA || !this.snapB) this.prepare(t);
+    if (!this.snapA || !this.snapB) this.prepareSea(t);
     const a = this.snapA!;
     const b = this.snapB!;
     if (t < a.t - 1e-9 || t > b.t + 1e-9) {
-      this.prepare(t);
+      this.prepareSea(t);
       return this.interpWeight(t);
     }
     return (t - a.t) / (b.t - a.t);
@@ -541,6 +559,15 @@ export class OceanField {
   /** Surface elevation, slope and vertical velocity at world point (x, y) and time t. */
   surface(x: number, y: number, t: number, out?: SurfaceSample): SurfaceSample {
     const res = out ?? { eta: 0, slopeX: 0, slopeY: 0, etaT: 0 };
+    if (this.basin?.contains(x, y)) {
+      if (t > this.basinT) this.prepare(t);
+      return this.basin.surface(t, res);
+    }
+    return this.openSurface(x, y, t, res);
+  }
+
+  /** The same of the open sea, over a basin too. */
+  private openSurface(x: number, y: number, t: number, res: SurfaceSample): SurfaceSample {
     const w = this.interpWeight(t);
     // The sea is defined in the frame of the moving water: sample it where this point was
     // carried from, x − U t (a uniform current Doppler shifts every component by k·U).
@@ -606,7 +633,10 @@ export class OceanField {
    */
   fluid(x: number, y: number, z: number, t: number, out?: FluidSample): FluidSample {
     const res = out ?? { pressure: 0, u: 0, v: 0, w: 0, eta: 0 };
-    const surf = this.surface(x, y, t, this.scratchSurface);
+    const basin = this.basin?.contains(x, y) ? this.basin : null;
+    const surf = basin
+      ? this.surface(x, y, t, this.scratchSurface)
+      : this.openSurface(x, y, t, this.scratchSurface);
     const eta = surf.eta;
     res.eta = eta;
     if (z >= eta) {
@@ -614,6 +644,10 @@ export class OceanField {
       res.u = 0;
       res.v = 0;
       res.w = 0;
+      return res;
+    }
+    if (basin) {
+      basin.flow(z, t, eta, surf.etaT, res);
       return res;
     }
     const h = this.env.depth;
@@ -692,7 +726,10 @@ export class OceanField {
     zetas: ArrayLike<number>,
     out: ColumnSample,
   ): ColumnSample {
-    const surf = this.surface(x, y, t, this.scratchSurface);
+    const basin = this.basin?.contains(x, y) ? this.basin : null;
+    const surf = basin
+      ? this.surface(x, y, t, this.scratchSurface)
+      : this.openSurface(x, y, t, this.scratchSurface);
     out.eta = surf.eta;
     out.slopeX = surf.slopeX;
     out.slopeY = surf.slopeY;
@@ -702,6 +739,19 @@ export class OceanField {
     out.u.fill(0, 0, m);
     out.v.fill(0, 0, m);
     out.w.fill(0, 0, m);
+    if (basin) {
+      // Hydrostatic under the surface, one velocity through the depth.
+      const h = this.env.depth;
+      for (let j = 0; j < m; j++) {
+        const z = surf.eta + (Math.min(0, zetas[j]!) * (h + surf.eta)) / h;
+        basin.flow(z, t, surf.eta, surf.etaT, this.basinFlow);
+        out.head[j] = surf.eta;
+        out.u[j] = this.basinFlow.u;
+        out.v[j] = this.basinFlow.v;
+        out.w[j] = this.basinFlow.w;
+      }
+      return out;
+    }
     const wgt = this.interpWeight(t);
     const [x0, y0] = this.label;
     const h = this.env.depth;

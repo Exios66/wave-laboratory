@@ -3,6 +3,7 @@
  * `LabRenderer.ts`; nothing outside `src/render` may import Three.js directly.
  */
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BasinInfo } from '../ocean/basin/basin';
 import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
@@ -190,6 +191,8 @@ export interface LabRendererApi {
   setCoast(window: CoastWindow | null): void;
   /** Second-order bound waves round the current time, as the physics steps on (SimFrame.bound). */
   setBoundWaves(bound: readonly BoundSnapshot[]): void;
+  /** A walled basin with water of its own (its water comes with the frames), or null. */
+  setBasin(basin: BasinInfo | null): void;
   setEnvironment(env: Environment): void;
   /** Viewer preferences: day:night cycle, islands, sea life, sailors. */
   setAmbience(settings: AmbienceSettings): void;

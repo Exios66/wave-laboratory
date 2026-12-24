@@ -2,6 +2,7 @@
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BasinFrame, BasinInfo } from '../ocean/basin/basin';
 import type { BoundSnapshot } from '../ocean/oceanField';
 import type { SampleBlock } from './recorder';
 import type { SectionRequest, SectionSlice } from './section';
@@ -43,6 +44,8 @@ export interface SimFrame {
   bound?: BoundSnapshot[];
   /** H_s of the sea now [m], when scheduled events change it. */
   hs?: number;
+  /** The water in the basin, when there is one. */
+  basin?: BasinFrame;
   /** Scheduled events that began since the previous frame, in order. */
   events?: { id: string; t: number }[];
   /** The mean wind and weather now, when scheduled events change them. */
@@ -134,6 +137,8 @@ export type FromWorker =
       diagnostics: SeaDiagnostics;
       /** The first coast window, null on the open sea: it arrives with the sea it belongs to. */
       coast: CoastWindow | null;
+      /** The basin to draw, when the experiment has one. */
+      basin: BasinInfo | null;
     }
   | { type: 'ocean'; ocean: GpuOceanData }
   /** The coast field round the camera for the view; null: the open sea (drop any window). */

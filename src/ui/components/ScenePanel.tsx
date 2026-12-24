@@ -22,6 +22,7 @@ import {
 import { healthPercent, healthTone } from '../health';
 import { seaNotice } from '../seaNotice';
 import { useLab, type Selection } from '../store';
+import { BASIN_LABELS, basinOf, type BasinTemplate } from '../../schema/basins';
 import { Icon, type IconName } from './icons';
 import { Menu } from './Menu';
 import { HidePanelButton } from './Splitters';
@@ -209,6 +210,18 @@ export function ScenePanel() {
     });
     if (added) lab().select({ kind: 'event', id: e.id });
   };
+  const addBasin = (kind: BasinTemplate) => {
+    const added = lab().updateExperiment((d) => {
+      d.basin = basinOf(kind);
+    });
+    if (added) lab().select({ kind: 'basin' });
+  };
+  const removeBasin = () => {
+    const removed = lab().updateExperiment((d) => {
+      delete d.basin;
+    });
+    if (removed) lab().notify('info', 'Removed the basin. Undo with Ctrl+Z.');
+  };
   const events = useMemo(() => [...exp.events].sort((a, b) => a.time - b.time), [exp.events]);
   const remove = (kind: 'waves' | 'vessels' | 'probes' | 'events', id: string, label: string) => {
     const removed = lab().updateExperiment((d) => {
@@ -382,6 +395,41 @@ export function ScenePanel() {
                 />
               ))}
             </ul>
+          )}
+        </section>
+
+        <section className="tree-section" aria-labelledby="basin-h">
+          <div className="tree-section__head">
+            <h3 id="basin-h">Basin</h3>
+            {!exp.basin && (
+              <Menu
+                ariaLabel="Add basin"
+                className="btn btn--ghost"
+                label={
+                  <>
+                    <Icon name="plus" size={16} /> Add
+                  </>
+                }
+                items={(Object.keys(BASIN_LABELS) as BasinTemplate[]).map((k) => ({
+                  label: BASIN_LABELS[k],
+                  onSelect: () => addBasin(k),
+                }))}
+              />
+            )}
+          </div>
+          {exp.basin ? (
+            <ul className="tree">
+              <TreeItem
+                icon="basin"
+                label={exp.basin.model === 'shallow' ? 'Shallow water' : 'Boussinesq water'}
+                meta={`${exp.basin.length} × ${exp.basin.width} m`}
+                current={isSelected(selection, 'basin')}
+                onSelect={() => lab().select({ kind: 'basin' })}
+                onRemove={removeBasin}
+              />
+            </ul>
+          ) : (
+            <p className="empty">None. Add a walled basin whose water is solved on a grid.</p>
           )}
         </section>
 

@@ -48,6 +48,7 @@ export type Selection =
   | { kind: 'vessel'; id: string }
   | { kind: 'probe'; id: string }
   | { kind: 'event'; id: string }
+  | { kind: 'basin' }
   | null;
 
 export type SimStatus = 'loading' | 'ready' | 'error' | 'unsupported';
@@ -180,6 +181,7 @@ function dropMissingTargets(
     const list: { id: string }[] = lists[sel.kind];
     if (!list.some((x) => x.id === sel.id)) out.selection = null;
   }
+  if (sel?.kind === 'basin' && !exp.basin) out.selection = null;
   if (s.cameraTarget && !exp.vessels.some((v) => v.id === s.cameraTarget)) {
     out.cameraTarget = null;
     if (s.camera === 'follow' || s.camera === 'bridge') out.camera = 'orbit';

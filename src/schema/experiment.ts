@@ -338,6 +338,76 @@ export const ProbeSchema = z.object({
 });
 export type ProbeConfig = z.infer<typeof ProbeSchema>;
 
+const share = () => finite().min(0.05).max(0.95);
+
+/** A walled basin with grid-solved water (see ocean/basin/basin.ts); x' runs along it. */
+export const BasinSchema = z.object({
+  /** Centre in the world (x east, y north) [m]. */
+  x: finite().min(-5000).max(5000).default(0),
+  y: finite().min(-5000).max(5000).default(0),
+  /** Compass bearing its length points along [deg]; waves come in at the near end. */
+  headingDeg: finite().min(0).max(360).default(90),
+  length: finite().min(10).max(2000),
+  width: finite().min(2).max(2000),
+  /** Still-water depth over the flat part [m]. */
+  depth: finite().min(0.2).max(50),
+  /** Shallow-water equations, or with the dispersive Boussinesq terms. */
+  model: z.enum(['shallow', 'dispersive']).default('dispersive'),
+  /** Manning's roughness of the bed [s/m^⅓]. */
+  roughness: finite().min(0).max(0.1).default(0.012),
+  bed: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('flat') }),
+      /** A plane beach of 1:`slope` from `toe` (share of the length) to the far end. */
+      z.object({ kind: z.literal('beach'), toe: share(), slope: finite().min(2).max(200) }),
+      /** A round shoal in the middle, `height` a share of the depth. */
+      z.object({
+        kind: z.literal('shoal'),
+        at: share(),
+        radius: finite().min(1).max(1000),
+        height: share(),
+      }),
+      /** A breakwater across the basin with an entrance `gap` wide [m]. */
+      z.object({ kind: z.literal('harbour'), at: share(), gap: finite().min(1).max(1000) }),
+    ])
+    .default({ kind: 'flat' }),
+  start: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('still') }),
+      /** Water `rise` above and `drop` below still level on the two sides of a dam that goes. */
+      z.object({
+        kind: z.literal('dam'),
+        at: share(),
+        rise: finite().min(0).max(20),
+        drop: finite().min(0).max(50),
+      }),
+      z.object({ kind: z.literal('solitary'), height: finite().min(0.01).max(20) }),
+      z.object({
+        kind: z.literal('hump'),
+        at: share(),
+        across: share(),
+        radius: finite().min(0.5).max(500),
+        height: finite().min(0.01).max(20),
+      }),
+      /** The first standing wave along the basin, let go from rest. */
+      z.object({ kind: z.literal('tilt'), height: finite().min(0.01).max(20) }),
+    ])
+    .default({ kind: 'still' }),
+  /** Waves in at the near end: none (a wall), a wavemaker, or the sea outside. */
+  waves: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('none') }),
+      z.object({
+        kind: z.literal('maker'),
+        height: finite().min(0).max(10),
+        period: finite().min(0.5).max(600),
+      }),
+      z.object({ kind: z.literal('sea') }),
+    ])
+    .default({ kind: 'none' }),
+});
+export type Basin = z.infer<typeof BasinSchema>;
+
 /** Longest ramp of a scheduled change [s]. */
 const rampTime = () => finite().min(0).max(3600).default(60);
 
@@ -418,6 +488,8 @@ export const ExperimentSchema = z.object({
   waves: z.array(WaveSystemSchema).max(MAX_WAVE_SYSTEMS),
   vessels: z.array(VesselSchema).max(8),
   probes: z.array(ProbeSchema).max(8),
+  /** A walled basin with grid-solved water, when there is one. */
+  basin: BasinSchema.optional(),
   /** Changes during the run, by simulated time (older files without them parse unchanged). */
   events: z.array(ScheduledEventSchema).max(MAX_EVENTS).default([]),
   /** Fixed physics timestep [s]. */

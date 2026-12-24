@@ -479,6 +479,7 @@ export class LabRuntime {
     r.setOcean(loaded.ocean);
     r.setCoast(this.coast);
     r.setBoundWaves(this.bound);
+    r.setBasin(loaded.basin);
     r.setWeather(exp.weather);
     r.setEnvironment(exp.environment);
     r.setVessels(loaded.vessels);

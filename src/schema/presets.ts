@@ -3,6 +3,7 @@
  * explanation of what it demonstrates.
  */
 import { WEATHER_PRESETS } from '../weather/presets';
+import { basinOf, type BasinTemplate } from './basins';
 import {
   EnvironmentSchema,
   ExperimentSchema,
@@ -96,6 +97,40 @@ const event = (
   time: number,
   action: EventAction,
 ): Experiment['events'][number] => ({ id, name, enabled: true, time, action });
+
+/** A basin in a quiet sea, with ships and gauges in its water. */
+function basinExperiment(
+  name: string,
+  description: string,
+  kind: BasinTemplate,
+  vessels: VesselConfig[],
+  probes: ProbeConfig[],
+): Experiment {
+  return ExperimentSchema.parse({
+    ...experiment(
+      name,
+      description,
+      env({ windSpeed: 3, depth: 40, sunElevationDeg: 42, waterType: 'coastal-1' }),
+      [
+        {
+          id: 'wind-1',
+          name: 'Breeze outside',
+          kind: 'wind',
+          enabled: true,
+          followWeather: false,
+          windSpeed: 3,
+          fetchKm: 3,
+          directionDeg: 230,
+          spreading: spreading(6),
+          seed: 23,
+        },
+      ],
+      vessels,
+      probes,
+    ),
+    basin: basinOf(kind),
+  });
+}
 
 const weatherSea = (
   id: string,
@@ -803,6 +838,71 @@ export const PRESETS: readonly Preset[] = [
           y: 80,
         }),
       ],
+    ),
+  },
+  {
+    id: 'dam-break',
+    title: 'Dam break in a basin',
+    summary:
+      'A wall of water 5.5 m high is let go in a walled tank: a bore runs down it, picks up a lifeboat and comes back from the far wall.',
+    experiment: basinExperiment(
+      'Dam break in a basin',
+      'The water in the basin is solved on a grid with the shallow-water equations. Watch the ' +
+        'steep front on the gauges, then compare the speeds with the depth on each side of it.',
+      'dam',
+      [vessel('boat-1', 'lifeboat', 'Lifeboat', { x: 25, headingDeg: 90, autopilot: false })],
+      [gauge(-10, 0, 'gauge-1', 'Near the dam'), gauge(50, 0, 'gauge-2', 'Down the tank')],
+    ),
+  },
+  {
+    id: 'solitary-beach',
+    title: 'Solitary wave runs up a beach',
+    summary:
+      'A small tsunami in a tank: a single 1.2 m hump keeps its shape over the flat bed, steepens and breaks on a 1:18 beach, and runs up it.',
+    experiment: basinExperiment(
+      'Solitary wave runs up a beach',
+      'The Boussinesq equations hold the hump together over the flat bed, where the plain ' +
+        'shallow-water model would turn it into a bore. Switch the water model in the basin ' +
+        'inspector to see the difference.',
+      'beach',
+      [],
+      [gauge(-40, 0, 'gauge-1', 'Over the flat bed'), gauge(30, 0, 'gauge-2', 'On the beach')],
+    ),
+  },
+  {
+    id: 'shoal-focus',
+    title: 'Waves bend over a shoal',
+    summary:
+      'Regular waves cross a round shoal: they slow down over it, bend round it and meet behind it in a patch of high water.',
+    experiment: basinExperiment(
+      'Waves bend over a shoal',
+      'Refraction and diffraction on a grid. Compare the gauge behind the shoal with the one to ' +
+        'its side: the shoal works as a lens.',
+      'shoal',
+      [],
+      [gauge(0, 0, 'gauge-1', 'Behind the shoal'), gauge(0, 48, 'gauge-2', 'To its side')],
+    ),
+  },
+  {
+    id: 'harbour-entrance',
+    title: 'Swell at a harbour entrance',
+    summary:
+      'Waves reach a breakwater and spread through its entrance into quiet water, where a trawler lies in the open and a lifeboat behind the wall.',
+    experiment: basinExperiment(
+      'Swell at a harbour entrance',
+      'Diffraction: behind the breakwater the waves fan out from the gap and are lower away ' +
+        'from its axis. The trawler lies on the axis, the lifeboat in the shelter.',
+      'harbour',
+      [
+        vessel('trawler-1', 'trawler', 'Trawler', { x: 45, headingDeg: 270, autopilot: false }),
+        vessel('boat-1', 'lifeboat', 'Lifeboat', {
+          x: 25,
+          y: 52,
+          headingDeg: 0,
+          autopilot: false,
+        }),
+      ],
+      [gauge(-70, 0, 'gauge-1', 'Outside'), gauge(40, 52, 'gauge-2', 'In the shelter')],
     ),
   },
   {

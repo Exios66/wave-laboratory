@@ -13,6 +13,7 @@ import {
   windowCorner,
 } from '../ocean/coast/coastField';
 import { cascadeSpecs, visualGridSize } from '../ocean/cascades';
+import { basinWarnings } from '../ocean/basin/basin';
 import { createColumnSample, OceanField } from '../ocean/oceanField';
 import { SeaMix } from '../ocean/seaMix';
 import { deepestDraft } from '../render/underwater/seafloor';
@@ -114,6 +115,7 @@ export class Simulation {
     this.waves = scheduledWaves(experiment);
     this.field = new OceanField(this.waves, experiment.environment, {
       gains: this.schedule.gains,
+      ...(experiment.basin ? { basin: experiment.basin } : {}),
     });
     this.weather = new WeatherField(experiment.weather, experiment.environment);
     this.clock = new FixedStepClock(experiment.timestep, 64);
@@ -249,13 +251,16 @@ export class Simulation {
   }
 
   diagnostics(): SeaDiagnostics {
-    return seaDiagnostics(
+    const out = seaDiagnostics(
       this.field.sea,
       this.field.hsAt(0),
       { x: this.field.currentX, y: this.field.currentY },
       this.field.env.secondOrder ? this.field.secondOrder : undefined,
       (t) => this.field.hsAt(t),
     );
+    const { basin, env } = this.field;
+    if (basin) out.warnings.push(...basinWarnings(basin.config, env.gravity));
+    return out;
   }
 
   /** Run exactly one fixed step. */
@@ -333,6 +338,7 @@ export class Simulation {
       frame.bound = bound;
     }
     if (this.schedule.gains) frame.hs = this.field.hsAt(this.clock.time);
+    if (this.field.basin) frame.basin = this.field.basin.frame(this.clock.time);
     if (this.pendingEvents.length > 0) {
       frame.events = this.pendingEvents;
       this.pendingEvents = [];

@@ -485,6 +485,32 @@ function draw(
   const lab = useLab.getState();
   const frame = lab.frame;
 
+  // The walls of a basin.
+  const basin = lab.experiment.basin;
+  if (basin) {
+    const a = (basin.headingDeg * Math.PI) / 180;
+    const [sin, cos] = [Math.sin(a), Math.cos(a)];
+    ctx.strokeStyle = COLORS.ringText;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const [l, w] of [
+      [-0.5, -0.5],
+      [0.5, -0.5],
+      [0.5, 0.5],
+      [-0.5, 0.5],
+    ] as const) {
+      const [along, across] = [l * basin.length, w * basin.width];
+      const p = worldToMap(
+        f,
+        basin.x + sin * along - cos * across,
+        basin.y + cos * along + sin * across,
+      );
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+
   // Lab origin and wave gauges.
   const o = worldToMap(f, 0, 0);
   ctx.strokeStyle = COLORS.ringText;
