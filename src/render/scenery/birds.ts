@@ -945,6 +945,15 @@ export class SeabirdLayer implements SceneryLayer {
       this.object.add(mesh);
       this.splashes.push({ mesh, mat, age: SPLASH_LIFE });
     }
+    // Draw the first one once, unseen, so that shape and picture are on the graphics card in time.
+    const first = this.splashes[0]!;
+    first.mesh.visible = true;
+    first.mesh.frustumCulled = false;
+    first.mesh.onAfterRender = () => {
+      first.mesh.onAfterRender = () => {};
+      first.mesh.frustumCulled = true;
+      if (first.age >= SPLASH_LIFE) first.mesh.visible = false;
+    };
     for (let i = 0; i < SHIP_VESSELS; i++)
       this.ships.push({ x: 0, z: 0, vx: 0, vz: 0, fx: 1, fz: 0, length: 30, height: 4, t0: 0 });
   }
