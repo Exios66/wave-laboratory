@@ -1,6 +1,7 @@
 /** Editor of the walled basin. Loaded when the basin is first selected. */
 import { basinGrid } from '../../ocean/basin/basin';
 import type { Basin } from '../../schema/experiment';
+import { basinStarts } from '../basinStart';
 import { useLab } from '../store';
 import { fmt, NumberField, Readout, SelectField } from './fields';
 
@@ -182,14 +183,6 @@ function BedFields({ bed, width, set }: { bed: Bed; width: number; set: Set }) {
 }
 
 function StartFields({ start, depth, set }: { start: Start; depth: number; set: Set }) {
-  const low = Math.max(0.01, 0.2 * depth);
-  const kinds: Record<Start['kind'], Start> = {
-    still: { kind: 'still' },
-    dam: { kind: 'dam', at: 0.4, rise: 0.5 * depth, drop: 0.5 * depth },
-    solitary: { kind: 'solitary', height: low },
-    hump: { kind: 'hump', at: 0.3, across: 0.5, radius: 2 * depth, height: low },
-    tilt: { kind: 'tilt', height: low },
-  };
   return (
     <>
       <SelectField
@@ -202,7 +195,7 @@ function StartFields({ start, depth, set }: { start: Start; depth: number; set: 
           { value: 'hump', label: 'Hump of water' },
           { value: 'tilt', label: 'Slosh (first mode)' },
         ]}
-        onChange={(k) => set({ start: kinds[k] })}
+        onChange={(k) => set({ start: basinStarts(depth)[k] })}
       />
       {start.kind === 'dam' && (
         <>
