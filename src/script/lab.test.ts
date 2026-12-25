@@ -70,6 +70,44 @@ describe('scripting API', () => {
     expect(lab.ships.get('Boat').id).toBe(ship.id);
   });
 
+  it('starts from the scene as last set, whatever was read before the run', () => {
+    const start = (read: (lab: Lab, id: string) => unknown = () => 0) => {
+      const { lab } = fresh();
+      lab.clear();
+      lab.ocean.add(regular({ height: 1, period: 6 }));
+      const ship = lab.ships.spawn('trawler');
+      read(lab, ship.id);
+      ship.setHeading(90).setSpeed(6);
+      expect(ship.config).toMatchObject({ headingDeg: 90, speedKn: 6 });
+      expect(ship.now.headingDeg).toBeCloseTo(90);
+      const g = lab.gauges.add({ x: 5 });
+      expect(g.eta).toBeTypeOf('number');
+      expect(lab.running).toBe(false);
+      lab.run(3);
+      expect(lab.running).toBe(true);
+      return [ship.now.headingDeg, ship.now.rollDeg, g.stats.rms];
+    };
+    const plain = start();
+    expect(start((lab) => lab.diagnostics.hs)).toEqual(plain);
+    expect(start((lab, id) => lab.ships.get(id).now)).toEqual(plain);
+    expect(start((lab) => lab.surface(0, 0))).toEqual(plain);
+  });
+
+  it('keeps an order given before the run when the scene changes after it', () => {
+    const turned = (later: boolean) => {
+      const { lab } = fresh();
+      lab.clear();
+      const ship = lab.ships.spawn('lifeboat', { heading: 0, speed: 5 });
+      if (!later) lab.gauges.add();
+      ship.command({ headingDeg: 90, autopilot: true });
+      if (later) lab.gauges.add();
+      lab.run(10);
+      return ship.now.headingDeg;
+    };
+    expect(turned(true)).toBeGreaterThan(3);
+    expect(turned(true)).toBe(turned(false));
+  });
+
   it('says what is wrong instead of running something else', () => {
     const { lab } = fresh();
     expect(() => lab.load('nope')).toThrow(/There are: moderate-sea/);

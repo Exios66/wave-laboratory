@@ -127,7 +127,7 @@ export class Ship {
 
   /** Any order the app can give: rudder, throttle, anchor, flooding, pumps, depth… */
   command(order: VesselCommand): this {
-    this.lab.simulation().command(this.id, order);
+    this.lab.order(this.id, order);
     return this;
   }
 
@@ -209,6 +209,8 @@ export class Lab {
   private sim: Simulation | null = null;
   /** The scene the simulation was made from. */
   private made = '';
+  /** Orders given before the first step: a scene edited after them still gets them. */
+  private early: { id: string; order: VesselCommand }[] = [];
   private readonly records = new Map<string, number[]>();
   private done = 0;
   private serial = 0;
@@ -257,6 +259,7 @@ export class Lab {
   reset(): this {
     this.sim = null;
     this.made = '';
+    this.early = [];
     this.records.clear();
     return this;
   }
@@ -267,7 +270,7 @@ export class Lab {
 
   /** Whether a run has begun since the last reset. */
   get running(): boolean {
-    return this.sim !== null;
+    return this.time > 0;
   }
 
   /** Simulated time since the last reset [s]. */
@@ -415,23 +418,26 @@ export class Lab {
     return this.records.get(name) ?? [];
   }
 
-  /** @internal The simulation of the scene, made when it is first needed. */
+  /** @internal The simulation of the scene: made when needed, and again if edited before a run. */
   simulation(): Simulation {
     const now = JSON.stringify(this.scene);
-    if (this.sim) {
-      if (now !== this.made)
-        throw new Error(
-          'The scene was changed during a run. Call lab.reset() before the next one.',
-        );
-      return this.sim;
-    }
+    if (this.sim && now === this.made) return this.sim;
+    if (this.running)
+      throw new Error('The scene was changed during a run. Call lab.reset() before the next one.');
     this.scene = this.checked(this.scene);
     this.made = JSON.stringify(this.scene);
     this.sim = new Simulation(this.scene, {
       createVessel: createSimVessel,
       recordRate: RATE,
     });
+    for (const { id, order } of this.early) this.sim.command(id, order);
     return this.sim;
+  }
+
+  /** @internal Give a ship an order, now or as the run begins. */
+  order(id: string, order: VesselCommand): void {
+    this.simulation().command(id, order);
+    if (!this.running) this.early.push({ id, order: structuredClone(order) });
   }
 
   private checked(scene: Experiment): Experiment {
@@ -441,7 +447,7 @@ export class Lab {
   }
 
   private editable(): void {
-    if (this.sim) throw new Error('Call lab.reset() before changing the scene.');
+    if (this.running) throw new Error('Call lab.reset() before changing the scene.');
   }
 
   private id(prefix: string): string {
