@@ -56,7 +56,8 @@
 - **Cross-section.** The renderer sends the slice it wants with its camera probe, and the worker
   samples `OceanField.column` along it (`sim/section.ts`), so the cut shows what the ships feel for
   every kind of wave. `render/section/` draws it; the ocean shader drops the water in front of the
-  cut under a `SECTION` define.
+  cut under a `SECTION` define. In a basin the cut runs along it and `basinScale` sets the colours,
+  because the sea outside says nothing about the water in it.
 - **Basin.** `ocean/basin/` solves the water in the worker and hands its surface to the frame.
   `OceanField` answers from it inside the walls, so ships, gauges and the cross-section need no code
   of their own. `render/basin/BasinView.ts` draws the bed, walls and water, and the open sea is cut
