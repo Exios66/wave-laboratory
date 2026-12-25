@@ -244,7 +244,7 @@ axe on desktop and phone-sized viewports.
 ## Quickstart
 
 > [!NOTE]
-> **Verified locally:** the suite runs `1625 passed (167 files)` on Node 22 with
+> **Verified locally:** the suite runs `1681 passed (177 files)` on Node 22 with
 > `pnpm`; `pnpm dev` serves at [http://localhost:5173](http://localhost:5173)
 > and `pnpm build` produces the Pages build.
 
