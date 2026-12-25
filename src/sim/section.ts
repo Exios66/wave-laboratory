@@ -76,6 +76,28 @@ export function cleanSectionRequest(r: SectionRequest | undefined): SectionReque
   };
 }
 
+/** Water thinner than this on land is none [m]. */
+const DRY = 1e-3;
+
+/**
+ * The column over land `bed` metres above still water: what has run up on it, or, where it is
+ * dry, no thickness of water at rest. `zetas` are all 0.
+ */
+function sampleLand(
+  source: SectionSource,
+  x: number,
+  y: number,
+  t: number,
+  bed: number,
+  out: ColumnSample,
+  zetas: Float64Array,
+): void {
+  source.column(x, y, t, zetas, out);
+  if (out.eta - bed > DRY) return;
+  out.eta = bed;
+  for (const a of [out.head, out.u, out.v, out.w]) a.fill(0, 0, zetas.length);
+}
+
 /** Sample the slice at time t. `scratch` holds at least `levels` values per array. */
 export function sampleSection(
   source: SectionSource,
@@ -96,7 +118,22 @@ export function sampleSection(
     const px = x + s * dirX;
     const py = y + s * dirY;
     // The slice stops at the seabed, which may rise toward a coast.
-    const h = Math.max(source.seabedDepth(px, py), 0.01);
+    const bed = source.seabedDepth(px, py);
+    if (bed <= 0) {
+      onSeabed = true;
+      sampleLand(source, px, py, t, -bed, scratch, zetas.fill(0));
+      eta[i] = scratch.eta;
+      for (let j = 0; j < levels; j++) {
+        const share = levelShare(j, levels);
+        const o = (j * columns + i) * SECTION_CHANNELS;
+        field[o] = scratch.eta + (-bed - scratch.eta) * share;
+        field[o + 1] = scratch.head[j]!;
+        field[o + 2] = scratch.u[j]! * dirX + scratch.v[j]! * dirY;
+        field[o + 3] = scratch.w[j]! * (1 - share);
+      }
+      continue;
+    }
+    const h = Math.max(bed, 0.01);
     const depth = Math.min(request.depth, h);
     if (h <= request.depth) onSeabed = true;
     for (let j = 0; j < levels; j++) zetas[j] = -depth * levelShare(j, levels);

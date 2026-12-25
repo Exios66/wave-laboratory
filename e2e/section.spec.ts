@@ -51,3 +51,29 @@ test('the cross-section opens, follows its controls and closes', async ({ page }
   await expect.poll(() => page.evaluate(section), { timeout: 30_000 }).toBeNull();
   expect(errors).toEqual([]);
 });
+
+test('in a basin the colours span its own water, also reopened while paused', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors = trackErrors(page);
+  await page.addInitScript(() => localStorage.setItem('wave-lab:performance', 'low'));
+  await page.goto('/?gfx=full');
+  await expect(page.getByRole('status').filter({ hasText: 'Simulation running' })).toBeAttached({
+    timeout: 60_000,
+  });
+  await page.getByRole('button', { name: 'Presets' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Dam break in a basin' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  const toggle = page.getByRole('button', { name: 'Cross-section' });
+  const card = page.getByRole('region', { name: 'Cross-section' });
+  await toggle.click();
+  // The dam holds 3 m of water above still level; the sea outside is nearly flat.
+  await expect(card).toContainText('+30.2 kPa', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await toggle.click();
+  await expect.poll(() => page.evaluate(section), { timeout: 30_000 }).toBeNull();
+  await toggle.click();
+  await expect(card.getByTestId('section-size')).toContainText(/m long, .* m deep/, {
+    timeout: 30_000,
+  });
+  expect(errors).toEqual([]);
+});

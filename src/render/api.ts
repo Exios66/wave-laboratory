@@ -124,8 +124,11 @@ export interface RendererStats {
   water: WaterStats;
   /** Close-up ship detail as of the last frame, for the quality-switch tests. */
   ship: ShipStats;
-  /** The cross-section as drawn (size [m]), or null while it is off. */
-  section: { length: number; depth: number } | null;
+  /**
+   * The cross-section as drawn: size [m], and the elevation [m] and speed [m/s] at the ends of its
+   * colour scale. Null while it is off.
+   */
+  section: { length: number; depth: number; height: number; velocity: number } | null;
   /** Chance events in the sky as of the last frame (render/sky). */
   events: EventStats;
   /**

@@ -12,6 +12,7 @@ import {
   type SectionSlice,
 } from '../../sim/section';
 import {
+  bedHeight,
   blendSlices,
   niceStep,
   sameGrid,
@@ -130,6 +131,7 @@ export class SectionView {
   private readonly faceData: THREE.BufferAttribute;
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly ribbonPos: THREE.BufferAttribute;
+  private readonly ribbonAlpha: THREE.BufferAttribute;
   private readonly floor: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly floorPos: THREE.BufferAttribute;
   private readonly floorData: THREE.BufferAttribute;
@@ -137,6 +139,7 @@ export class SectionView {
   private readonly trailPos: THREE.BufferAttribute;
   private readonly dots: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly dotPos: THREE.BufferAttribute;
+  private readonly dotAlpha: THREE.BufferAttribute;
   private readonly tracers = new SectionTracers();
   private slice: SectionSlice | null = null;
   private previous: SectionSlice | null = null;
@@ -177,7 +180,7 @@ export class SectionView {
 
     const ribbonGeo = new THREE.BufferGeometry();
     this.ribbonPos = attribute(ribbonGeo, 'position', 3, 2 * COLS);
-    attribute(ribbonGeo, 'aAlpha', 1, 2 * COLS).array.fill(0.95);
+    this.ribbonAlpha = attribute(ribbonGeo, 'aAlpha', 1, 2 * COLS);
     const strip: number[] = [];
     for (let i = 0; i < COLS - 1; i++) {
       const a = 2 * i;
@@ -201,7 +204,7 @@ export class SectionView {
     this.trails = new THREE.LineSegments(trailGeo, lineMaterial(0xffffff));
     const dotGeo = new THREE.BufferGeometry();
     this.dotPos = attribute(dotGeo, 'position', 3, n);
-    attribute(dotGeo, 'aAlpha', 1, n).array.fill(1);
+    this.dotAlpha = attribute(dotGeo, 'aAlpha', 1, n);
     this.dots = new THREE.Points(dotGeo, lineMaterial(0xffffff, 6));
 
     this.object.name = 'cross-section';
@@ -300,7 +303,8 @@ export class SectionView {
         const along =
           (col / (s.columns - 1) - 0.5) * s.length + (i === 0 ? -APRON : apron ? APRON : 0);
         // Out on the apron the water lies flat, so the face ends level.
-        const z = ground ? -s.depth : s.field[o]! - (apron ? s.eta[col]! * (1 - j / ROWS) : 0);
+        let z = ground ? -s.depth : s.field[o]!;
+        if (apron && !ground) z = Math.min(0, z - s.eta[col]! * (1 - j / ROWS));
         const v = j * COLS + i;
         pos[3 * v] = s.x + along * s.dirX;
         pos[3 * v + 1] = z;
@@ -340,8 +344,13 @@ export class SectionView {
       const y = s.y + along * s.dirY + lift * ny;
       this.ribbonPos.setXYZ(2 * i, x, eta + thick, -y);
       this.ribbonPos.setXYZ(2 * i + 1, x, eta - thick * 0.4, -y);
+      // No water line on dry land.
+      const bed = s.field[((s.levels - 1) * s.columns + col) * SECTION_CHANNELS]!;
+      const alpha = apron === 0 && eta - bed < 1e-3 ? 0 : 0.95;
+      this.ribbonAlpha.setX(2 * i, alpha);
+      this.ribbonAlpha.setX(2 * i + 1, alpha);
     }
-    this.ribbonPos.needsUpdate = true;
+    this.ribbonPos.needsUpdate = this.ribbonAlpha.needsUpdate = true;
   }
 
   private writeTracers(s: SectionSlice, nx: number, ny: number, distance: number): void {
@@ -349,8 +358,12 @@ export class SectionView {
     const p: [number, number] = [0, 0];
     const pos = this.trailPos.array as Float32Array;
     for (let n = 0; n < this.tracers.count; n++) {
+      // No particle where there is ground: its trail shrinks to a point.
+      this.tracers.point(n, 0, s, p);
+      const wet = p[1] >= bedHeight(s, p[0]);
+      this.dotAlpha.setX(n, wet ? 1 : 0);
       for (let q = 0; q < TRAIL_POINTS; q++) {
-        this.tracers.point(n, q, s, p);
+        if (wet) this.tracers.point(n, q, s, p);
         const v = 3 * (n * TRAIL_POINTS + q);
         pos[v] = s.x + p[0] * s.dirX + lift * nx;
         pos[v + 1] = p[1];
@@ -359,7 +372,7 @@ export class SectionView {
       const o = 3 * n * TRAIL_POINTS;
       this.dotPos.setXYZ(n, pos[o]!, pos[o + 1]!, pos[o + 2]!);
     }
-    this.trailPos.needsUpdate = this.dotPos.needsUpdate = true;
+    this.trailPos.needsUpdate = this.dotPos.needsUpdate = this.dotAlpha.needsUpdate = true;
   }
 
   dispose(): void {

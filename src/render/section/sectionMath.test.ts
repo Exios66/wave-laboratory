@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createColumnSample, OceanField } from '../../ocean/oceanField';
 import { EnvironmentSchema } from '../../schema/experiment';
-import { SECTION_LEVELS, sampleSection, type SectionSlice } from '../../sim/section';
 import {
+  SECTION_CHANNELS,
+  SECTION_LEVELS,
+  sampleSection,
+  type SectionSlice,
+} from '../../sim/section';
+import {
+  bedHeight,
   blendSlices,
   niceStep,
   sameGrid,
@@ -77,6 +83,17 @@ describe('slice reading', () => {
       expect(got.u).toBeCloseTo(want.u, 1);
       expect(got.w).toBeCloseTo(want.w, 1);
     }
+  });
+
+  it('knows the ground under each place, for the particles that have no water', () => {
+    const s = at(field(4000), 2);
+    expect(bedHeight(s, 12)).toBeCloseTo(-60, 5);
+    // The bed rises to 3 m above still water in the right-hand column.
+    const last = (s.levels * s.columns - 1) * SECTION_CHANNELS;
+    s.field[last] = 3;
+    expect(bedHeight(s, 150)).toBeCloseTo(3, 3);
+    expect(bedHeight(s, 150 - 300 / (s.columns - 1) / 2)).toBeCloseTo(-28.5, 3);
+    expect(bedHeight(s, 9000)).toBeCloseTo(3, 3);
   });
 
   it('blends two slices of one grid and refuses others', () => {

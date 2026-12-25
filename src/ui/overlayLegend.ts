@@ -39,12 +39,16 @@ function num(v: number): string {
   return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
 }
 
-/** Legend of the cross-section's cut face (colours: render/section/SectionView.ts). */
+/**
+ * Legend of the cross-section's cut face (colours: render/section/SectionView.ts). `drawn`: the
+ * elevation and speed ranges the view colours the face by, once it draws one.
+ */
 export function sectionLegend(
   field: SectionField,
   input: Pick<LegendInput, 'hs' | 'rho' | 'g'>,
+  drawn?: { height: number; velocity: number } | null,
 ): LegendSpec {
-  const sc = overlayScale(input.hs, input.rho, input.g);
+  const sc = drawn ?? overlayScale(input.hs, input.rho, input.g);
   if (field === 'speed') {
     return {
       title: 'Speed of the water',
@@ -53,7 +57,7 @@ export function sectionLegend(
       note: 'Motion caused by the waves; the current is left out.',
     };
   }
-  const kpa = sc.pressure / 1000;
+  const kpa = (input.rho * input.g * sc.height) / 1000;
   return {
     title: 'Pressure from the waves',
     gradient: 'linear-gradient(90deg,#c7ebff,#408cf2 38%,#083048 50%,#f07326 62%,#ffd473)',

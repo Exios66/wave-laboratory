@@ -1,8 +1,20 @@
 import { useEffect, useState } from 'react';
-import type { SectionAlign, SectionField } from '../../render/api';
+import type { RendererStats, SectionAlign, SectionField } from '../../render/api';
 import { sectionLegend } from '../overlayLegend';
 import { getRuntime } from '../runtime';
 import { useLab } from '../store';
+
+type Drawn = NonNullable<RendererStats['section']>;
+
+function sameDrawn(a: Drawn | null, b: Drawn | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.length === b.length &&
+    a.depth === b.depth &&
+    a.height === b.height &&
+    a.velocity === b.velocity
+  );
+}
 
 /** Controls, colour scale and readout of the cross-section view. */
 export function SectionCard() {
@@ -11,20 +23,18 @@ export function SectionCard() {
   const hs = useLab((s) => s.oceanHs);
   const rho = useLab((s) => s.experiment.environment.waterDensity);
   const g = useLab((s) => s.experiment.environment.gravity);
-  const [size, setSize] = useState<{ length: number; depth: number } | null>(null);
+  const [drawn, setDrawn] = useState<Drawn | null>(null);
   useEffect(() => {
     const read = () => {
       const next = getRuntime().rendererApi?.stats.section ?? null;
-      setSize((was) =>
-        was?.length === next?.length && was?.depth === next?.depth ? was : next && { ...next },
-      );
+      setDrawn((was) => (sameDrawn(was, next) ? was : next && { ...next }));
     };
     read();
     const id = window.setInterval(read, 250);
     return () => window.clearInterval(id);
   }, []);
   const set = useLab.getState().setSection;
-  const spec = sectionLegend(field, { hs, rho, g });
+  const spec = sectionLegend(field, { hs, rho, g }, drawn);
   return (
     <section className="hud__card legend section-card" aria-label="Cross-section">
       <div className="section-card__selects">
@@ -67,8 +77,8 @@ export function SectionCard() {
         Show water particles and their paths
       </label>
       <p className="legend__note" data-testid="section-size">
-        {size
-          ? `${metres(size.length)} long, ${metres(size.depth)} deep. Zoom to change it.`
+        {drawn
+          ? `${metres(drawn.length)} long, ${metres(drawn.depth)} deep. Zoom to change it.`
           : 'Cutting the sea…'}
       </p>
     </section>

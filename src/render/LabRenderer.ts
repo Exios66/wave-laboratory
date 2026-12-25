@@ -25,7 +25,7 @@ import type { BasinInfo } from '../ocean/basin/basin';
 import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import { currentVelocity } from '../ocean/current';
-import { overlayScale } from '../ocean/overlays';
+import { basinScale, overlayScale } from '../ocean/overlays';
 import { waterOptics } from '../ocean/waterTypes';
 import {
   DEFAULT_WEATHER,
@@ -1967,7 +1967,9 @@ export class LabRenderer implements LabRendererApi {
     if (!this.sectionSettings.on || (this.mode !== 'orbit' && this.mode !== 'follow')) return null;
     const c = this.orbitCentre;
     const cam = this.camera.position;
-    let [dirX, dirY] = this.mainDirection ?? [1, 0];
+    // The waves of a basin run along it, whatever the sea outside does.
+    const basin = this.basin.at(c.x, -c.z);
+    let [dirX, dirY] = basin ? [basin.dirX, basin.dirY] : (this.mainDirection ?? [1, 0]);
     const focus = this.sectionSettings.align === 'ship' ? this.focusVessel() : undefined;
     if (this.sectionSettings.align === 'view') {
       dirX = cam.z - c.z;
@@ -2001,14 +2003,19 @@ export class LabRenderer implements LabRendererApi {
       this.applyOceanDefines();
     }
     const drawn = this.section.current;
-    this.stats.section = on && drawn ? { length: drawn.length, depth: drawn.depth } : null;
+    const g = this.env?.gravity ?? 9.80665;
+    const basin = drawn && this.basin.at(drawn.x, drawn.y);
+    const { height, velocity } = basin
+      ? basinScale(basin, 1025, g)
+      : overlayScale(this.hs, 1025, g);
+    this.stats.section =
+      on && drawn ? { length: drawn.length, depth: drawn.depth, height, velocity } : null;
     this.basin.cut(on ? this.section.plane : null);
     if (!on) return;
-    const scale = overlayScale(this.hs, 1025, this.env?.gravity ?? 9.80665);
     this.section.update(
       t,
       this.camera,
-      { height: scale.height, velocity: scale.velocity },
+      { height, velocity },
       0.45 + 0.55 * this.lightLevel,
       this.renderer.getPixelRatio(),
     );

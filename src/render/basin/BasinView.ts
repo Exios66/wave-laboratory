@@ -162,6 +162,16 @@ export class BasinView {
     return this.info ? Math.max(this.info.length, this.info.width) : 0;
   }
 
+  /** The basin when a world point (x east, y north) lies in it. */
+  at(x: number, y: number): BasinInfo | null {
+    const b = this.info;
+    if (!b) return null;
+    const [ex, ey] = [x - b.x, y - b.y];
+    const along = Math.abs(ex * b.dirX + ey * b.dirY);
+    const across = Math.abs(ey * b.dirX - ex * b.dirY);
+    return along <= b.length / 2 && across <= b.width / 2 ? b : null;
+  }
+
   set(info: BasinInfo | null): void {
     this.clear();
     this.info = info;

@@ -46,6 +46,25 @@ export function overlayScale(hs: number, rho: number, g: number): OverlayScale {
   };
 }
 
+/**
+ * The same for the grid-solved water of a basin, which has nothing to do with the sea outside.
+ * `height` is the shading height of `BasinInfo`: 0.6 × the most the water starts or is fed with.
+ * Its waves are long, so the water moves at η·√(g/d).
+ */
+export function basinScale(
+  basin: { height: number; depth: number },
+  rho: number,
+  g: number,
+): OverlayScale {
+  const a = Math.max(0.01, basin.height / 0.6);
+  return {
+    height: a,
+    velocity: a * Math.sqrt(g / basin.depth),
+    pressure: rho * g * a,
+    energy: 0.5 * rho * g * a * a,
+  };
+}
+
 export interface RegularOverlay {
   eta: number;
   /** Surface particle velocity [m/s] (linear theory, unit choppiness). */

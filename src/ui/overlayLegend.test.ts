@@ -43,6 +43,10 @@ describe('overlay legends', () => {
     // Top of the scale: the pressure under 0.75 H_s of water, 15.1 kPa.
     expect(sectionLegend('pressure', input).ticks).toEqual(['−15.1 kPa', '0', '+15.1 kPa']);
     expect(sectionLegend('speed', input).ticks.at(-1)).toMatch(/^1\.71 m\/s$/);
+    // As drawn, when the view says so: in a basin the sea outside has no part in it.
+    const drawn = { height: 3, velocity: 4 };
+    expect(sectionLegend('pressure', input, drawn).ticks.at(-1)).toBe('+30.2 kPa');
+    expect(sectionLegend('speed', input, drawn).ticks.at(-1)).toMatch(/^4(\.0+)? m\/s$/);
   });
 
   it('explains the breaking flag with its threshold', () => {

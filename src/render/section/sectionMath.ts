@@ -71,12 +71,26 @@ export interface SliceSample {
   w: number;
 }
 
+/** Column left of `s` metres along the slice, and the share of the way to the next one. */
+function columnAt(slice: SectionSlice, s: number): [number, number] {
+  const last = slice.columns - 1;
+  const f = Math.min(Math.max((s / slice.length + 0.5) * last, 0), last - 1e-6);
+  const i = Math.floor(f);
+  return [i, f - i];
+}
+
+/** Where the slice's water ends at `s` metres along it: the seabed, or the slice's own floor. */
+export function bedHeight(slice: SectionSlice, s: number): number {
+  const [i, tx] = columnAt(slice, s);
+  const z = (col: number) =>
+    slice.field[((slice.levels - 1) * slice.columns + col) * SECTION_CHANNELS]!;
+  return z(i) + (z(i + 1) - z(i)) * tx;
+}
+
 /** Read the slice at `s` metres along it and height z (clamped into the water). */
 export function sampleSlice(slice: SectionSlice, s: number, z: number): SliceSample {
   const { columns, levels, field, eta } = slice;
-  const f = Math.min(Math.max((s / slice.length + 0.5) * (columns - 1), 0), columns - 1.000001);
-  const i = Math.floor(f);
-  const tx = f - i;
+  const [i, tx] = columnAt(slice, s);
   const read = (col: number): [number, number, number] => {
     const o = (j: number) => (j * columns + col) * SECTION_CHANNELS;
     let j = 0;

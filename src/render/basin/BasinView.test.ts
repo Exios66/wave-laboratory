@@ -31,6 +31,18 @@ describe('BasinView', () => {
     }
   });
 
+  it('knows which points of the world lie in it', () => {
+    const { info } = basin({ x: 30, y: -12, headingDeg: 0 }); // 60 m north–south, 20 m across
+    const view = new BasinView();
+    expect(view.at(30, -12)).toBeNull();
+    view.set(info);
+    expect(view.at(30, 17)).toBe(info);
+    expect(view.at(39, -12)).toBe(info);
+    expect(view.at(30, 19)).toBeNull();
+    expect(view.at(41, -12)).toBeNull();
+    view.dispose();
+  });
+
   it('leaves the ocean whole without a basin', () => {
     const view = new BasinView();
     view.set(basin().info);
