@@ -96,6 +96,8 @@ export class LabRuntime {
   private synced = false;
   /** The simulation stopped with an error; nothing waits for it. */
   private failed = false;
+  /** Its 3D view could not start, so its clock does not run either; nothing waits for it. */
+  private blind = false;
   private renderer: LabRendererApi | null = null;
   private raf = 0;
   /** Bumped by every detach(); a renderer resolving under an older value is stale. */
@@ -126,6 +128,8 @@ export class LabRuntime {
   private clockStamp = 0;
   /** Where the sea surface was last asked for (to re-ask while paused when the camera moves). */
   private surfaceProbe: CameraProbe | null = null;
+  /** The last frame shows weather from before an edit (a paused view asks for a new one). */
+  private staleWeather = false;
   /** The latest coast window from the worker (null: the open sea). */
   private coast: CoastWindow | null = null;
   /** The latest second-order bound waves, for a renderer that attaches while paused. */
@@ -218,7 +222,10 @@ export class LabRuntime {
     else if (s.experiment.quality !== prev.experiment.quality) this.pushPost();
     // Visual-only weather edits do not reload; the worker still needs them for its readouts.
     const { weather } = this.experiment(s);
-    if (weather !== this.experiment(prev).weather) this.client.setWeather(weather);
+    if (weather === this.experiment(prev).weather) return;
+    this.client.setWeather(weather);
+    // Under scheduled weather the view takes its sky from the frames.
+    this.staleWeather = true;
   }
 
   /** Overlay, camera and selection: how the scene is looked at. */
@@ -311,6 +318,7 @@ export class LabRuntime {
     this.loadedRevision = s.revision;
     // The load brings the coast round the start: a paused view asks again for its own.
     this.surfaceProbe = null;
+    this.staleWeather = false;
     this.synced = false;
     this.failed = false;
     this.out.telemetry.clear();
@@ -387,6 +395,7 @@ export class LabRuntime {
     } catch (err) {
       if (!current()) return;
       const message = err instanceof Error ? err.message : String(err);
+      this.blind = true;
       this.out.unsupported(message);
       return;
     }
@@ -396,6 +405,7 @@ export class LabRuntime {
       return;
     }
     this.renderer = renderer;
+    this.blind = false;
     const s = useLab.getState();
     // Edits made while the renderer loaded skipped the store subscription; take them now.
     this.clockHours = s.timeOfDay;
@@ -586,7 +596,7 @@ export class LabRuntime {
       const ready = this.out.ready();
       if (s.playing && ready) {
         if (!this.waitsForFollower()) this.client.advance(wall * s.timeScale, probe);
-      } else if (probe && ready) this.probeWhilePaused(probe);
+      } else if (ready) this.probeWhilePaused(probe);
       this.advanceDisplayClock(wall, s.playing && ready, s.timeScale);
       this.advanceClock(now, wall, s);
     }
@@ -608,7 +618,7 @@ export class LabRuntime {
 
   private waitsForFollower(): boolean {
     const f = this.follower;
-    return !!f && !f.failed && (!f.synced || this.simT - f.simT > MAX_LEAD);
+    return !!f && !f.failed && !f.blind && (!f.synced || this.simT - f.simT > MAX_LEAD);
   }
 
   /** Bring a comparison to the time, the clock and the camera of the lab. */
@@ -616,7 +626,7 @@ export class LabRuntime {
     if (this.synced && lead.synced && !this.client.busy) {
       const behind = lead.simT - this.simT;
       if (behind > 1e-6) this.client.advance(behind, probe);
-      else if (probe && !useLab.getState().playing) this.probeWhilePaused(probe);
+      else if (!useLab.getState().playing) this.probeWhilePaused(probe);
     }
     this.displayT = lead.displayT;
     if (this.clockHours !== lead.clockHours) {
@@ -645,18 +655,27 @@ export class LabRuntime {
   }
 
   /** Paused: the waves stand still but the camera can still move below them. */
-  private probeWhilePaused(probe: CameraProbe): void {
+  private probeWhilePaused(probe: CameraProbe | undefined): void {
+    if (!probe && !this.staleWeather) {
+      // Nothing to ask for: the view drops what it had (a cross-section), so forget it here too.
+      this.surfaceProbe = null;
+      return;
+    }
     const last = this.surfaceProbe;
     const near = (a: { x: number; y: number }, b: { x: number; y: number }) =>
       Math.hypot(a.x - b.x, a.y - b.y) < 0.5;
     if (
+      !this.staleWeather &&
+      probe &&
       last &&
       near(probe, last) &&
       near(probe.coast ?? probe, last.coast ?? last) &&
       sameSection(probe.section, last.section)
     )
       return;
-    if (this.client.probe(probe)) this.surfaceProbe = probe;
+    const sent = this.client.probe(probe);
+    this.surfaceProbe = (sent && probe) || null;
+    if (sent) this.staleWeather = false;
   }
 
   private advanceClock(now: number, wall: number, s: ReturnType<typeof useLab.getState>): void {
