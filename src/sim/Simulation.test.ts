@@ -93,6 +93,26 @@ function stubVessel(id: string): SimVessel & { steps: number } {
 describe('Simulation', () => {
   const exp = presetExperiment('moderate-sea');
 
+  it('sends each second-order spectrum with one frame only, and none when it is off', () => {
+    const make = (secondOrder: boolean) =>
+      new Simulation(
+        { ...exp, environment: { ...exp.environment, secondOrder } },
+        { createVessel: (v) => stubVessel(v.id) },
+      );
+    const off = make(false);
+    expect(off.frame().bound).toBeUndefined();
+    expect(off.diagnostics().secondOrder).toBeUndefined();
+    const sim = make(true);
+    expect(sim.diagnostics().secondOrder!.share).toBeGreaterThan(0.5);
+    const times: number[] = [];
+    for (let i = 0; i < 30; i++) {
+      times.push(...(sim.frame().bound ?? []).map((b) => Math.round(b.t * 1000)));
+      sim.step(2);
+    }
+    expect(new Set(times).size).toBe(times.length);
+    expect(times.slice(0, 4)).toEqual([0, 50, 100, 150]);
+  });
+
   it('advances in fixed steps and records at a fixed rate', () => {
     const vessels: ReturnType<typeof stubVessel>[] = [];
     const sim = new Simulation(exp, {
@@ -140,6 +160,21 @@ describe('Simulation', () => {
     }
     // Held within a time slot.
     expect(sim.frame({ x: 0, y: 0, crests: { x: 50, y: 20 } }).crests).toBe(f.crests);
+  });
+
+  it('samples the cross-section the probe asks for, and only then', () => {
+    const sim = new Simulation(exp, { createVessel: (c) => stubVessel(c.id) });
+    const section = { x: 5, y: -3, dirX: 0.6, dirY: 0.8, length: 200, depth: 30 };
+    expect(sim.frame({ x: 0, y: 0 }).section).toBeUndefined();
+    const slice = sim.frame({ x: 0, y: 0, section }).section!;
+    expect(slice.t).toBe(sim.time);
+    expect(slice.eta[(slice.columns - 1) / 2]).toBeCloseTo(
+      sim.field.surface(5, -3, sim.time).eta,
+      5,
+    );
+    expect(sim.frame({ x: 0, y: 0, section: { ...section, dirX: 0, dirY: 0 } }).section).toBe(
+      undefined,
+    );
   });
 
   it('reports diagnostics with the represented Hs', () => {

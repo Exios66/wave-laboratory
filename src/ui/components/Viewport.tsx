@@ -1,17 +1,30 @@
 import { beaufortFromWind } from '../../core/units';
-import { useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
 import { legendSpec } from '../overlayLegend';
+import { SectionCard } from './SectionCard';
 import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../../render/rideViews';
 import { errorText, isChunkLoadError } from '../errorText';
 import { getRuntime } from '../runtime';
 import { useLab } from '../store';
 import { dayPhase, formatClock } from './clock';
+import { ErrorBoundary } from './ErrorBoundary';
 import { fmt } from './fields';
 import { Icon } from './icons';
 import { Minimap } from './Minimap';
 import { formatRideTelemetry } from './rideHud';
 import { ExpandViewButton, RevealButtons } from './Splitters';
+
+/** The second view and everything only it needs. */
+const ComparePane = lazy(() => import('./ComparePane'));
 
 const CAMERAS: { mode: CameraMode; label: string; needsVessel: boolean }[] = [
   { mode: 'orbit', label: 'Orbit', needsVessel: false },
@@ -36,6 +49,7 @@ export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const status = useLab((s) => s.status);
   const error = useLab((s) => s.error);
+  const compare = useLab((s) => s.compare);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -43,8 +57,9 @@ export function Viewport() {
     const rt = getRuntime();
     // The renderer (three.js and every scenery layer) is its own chunk: the app shell paints
     // first. The runtime disposes a renderer that resolves after this effect was cleaned up.
-    void rt.attach(canvas, async (c) => {
+    void rt.attach(canvas, async (c, current) => {
       const { LabRenderer } = await import('../../render/LabRenderer');
+      if (!current()) return null;
       return new LabRenderer(c, {
         onContextLost: () =>
           useLab.getState().notify('warning', 'Graphics context lost — trying to restore…'),
@@ -55,45 +70,61 @@ export function Viewport() {
   }, []);
 
   return (
-    <main className="viewport app__viewport" aria-labelledby="viewport-title" id="viewport">
+    <main
+      className="viewport app__viewport"
+      aria-labelledby="viewport-title"
+      id="viewport"
+      data-compare={compare || undefined}
+    >
       <h2 id="viewport-title" className="visually-hidden">
         3D view
       </h2>
-      <canvas
-        ref={canvasRef}
-        id="viewport-canvas"
-        tabIndex={0}
-        aria-label="3D ocean view. Drag to orbit, scroll to zoom, click a vessel or gauge to select it. With the view focused, use arrow keys to orbit, plus and minus to zoom and Home to reset."
-        aria-describedby="viewport-desc"
-        onKeyDown={(e) => {
-          const r = getRuntime().rendererApi;
-          if (!r) return;
-          const map: Record<string, Parameters<typeof r.nudgeCamera>[0]> = {
-            ArrowLeft: 'left',
-            ArrowRight: 'right',
-            ArrowUp: 'up',
-            ArrowDown: 'down',
-            '+': 'in',
-            '=': 'in',
-            '-': 'out',
-            Home: 'reset',
-          };
-          const action = map[e.key];
-          if (action) {
-            e.preventDefault();
-            r.nudgeCamera(action);
-          }
-        }}
-        onClick={(e) => {
-          const r = getRuntime().rendererApi;
-          if (!r) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top);
-          const lab = useLab.getState();
-          if (hit?.kind === 'vessel' && hit.id) lab.select({ kind: 'vessel', id: hit.id });
-          else if (hit?.kind === 'probe' && hit.id) lab.select({ kind: 'probe', id: hit.id });
-        }}
-      />
+      <div className="viewport__stage">
+        <div className="viewport__pane">
+          <canvas
+            ref={canvasRef}
+            id="viewport-canvas"
+            tabIndex={0}
+            aria-label="3D ocean view. Drag to orbit, scroll to zoom, click a vessel or gauge to select it. With the view focused, use arrow keys to orbit, plus and minus to zoom and Home to reset."
+            aria-describedby="viewport-desc"
+            onKeyDown={(e) => {
+              const r = getRuntime().rendererApi;
+              if (!r) return;
+              const map: Record<string, Parameters<typeof r.nudgeCamera>[0]> = {
+                ArrowLeft: 'left',
+                ArrowRight: 'right',
+                ArrowUp: 'up',
+                ArrowDown: 'down',
+                '+': 'in',
+                '=': 'in',
+                '-': 'out',
+                Home: 'reset',
+              };
+              const action = map[e.key];
+              if (action) {
+                e.preventDefault();
+                r.nudgeCamera(action);
+              }
+            }}
+            onClick={(e) => {
+              const r = getRuntime().rendererApi;
+              if (!r) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const hit = r.pick(e.clientX - rect.left, e.clientY - rect.top);
+              const lab = useLab.getState();
+              if (hit?.kind === 'vessel' && hit.id) lab.select({ kind: 'vessel', id: hit.id });
+              else if (hit?.kind === 'probe' && hit.id) lab.select({ kind: 'probe', id: hit.id });
+            }}
+          />
+        </div>
+        {compare && status !== 'unsupported' && (
+          <ErrorBoundary area="comparison">
+            <Suspense fallback={null}>
+              <ComparePane />
+            </Suspense>
+          </ErrorBoundary>
+        )}
+      </div>
       <p id="viewport-desc" className="visually-hidden">
         The scene shows the simulated sea surface and vessels. All values shown visually are also
         available as text in the inspector and in the statistics tab.
@@ -126,15 +157,44 @@ export function Viewport() {
   );
 }
 
-function Hud() {
+/** Time, sea and wind of the moment. */
+function HudStats() {
   const t = useLab((s) => s.frame?.t ?? 0);
   const lagging = useLab((s) => s.frame?.lagging ?? false);
-  const hs = useLab((s) => s.diagnostics?.hs);
+  const hs = useLab((s) => s.frame?.hs ?? s.diagnostics?.hs);
   const weather = useLab((s) => s.frame?.weather);
-  const status = useLab((s) => s.status);
-  const error = useLab((s) => s.error);
+  return (
+    <dl className="hud__stats">
+      <div>
+        <dt>t</dt>
+        <dd>{fmt(t, 1, 's')}</dd>
+      </div>
+      <div>
+        <dt>Hs</dt>
+        <dd>{fmt(hs, 2, 'm')}</dd>
+      </div>
+      {weather && (
+        <div title={`Wind from ${weather.windFromDeg.toFixed(0)}° (at the origin)`}>
+          <dt>Wind</dt>
+          <dd>
+            {fmt(weather.windSpeed, 0, 'm/s')} · Bf {beaufortFromWind(weather.windSpeed)}
+            {weather.squall > 0.3 ? ' · squall' : weather.rainMmH > 0.5 ? ' · rain' : ''}
+          </dd>
+        </div>
+      )}
+      <HudClock />
+      {lagging && (
+        <div>
+          <dt className="visually-hidden">Status</dt>
+          <dd style={{ color: '#fbbf24' }}>slower than real time</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function CameraPicker() {
   const camera = useLab((s) => s.camera);
-  const overlay = useLab((s) => s.overlay);
   const cameraTarget = useLab((s) => s.cameraTarget);
   const groundCamera = useLab((s) => s.groundCamera);
   const selection = useLab((s) => s.selection);
@@ -145,88 +205,107 @@ function Hud() {
     selection?.kind === 'vessel' ? selection.id : (cameraTarget ?? vessels[0]?.id ?? null);
 
   return (
+    <div className="segmented" role="radiogroup" aria-label="Camera">
+      {CAMERAS.map((c) => {
+        const disabled = c.needsVessel && !selectedVessel;
+        return (
+          <button
+            key={c.mode}
+            type="button"
+            role="radio"
+            aria-checked={camera === c.mode}
+            disabled={disabled}
+            onClick={() => lab().setCamera(c.mode, c.needsVessel ? selectedVessel : cameraTarget)}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+              e.preventDefault();
+              const enabled = CAMERAS.filter((x) => !(x.needsVessel && !selectedVessel));
+              const i = enabled.findIndex((x) => x.mode === camera);
+              const next =
+                enabled[(i + (e.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]!;
+              lab().setCamera(next.mode, next.needsVessel ? selectedVessel : cameraTarget);
+              const group = e.currentTarget.parentElement;
+              requestAnimationFrame(() =>
+                group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(),
+              );
+            }}
+            tabIndex={camera === c.mode || (camera === 'plane' && groundCamera === c.mode) ? 0 : -1}
+          >
+            {c.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A button of the view that stays pressed while its view is open. */
+function HudToggle(props: {
+  icon: ComponentProps<typeof Icon>['name'];
+  on: boolean;
+  title: string;
+  titleOn: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="hud__plane"
+      aria-pressed={props.on}
+      title={props.on ? props.titleOn : props.title}
+      onClick={props.onClick}
+    >
+      <Icon name={props.icon} size={16} />
+      {props.children}
+    </button>
+  );
+}
+
+function Hud() {
+  const status = useLab((s) => s.status);
+  const error = useLab((s) => s.error);
+  const camera = useLab((s) => s.camera);
+  const overlay = useLab((s) => s.overlay);
+  const sectionOn = useLab((s) => s.section.on);
+  const compare = useLab((s) => s.compare);
+  const lab = useLab.getState;
+
+  return (
     <div className="hud">
       <div className="hud__row">
         <div className="hud__card">
-          <dl className="hud__stats">
-            <div>
-              <dt>t</dt>
-              <dd>{fmt(t, 1, 's')}</dd>
-            </div>
-            <div>
-              <dt>Hs</dt>
-              <dd>{fmt(hs, 2, 'm')}</dd>
-            </div>
-            {weather && (
-              <div title={`Wind from ${weather.windFromDeg.toFixed(0)}° (at the origin)`}>
-                <dt>Wind</dt>
-                <dd>
-                  {fmt(weather.windSpeed, 0, 'm/s')} · Bf {beaufortFromWind(weather.windSpeed)}
-                  {weather.squall > 0.3 ? ' · squall' : weather.rainMmH > 0.5 ? ' · rain' : ''}
-                </dd>
-              </div>
-            )}
-            <HudClock />
-            {lagging && (
-              <div>
-                <dt className="visually-hidden">Status</dt>
-                <dd style={{ color: '#fbbf24' }}>slower than real time</dd>
-              </div>
-            )}
-          </dl>
+          <HudStats />
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <div className="segmented" role="radiogroup" aria-label="Camera">
-            {CAMERAS.map((c) => {
-              const disabled = c.needsVessel && !selectedVessel;
-              return (
-                <button
-                  key={c.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={camera === c.mode}
-                  disabled={disabled}
-                  onClick={() =>
-                    lab().setCamera(c.mode, c.needsVessel ? selectedVessel : cameraTarget)
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-                    e.preventDefault();
-                    const enabled = CAMERAS.filter((x) => !(x.needsVessel && !selectedVessel));
-                    const i = enabled.findIndex((x) => x.mode === camera);
-                    const next =
-                      enabled[
-                        (i + (e.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length
-                      ]!;
-                    lab().setCamera(next.mode, next.needsVessel ? selectedVessel : cameraTarget);
-                    const group = e.currentTarget.parentElement;
-                    requestAnimationFrame(() =>
-                      group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(),
-                    );
-                  }}
-                  tabIndex={
-                    camera === c.mode || (camera === 'plane' && groundCamera === c.mode) ? 0 : -1
-                  }
-                >
-                  {c.label}
-                </button>
-              );
-            })}
-          </div>
-          <button
-            type="button"
-            className="hud__plane"
-            aria-pressed={camera === 'plane'}
-            title={
-              camera === 'plane'
-                ? 'Back to the previous view'
-                : 'Ride one of the lost flights for a bird’s-eye view of the lab'
-            }
+          <CameraPicker />
+          <HudToggle
+            icon="plane"
+            on={camera === 'plane'}
+            title="Ride one of the lost flights for a bird’s-eye view of the lab"
+            titleOn="Back to the previous view"
             onClick={() => lab().togglePlaneView()}
           >
-            <Icon name="plane" size={16} />
             {camera === 'plane' ? 'Land' : 'Plane'}
-          </button>
+          </HudToggle>
+          <HudToggle
+            icon="section"
+            on={sectionOn}
+            title="Cut the sea open to see how the water moves below the surface (X)"
+            titleOn="Close the cross-section"
+            onClick={() => lab().setSection({ on: !sectionOn })}
+          >
+            Cross-section
+          </HudToggle>
+          <HudToggle
+            icon="split"
+            on={compare}
+            title="Run another version of this scene beside it, on the same clock (S)"
+            titleOn="Close the split screen"
+            onClick={() => useLab.setState({ compare: !compare })}
+          >
+            Split screen
+          </HudToggle>
           <ExpandViewButton />
           <label className="visually-hidden" htmlFor="overlay-select">
             Surface overlay
@@ -257,6 +336,7 @@ function Hud() {
         {camera === 'plane' && <RideHud />}
         <DepthBadge />
         <div className="hud__corner">
+          {sectionOn && <SectionCard />}
           {overlay !== 'none' && <Legend mode={overlay} />}
           <Minimap />
         </div>

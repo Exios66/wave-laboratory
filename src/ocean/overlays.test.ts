@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WaveSystem } from '../schema/experiment';
 import { env, regular } from '../test/fixtures';
 import {
+  basinScale,
   BREAKING_JACOBIAN,
   energyDensity,
   nonlinearOverlay,
@@ -93,6 +94,16 @@ describe('overlay scales and energy', () => {
     expect(rough.energy).toBeCloseTo(0.5 * 1025 * 9.81 * 4.5 ** 2, 6);
     expect(rough.velocity).toBeGreaterThan(calm.velocity);
     expect(calm.velocity).toBeGreaterThan(0.1);
+  });
+
+  it('takes the ranges in a basin from its own waves, not from the sea outside', () => {
+    // A dam break, 3 m above still water on one side.
+    const s = basinScale({ height: 0.6 * 3, depth: 4 }, 1025, 9.81);
+    expect(s.height).toBeCloseTo(3, 9);
+    expect(s.pressure).toBeCloseTo(1025 * 9.81 * 3, 6);
+    // Long waves: u = η·√(g/d).
+    expect(s.velocity).toBeCloseTo(3 * Math.sqrt(9.81 / 4), 9);
+    expect(basinScale({ height: 0.02, depth: 0.4 }, 1000, 9.81).height).toBeGreaterThan(0.02);
   });
 
   it('flags breaking below a positive Jacobian threshold', () => {

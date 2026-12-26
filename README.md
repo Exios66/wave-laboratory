@@ -11,7 +11,7 @@
 [![Three.js / WebGL 2](https://img.shields.io/badge/Three.js-WebGL_2-2DD4BF?style=for-the-badge)](src/render)
 [![Deterministic](https://img.shields.io/badge/sea-deterministic_seed-38BDF8?style=for-the-badge)](docs/PLAN.md)
 
-[![1536 tests, unit and validation (Vitest)](https://img.shields.io/badge/tests-1536-informational)](#quickstart)
+[![1693 tests, unit and validation (Vitest)](https://img.shields.io/badge/tests-1693-informational)](#quickstart)
 [![Live demo](https://img.shields.io/badge/demo-live_on_Pages-6C63FF)](https://exios66.github.io/wave-laboratory/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](src/ui)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5_22-339933?logo=node.js&logoColor=white)](package.json)
@@ -32,7 +32,7 @@ instruments. Every experiment is **deterministic**: the same experiment file
 always produces the same sea, the same weather and the same ship response.
 
 <div align="center">
-<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 1536 unit and statistical physics tests." width="100%"/>
+<img src="docs/assets/readme/stats.svg" alt="11 parametric hull designs from a lifeboat to a Nimitz-class carrier; hull pressure integration over up to 280 water columns; four FFT cascades synthesize the surface from 1 km swell to centimetre ripples; 1693 unit and statistical physics tests." width="100%"/>
 </div>
 
 It runs entirely in your browser: a React 19 UI, a fixed-step physics kernel in
@@ -72,6 +72,25 @@ amplitude, then forgets it.
 Regular waves can follow Fenton's fifth-order Stokes theory or, in shallow
 water, the cnoidal solution of the Korteweg–de Vries equation; a solitary wave
 rolls through a basin as a single hump.
+
+</details>
+
+<details>
+<summary><b>Second-order waves — sharper crests in random seas</b></summary>
+
+Waves in a real sea push on each other: crests get sharper, troughs flatter and
+the water sinks a little under a group of high waves. Switch on second-order
+waves in an irregular sea and the ships, the gauges and the picture all get them.
+
+</details>
+
+<details>
+<summary><b>Basins — dam breaks, beaches, shoals and harbours</b></summary>
+
+Add a walled basin and its water is solved on a grid, with the shallow-water
+equations or a Boussinesq model that keeps short waves right. It can start as a
+dam break or a sloshing tank, run a wave up a beach, bend waves over a shoal or
+let the open sea into a harbour. Ships and gauges inside feel that water.
 
 </details>
 
@@ -140,6 +159,18 @@ instruments then prove the response: wave gauges, vessel motion recorders,
 Welch spectra, zero-crossing statistics, motion-sickness incidence and CSV
 export. The **Response** tab sweeps a ship through regular waves and plots her
 heave, pitch and roll against wave period.
+
+### Look inside, compare and automate
+
+- **Cross-section** (<kbd>X</kbd>) cuts the sea open and shows the pressure or
+  the speed of the water below, with drifting particles that trace the orbits.
+- **Split screen** (<kbd>S</kbd>) runs another version of the scene beside
+  yours, on the same clock and camera: linear waves, a lighter or deeper ship,
+  no coast, the other basin model, or the scene as it was when you pinned it.
+- **Schedule** makes things happen at set times: the wind rises, a wave system
+  grows, the weather turns, a ship gets an order, a rogue wave arrives.
+- **Script** runs your own experiments in JavaScript, in the app or with
+  `pnpm lab`, and gives a table, a chart and a CSV file.
 
 <details>
 <summary><b>Underwater view — Snell's window, depth-graded light</b></summary>
@@ -213,7 +244,7 @@ axe on desktop and phone-sized viewports.
 ## Quickstart
 
 > [!NOTE]
-> **Verified locally:** the suite runs `1536 passed (161 files)` on Node 22 with
+> **Verified locally:** the suite runs `1693 passed (178 files)` on Node 22 with
 > `pnpm`; `pnpm dev` serves at [http://localhost:5173](http://localhost:5173)
 > and `pnpm build` produces the Pages build.
 
@@ -233,6 +264,7 @@ pnpm dev          # http://localhost:5173
 | `pnpm test`                                    | Unit tests (physics, analysis, schema, simulation)                                 |
 | `pnpm validate`                                | Longer statistical physics validation suite                                        |
 | `pnpm test:e2e`                                | Browser tests on desktop, Pixel 7 and iPhone 14 viewports (run `pnpm build` first) |
+| `pnpm lab file.js`                             | Run a lab script without the app (see [Scripts](#scripts))                         |
 | `pnpm lint` / `pnpm typecheck` / `pnpm format` | Code quality                                                                       |
 | `pnpm check`                                   | Format, lint, typecheck, unit tests and build in one go                            |
 | `pnpm deploy:pages`                            | Build the site into `docs/` and commit it (Pages serves `main` / `docs`)           |
@@ -245,15 +277,17 @@ pnpm dev          # http://localhost:5173
 
 ## Using the lab
 
-1. Pick a **preset** or start a **new** experiment — 20 built-in presets (plus
+1. Pick a **preset** or start a **new** experiment — 26 built-in presets (plus
    3 secrets) include a moderate sea with a container ship, a rogue wave
    meeting a ship, a hurricane with a tanker and a carrier, a pirate ship on a
    beam reach, a squall line, a North Sea winter storm, a Southern Ocean swell
    plus wind sea, a Wigley hull in a regular-wave tank, a box barge in beam
    seas, a catamaran and a trawler in beam seas, TMA swell in shallow water,
-   a Peregrine breather, a reef lagoon with surf on its ring, and calm harbour
-   ripples.
-2. In the **Scene** panel, add wave systems, vessels and wave gauges. Select
+   a Peregrine breather, a reef lagoon with surf on its ring, calm harbour
+   ripples, a storm that builds on a schedule, a dam break, a wave running up a
+   beach, waves bending over a shoal, and a harbour entrance.
+2. In the **Scene** panel, add wave systems, vessels, wave gauges, a basin and
+   scheduled events. Select
    anything to edit it in the **Inspector**: it shows the WMO sea state (from
    Hs rounded to the nearest centimetre), Beaufort wind, and model-validity
    warnings. Select **Weather** to pick a situation (calm to hurricane, squall
@@ -273,6 +307,38 @@ A few secrets are hidden in the lab; old gamers and oceanographers will find
 them first. Press <kbd>?</kbd> in the app for all keyboard shortcuts. On a
 phone, drag with one finger to orbit and pinch with two fingers to zoom.
 
+### Scripts
+
+The **Script** tab in the dock has examples to start from. A script builds a
+scene (or takes the one that is open), runs it as fast as the computer can, and
+reports:
+
+```js
+lab.clear();
+lab.ocean.add(jonswap({ hs: 4, tp: 10, dir: 0 }));
+const ship = lab.ships.spawn('trawler');
+for (const heading of range(0, 180, 45)) {
+  lab.reset();
+  ship.setHeading(heading);
+  lab.run({ seconds: 60, settle: 20 });
+  lab.report.add({ heading, 'roll rms': ship.stats.roll.rms });
+}
+lab.report.plot('heading', 'roll rms');
+```
+
+The same file runs in a terminal. A script that does not call `lab.clear()`
+starts from the scene you give it, a preset or a saved experiment:
+
+```bash
+pnpm lab sweep.js --csv sweep.csv
+pnpm lab motions.js --preset north-sea-storm --json motions.json
+```
+
+> [!WARNING]
+> In the app a script cannot reach the network, your saved data or the page.
+> `pnpm lab` has no such protection: a script there can do whatever Node can, so
+> run only scripts you trust.
+
 ## Project layout
 
 ```
@@ -283,13 +349,15 @@ src/
   vessel/       hull geometry, hydrostatics, hydrodynamics, wind loads, sails, control
   weather/      gusts, squalls, rain, lightning and weather presets
   instruments/  signal analysis (PSD, statistics, MSI)
-  sim/          simulation kernel, Web Worker, client
+  script/       the `lab` scripting API and its worker
+  sim/          simulation kernel, schedule, Web Worker, client
   render/       Three.js/WebGL 2 renderer (GPU FFT ocean in render/ocean, vessels, cameras)
   ui/           React application
   test/         shared test fixtures
 docs/           plan, physics reference, architecture, and the built Pages site
 e2e/            Playwright browser tests
 scripts/        deploy-pages.mjs (publishes the build into docs/), fetch-models.mjs (CC0 scenery models),
+                build-sprites.mjs (sculpts the sprite packs), lab.mjs (`pnpm lab`),
                 check-bundle.mjs and check-models.mjs (size budgets run by `pnpm run check`)
 index.html      Vite entry point
 ```

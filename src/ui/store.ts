@@ -7,9 +7,11 @@ import { create } from 'zustand';
 import {
   DAY_LENGTH_RANGE,
   DEFAULT_AMBIENCE,
+  DEFAULT_SECTION,
   type AmbienceSettings,
   type CameraMode,
   type OverlayMode,
+  type SectionSettings,
 } from '../render/api';
 import {
   parseExperiment,
@@ -45,10 +47,12 @@ export type Selection =
   | { kind: 'wave'; id: string }
   | { kind: 'vessel'; id: string }
   | { kind: 'probe'; id: string }
+  | { kind: 'event'; id: string }
+  | { kind: 'basin' }
   | null;
 
 export type SimStatus = 'loading' | 'ready' | 'error' | 'unsupported';
-export type DockTab = 'gauges' | 'motions' | 'spectrum' | 'statistics' | 'response';
+export type DockTab = 'gauges' | 'motions' | 'spectrum' | 'statistics' | 'response' | 'script';
 /** Which panel is shown under the 3D view on narrow (mobile) layouts. */
 export type MobilePanel = 'scene' | 'inspector' | 'data';
 export type ThemePreference = 'system' | 'dark' | 'light';
@@ -82,6 +86,10 @@ export interface LabState {
   overlayArrows: boolean;
   /** Depth under the mean surface [m] of the pressure overlay. */
   overlayDepth: number;
+  /** Split screen: a second view runs another version of the scene (not saved in files). */
+  compare: boolean;
+  /** The cross-section view: how the sea is cut open and coloured (not saved in files). */
+  section: SectionSettings;
   /**
    * H_s [m] of the sea the renderer draws (`GpuOceanData.hs`), which sets every overlay's colour
    * range. The legend reads this one so its numbers match the colours on the water.
@@ -125,6 +133,7 @@ export interface LabState {
   setOverlay(mode: OverlayMode): void;
   setOverlayArrows(on: boolean): void;
   setOverlayDepth(depth: number): void;
+  setSection(patch: Partial<SectionSettings>): void;
   setOceanHs(hs: number): void;
   setCamera(mode: CameraMode, target?: string | null): void;
   /** Ride one of the lost flights over the lab, or come back down to the previous view. */
@@ -170,9 +179,11 @@ function dropMissingTargets(
   const out: Partial<LabState> = {};
   const sel = s.selection;
   if (sel && 'id' in sel) {
-    const list = sel.kind === 'wave' ? exp.waves : sel.kind === 'vessel' ? exp.vessels : exp.probes;
+    const lists = { wave: exp.waves, vessel: exp.vessels, probe: exp.probes, event: exp.events };
+    const list: { id: string }[] = lists[sel.kind];
     if (!list.some((x) => x.id === sel.id)) out.selection = null;
   }
+  if (sel?.kind === 'basin' && !exp.basin) out.selection = null;
   if (s.cameraTarget && !exp.vessels.some((v) => v.id === s.cameraTarget)) {
     out.cameraTarget = null;
     if (s.camera === 'follow' || s.camera === 'bridge') out.camera = 'orbit';
@@ -274,6 +285,8 @@ export const useLab = create<LabState>()((set, get) => ({
 
   overlay: 'none',
   overlayArrows: true,
+  compare: false,
+  section: DEFAULT_SECTION,
   overlayDepth: 0,
   oceanHs: 1,
   camera: 'orbit',
@@ -403,6 +416,16 @@ export const useLab = create<LabState>()((set, get) => ({
   setOverlayDepth(depth) {
     set({ overlayDepth: Math.min(200, Math.max(0, Number.isFinite(depth) ? depth : 0)) });
   },
+  setSection(patch) {
+    set((s) => {
+      const section = { ...s.section, ...patch };
+      // The cut is seen from outside: the other cameras go back to Orbit for it.
+      const outside = s.camera === 'orbit' || s.camera === 'follow';
+      return section.on && !outside
+        ? { section, camera: 'orbit', groundCamera: 'orbit' }
+        : { section };
+    });
+  },
   setOceanHs(hs) {
     if (Number.isFinite(hs) && hs >= 0) set({ oceanHs: hs });
   },
@@ -410,6 +433,10 @@ export const useLab = create<LabState>()((set, get) => ({
     set((s) => ({
       camera,
       cameraTarget: target === undefined ? s.cameraTarget : target,
+      section:
+        s.section.on && camera !== 'orbit' && camera !== 'follow'
+          ? { ...s.section, on: false }
+          : s.section,
       groundCamera: camera === 'plane' ? s.groundCamera : camera,
     }));
   },

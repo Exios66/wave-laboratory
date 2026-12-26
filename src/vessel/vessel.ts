@@ -806,8 +806,8 @@ export class Vessel {
     this.time = t + dt;
     this.slamming = slam;
     this.greenWater = green;
-    // ---- a coast's seabed under the keel (the open sea has none to meet)
-    if (this.field.coast) {
+    // ---- a coast's or basin's bed under the keel (the open sea has none to meet)
+    if (this.field.coast || this.field.basin) {
       const clearance = this.keelClearanceNow();
       if (this.diver) {
         // A submarine rests on the bottom and can always rise off it again.
@@ -908,7 +908,7 @@ export class Vessel {
    * than {@link BOTTOM_CLEARANCE} above the bottom under her (and never above her shallowest).
    */
   private coastDepthCmd(): number {
-    if (!this.field.coast) return this.depthOrder;
+    if (!this.field.coast && !this.field.basin) return this.depthOrder;
     const d = this.definition;
     const floor = this.field.seabedDepth(this.s.px, this.s.py);
     const keel = Math.max(keelDepthRange(d.draft, Infinity)!.min, floor - BOTTOM_CLEARANCE);

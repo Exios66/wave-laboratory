@@ -1,11 +1,15 @@
 /** Defaults for objects the user adds to a scene. */
 import {
   newId,
+  type EventAction,
+  type Experiment,
   type ProbeConfig,
+  type ScheduledEvent,
   type VesselConfig,
   type VesselType,
   type WaveSystem,
 } from '../schema/experiment';
+import { canScale } from '../sim/schedule';
 
 const randomSeed = (): number => Math.floor(Math.random() * 0xffffffff);
 
@@ -116,6 +120,60 @@ export function newVessel(type: VesselType, count: number): VesselConfig {
     autopilot: type !== 'box-barge',
     kgFactor: 0.6,
     loadFactor: 1,
+  };
+}
+
+export const EVENT_LABELS: Record<EventAction['kind'], string> = {
+  wind: 'Wind change',
+  waves: 'Wave change',
+  rogue: 'Rogue wave',
+  order: 'Ship order',
+  weather: 'Weather change',
+};
+
+/** A new event `after` seconds into the run, or null when the scene has nothing it could act on. */
+export function newEvent(
+  kind: EventAction['kind'],
+  exp: Experiment,
+  after = 30,
+): ScheduledEvent | null {
+  const env = exp.environment;
+  let action: EventAction;
+  switch (kind) {
+    case 'wind':
+      action = { kind, windSpeed: Math.min(45, env.windSpeed + 10), duration: 60 };
+      break;
+    case 'waves': {
+      const w = exp.waves.find(canScale);
+      if (!w) return null;
+      action = { kind, waveId: w.id, gain: 1.5, duration: 60 };
+      break;
+    }
+    case 'rogue':
+      action = { kind, crestHeight: 8, tp: 12, directionDeg: 270, x: 0, y: 0 };
+      break;
+    case 'order': {
+      const v = exp.vessels[0];
+      if (!v) return null;
+      action = { kind, vesselId: v.id, headingDeg: (v.headingDeg + 90) % 360 };
+      break;
+    }
+    case 'weather':
+      action = {
+        kind,
+        rainMmH: 15,
+        cloudCover: 1,
+        visibilityKm: 6,
+        lightning: false,
+        duration: 60,
+      };
+  }
+  return {
+    id: newId('event'),
+    name: `${EVENT_LABELS[kind]} ${exp.events.length + 1}`,
+    enabled: true,
+    time: after,
+    action,
   };
 }
 

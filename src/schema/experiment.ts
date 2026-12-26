@@ -210,6 +210,11 @@ export const EnvironmentSchema = z.object({
   currentDirectionDeg: finite().min(0).max(360).default(0),
   /** Horizontal choppiness λ. 1 = first-order Lagrangian (physical). */
   choppiness: finite().min(0).max(1.5).default(1),
+  /**
+   * Add the second-order bound waves of the spectral sea (ocean/secondOrder.ts): sharper crests,
+   * flatter troughs and a set-down under wave groups. Absent = off, as in every earlier version.
+   */
+  secondOrder: z.boolean().optional(),
   /** Sun elevation/azimuth for rendering [deg]. */
   sunElevationDeg: finite().min(-10).max(90).default(28),
   sunAzimuthDeg: finite().min(0).max(360).default(220),
@@ -333,6 +338,141 @@ export const ProbeSchema = z.object({
 });
 export type ProbeConfig = z.infer<typeof ProbeSchema>;
 
+const share = () => finite().min(0.05).max(0.95);
+
+/** A walled basin with grid-solved water (see ocean/basin/basin.ts); x' runs along it. */
+export const BasinSchema = z.object({
+  /** Centre in the world (x east, y north) [m]. */
+  x: finite().min(-5000).max(5000).default(0),
+  y: finite().min(-5000).max(5000).default(0),
+  /** Compass bearing its length points along [deg]; waves come in at the near end. */
+  headingDeg: finite().min(0).max(360).default(90),
+  length: finite().min(10).max(2000),
+  width: finite().min(2).max(2000),
+  /** Still-water depth over the flat part [m]. */
+  depth: finite().min(0.2).max(50),
+  /** Shallow-water equations, or with the dispersive Boussinesq terms. */
+  model: z.enum(['shallow', 'dispersive']).default('dispersive'),
+  /** Manning's roughness of the bed [s/m^⅓]. */
+  roughness: finite().min(0).max(0.1).default(0.012),
+  bed: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('flat') }),
+      /** A plane beach of 1:`slope` from `toe` (share of the length) to the far end. */
+      z.object({ kind: z.literal('beach'), toe: share(), slope: finite().min(2).max(200) }),
+      /** A round shoal in the middle, `height` a share of the depth. */
+      z.object({
+        kind: z.literal('shoal'),
+        at: share(),
+        radius: finite().min(1).max(1000),
+        height: share(),
+      }),
+      /** A breakwater across the basin with an entrance `gap` wide [m]. */
+      z.object({ kind: z.literal('harbour'), at: share(), gap: finite().min(1).max(1000) }),
+    ])
+    .default({ kind: 'flat' }),
+  start: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('still') }),
+      /** Water `rise` above and `drop` below still level on the two sides of a dam that goes. */
+      z.object({
+        kind: z.literal('dam'),
+        at: share(),
+        rise: finite().min(0).max(20),
+        drop: finite().min(0).max(50),
+      }),
+      z.object({ kind: z.literal('solitary'), height: finite().min(0.01).max(20) }),
+      z.object({
+        kind: z.literal('hump'),
+        at: share(),
+        across: share(),
+        radius: finite().min(0.5).max(500),
+        height: finite().min(0.01).max(20),
+      }),
+      /** The first standing wave along the basin, let go from rest. */
+      z.object({ kind: z.literal('tilt'), height: finite().min(0.01).max(20) }),
+    ])
+    .default({ kind: 'still' }),
+  /** Waves in at the near end: none (a wall), a wavemaker, or the sea outside. */
+  waves: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('none') }),
+      z.object({
+        kind: z.literal('maker'),
+        height: finite().min(0).max(10),
+        period: finite().min(0.5).max(600),
+      }),
+      z.object({ kind: z.literal('sea') }),
+    ])
+    .default({ kind: 'none' }),
+});
+export type Basin = z.infer<typeof BasinSchema>;
+
+/** Longest ramp of a scheduled change [s]. */
+const rampTime = () => finite().min(0).max(3600).default(60);
+
+/** What a scheduled event does (see sim/schedule.ts). */
+export const EventActionSchema = z.discriminatedUnion('kind', [
+  /** The mean wind goes to a new speed (and direction, when given) over `duration` seconds. */
+  z.object({
+    kind: z.literal('wind'),
+    windSpeed: finite().min(0).max(45),
+    /** Compass bearing the wind comes FROM [deg]; absent: it keeps its direction. */
+    windDirectionDeg: finite().min(0).max(360).optional(),
+    duration: rampTime(),
+  }),
+  /** A wave system grows or dies down to `gain` × its height in the experiment. */
+  z.object({
+    kind: z.literal('waves'),
+    waveId: objectId(),
+    gain: finite().min(0).max(3),
+    duration: rampTime(),
+  }),
+  /** A focused rogue crest at the event's time and this place. */
+  z.object({
+    kind: z.literal('rogue'),
+    /** Linear crest elevation at the focus [m], added to the sea that is there. */
+    crestHeight: finite().min(0).max(30),
+    /** Peak period of the group [s]. */
+    tp: finite().min(2).max(25),
+    /** Compass bearing the group comes FROM [deg]. */
+    directionDeg: finite().min(0).max(360),
+    x: finite().min(-5000).max(5000).default(0),
+    y: finite().min(-5000).max(5000).default(0),
+  }),
+  /** An order to a ship; what is absent stays as it is. */
+  z.object({
+    kind: z.literal('order'),
+    vesselId: objectId(),
+    headingDeg: finite().min(0).max(360).optional(),
+    speedKn: finite().min(0).max(40).optional(),
+    anchor: z.enum(['drop', 'weigh']).optional(),
+  }),
+  /** Rain, cloud and visibility go to new values; lightning switches at the start. */
+  z.object({
+    kind: z.literal('weather'),
+    rainMmH: finite().min(0).max(150),
+    cloudCover: finite().min(0).max(1),
+    visibilityKm: finite().min(0.1).max(60),
+    lightning: z.boolean().default(false),
+    duration: rampTime(),
+  }),
+]);
+export type EventAction = z.infer<typeof EventActionSchema>;
+
+export const ScheduledEventSchema = z.object({
+  id: objectId(),
+  name: z.string().min(1).max(60),
+  enabled: z.boolean().default(true),
+  /** Simulated time it starts [s]. */
+  time: finite().min(0).max(3600),
+  action: EventActionSchema,
+});
+export type ScheduledEvent = z.infer<typeof ScheduledEventSchema>;
+
+/** Events one experiment can hold. */
+export const MAX_EVENTS = 16;
+
 export const OceanQualitySchema = z.enum(['low', 'medium', 'high', 'ultra']);
 export type OceanQuality = z.infer<typeof OceanQualitySchema>;
 
@@ -348,6 +488,10 @@ export const ExperimentSchema = z.object({
   waves: z.array(WaveSystemSchema).max(MAX_WAVE_SYSTEMS),
   vessels: z.array(VesselSchema).max(8),
   probes: z.array(ProbeSchema).max(8),
+  /** A walled basin with grid-solved water, when there is one. */
+  basin: BasinSchema.optional(),
+  /** Changes during the run, by simulated time (older files without them parse unchanged). */
+  events: z.array(ScheduledEventSchema).max(MAX_EVENTS).default([]),
   /** Fixed physics timestep [s]. */
   timestep: finite()
     .min(1 / 1000)
@@ -371,7 +515,8 @@ export function parseExperiment(input: unknown): ParseResult {
   if (result.success) {
     const ids = new Set<string>();
     const dupes: string[] = [];
-    for (const item of [...result.data.waves, ...result.data.vessels, ...result.data.probes]) {
+    const { waves, vessels, probes, events } = result.data;
+    for (const item of [...waves, ...vessels, ...probes, ...events]) {
       if (ids.has(item.id)) dupes.push(`Duplicate id "${item.id}"`);
       ids.add(item.id);
     }

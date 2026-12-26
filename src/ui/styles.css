@@ -930,6 +930,7 @@ input[type='range'] {
 /* ------------------------------------------------------------------ viewport */
 
 .viewport {
+  container: viewport / size;
   position: relative;
   overflow: hidden;
   background: #04070d;
@@ -941,6 +942,86 @@ input[type='range'] {
   width: 100%;
   height: 100%;
   touch-action: none;
+}
+
+/* Split screen: two views side by side, one above the other where it is narrow. */
+.viewport__stage {
+  display: flex;
+  height: 100%;
+}
+.viewport__pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.viewport__pane--compare {
+  border-left: 2px solid #e6edf7;
+}
+.viewport[data-compare] .hud {
+  right: 50%;
+}
+.compare__bar {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  right: var(--space-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.compare__bar select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid rgb(148 163 184 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(8 14 26 / 0.78);
+  color: #e6edf7;
+  font-size: 13px;
+}
+.compare__table,
+.compare__error {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid rgb(148 163 184 / 0.25);
+  border-radius: var(--radius);
+  background: rgb(8 14 26 / 0.78);
+  color: #e6edf7;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.compare__table :is(th, td) {
+  padding: 1px 0 1px 14px;
+  text-align: right;
+  font-weight: 400;
+}
+.compare__table :is(th, td):first-child {
+  padding-left: 0;
+  color: #a9b6cc;
+  text-align: left;
+}
+@container viewport (max-width: 620px) {
+  .viewport[data-compare] .hud {
+    right: 0;
+    bottom: 50%;
+  }
+  .viewport__stage {
+    flex-direction: column;
+  }
+  .viewport__pane--compare {
+    border-left: 0;
+    border-top: 2px solid #e6edf7;
+  }
+  .compare__table {
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
 }
 
 .hud {
@@ -1214,6 +1295,16 @@ input[type='range'] {
   gap: 6px;
   font-size: 11px;
 }
+.section-card__selects {
+  display: flex;
+  gap: 8px;
+}
+.section-card__selects label {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  font-size: 11px;
+}
 .legend__ticks {
   display: flex;
   justify-content: space-between;
@@ -1327,13 +1418,14 @@ input[type='range'] {
     margin-left: 0;
     flex: 1 1 320px;
     min-width: 0;
+    gap: 0;
     justify-content: space-between;
     /* Narrower still (a dragged splitter): the row scrolls rather than cutting a label short. */
     overflow-x: auto;
   }
   .tabs [role='tab'] {
     flex: 0 0 auto;
-    padding: 6px 4px;
+    padding: 6px 3px;
     font-size: 13px;
     line-height: 1.2;
   }
@@ -1864,4 +1956,94 @@ kbd {
 .response .chart {
   flex: 1 0 160px;
   height: auto;
+}
+
+/* Script tab: the editor beside its results; one above the other where it is narrow. */
+.script {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 180px;
+}
+/* An editor needs more height than a chart: the dock grows while this tab is open. */
+@media (min-width: 901px) {
+  .app:not([data-dock-collapsed='true']):has(#panel-script) {
+    grid-template-rows: var(--header-h) minmax(220px, 1fr) 6px max(var(--dock-h), 40vh);
+  }
+}
+.script__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.script .response__bar .select {
+  max-width: 190px;
+}
+.script__code {
+  flex: 1 1 auto;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font:
+    12.5px/1.55 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+}
+.script__out {
+  min-height: 0;
+  overflow: auto;
+}
+.script__problem {
+  margin: 0 0 8px;
+  color: var(--danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.script__log {
+  margin: 8px 0 0;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.script__help {
+  font-size: 13px;
+}
+.script__help summary {
+  cursor: pointer;
+}
+.script__help dl {
+  margin: 8px 0 0;
+}
+.script__help dd {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+}
+.script__chart {
+  height: 190px;
+  margin-top: 8px;
+}
+@container dock (max-width: 640px) {
+  .script {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .script__code {
+    min-height: 200px;
+  }
 }

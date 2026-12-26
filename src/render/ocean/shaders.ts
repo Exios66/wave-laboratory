@@ -1,3 +1,4 @@
+import { SPRAY_SPRITE_GLSL } from '../scene/effects';
 import { COAST_GLSL } from './coastWater';
 import {
   FINE_NEAR,
@@ -89,6 +90,10 @@ uniform float uLambda;
 uniform int uField;
 // Overlay fields only (uField 3): metres under the mean surface the elevation is attenuated to.
 uniform float uDepthBelow;
+// Second-order bound waves (ocean/secondOrder.ts): their elevation spectrum on a uBoundN² grid of
+// this same patch, natural FFT order. uBoundN = 0: none.
+uniform sampler2D uBound;
+uniform int uBoundN;
 
 int wrapNeg(int i, int n) {
   return i == 0 ? 0 : n - i;
@@ -113,12 +118,19 @@ void main() {
   float e2i = br * s - bi * c;
   float hr = e1r + e2r;
   float hi = e1i + e2i;
+  int mx = ix < n / 2 ? ix : ix - n;
+  int my = iy < n / 2 ? iy : iy - n;
   if (uField == 0) {
+    int half_ = min(n, uBoundN) / 2;
+    if (abs(mx) < half_ && abs(my) < half_) {
+      ivec2 cell = ivec2(mx < 0 ? mx + uBoundN : mx, my < 0 ? my + uBoundN : my);
+      vec2 b2 = texelFetch(uBound, cell, 0).rg;
+      hr += b2.x;
+      hi += b2.y;
+    }
     gl_FragColor = vec4(hr, hi, 0.0, 1.0);
     return;
   }
-  int mx = ix < n / 2 ? ix : ix - n;
-  int my = iy < n / 2 ? iy : iy - n;
   float dk = 6.283185307179586 / uSize;
   float kx = float(mx) * dk;
   float ky = float(my) * dk;
@@ -997,6 +1009,13 @@ vec3 milkyWay(vec3 c, out float density) {
 }`;
 
 export const OCEAN_FRAG = /* glsl */ `
+#ifdef SECTION
+uniform vec3 uSection;
+#endif
+#ifdef BASIN
+uniform vec4 uBasin;
+uniform vec2 uBasinHalf;
+#endif
 uniform vec2 uDrift;
 uniform float uWind;
 uniform float uTime;
@@ -1481,6 +1500,16 @@ vec2 foamSample(sampler2D tex, float size, vec2 p) {
 }
 
 void main() {
+#ifdef SECTION
+  // The cross-section view: the sea on the camera's side of the slice is cut away.
+  if (dot(uSection.xy, vec2(vThreePos.x, -vThreePos.z)) > uSection.z) discard;
+#endif
+#ifdef BASIN
+  // A walled basin holds water of its own.
+  vec2 inBasin = vec2(vThreePos.x, -vThreePos.z) - uBasin.xy;
+  if (abs(dot(inBasin, uBasin.zw)) < uBasinHalf.x &&
+      abs(dot(inBasin, vec2(-uBasin.w, uBasin.z))) < uBasinHalf.y) discard;
+#endif
   vec2 label = vLabel;
   // Total slopes of the surface (spectral cascades + analytic waves) at this particle label.
   vec4 s0 = vec4(0.0);
@@ -2052,7 +2081,9 @@ attribute float aAlpha;
 attribute float aSize;
 uniform float uPixelScale;
 varying float vAlpha;
+varying float vRnd;
 void main() {
+  vRnd = fract(aSize * 91.7);
   vec4 mv = viewMatrix * vec4(position, 1.0);
   gl_PointSize = clamp(aSize * uPixelScale / max(-mv.z, 0.5), 1.0, 64.0);
   vAlpha = aAlpha;
@@ -2063,11 +2094,14 @@ void main() {
 export const SPRAY_FRAG = /* glsl */ `
 uniform vec3 uColor;
 varying float vAlpha;
+varying float vRnd;
+${SPRAY_SPRITE_GLSL}
 void main() {
-  vec2 c = gl_PointCoord - 0.5;
-  float r = dot(c, c) * 4.0;
+  vec2 c = (gl_PointCoord - 0.5) * vec2(2.0, -2.0);
+  float r = dot(c, c);
   if (r > 1.0) discard;
-  gl_FragColor = vec4(uColor, vAlpha * (1.0 - r));
+  vec4 puff = spraySprite(c, vRnd, 1.0);
+  gl_FragColor = vec4(uColor * puff.r * 1.15, vAlpha * mix(1.0 - r, 1.5 * puff.a, 0.7));
   #include <colorspace_fragment>
 }
 `;
@@ -2095,8 +2129,15 @@ varying vec2 vDir;
 varying float vStretch;
 varying float vLit;
 varying float vViewZ;
+#ifdef SPRITE
+varying float vRnd;
+#endif
 void main() {
   vViewZ = 1.0;
+#ifdef SPRITE
+  // A birth never repeats its time, speed and size together: a steady number per droplet.
+  vRnd = fract(aMisc.y * 57.31 + aVel.x * 3.17 + aVel.w * 11.9);
+#endif
   float age = uTime - aMisc.x;
   float life = max(aVel.w, 1e-3);
   float u = age / life;
@@ -2156,6 +2197,10 @@ varying vec2 vDir;
 varying float vStretch;
 varying float vLit;
 varying float vViewZ;
+#ifdef SPRITE
+varying float vRnd;
+${SPRAY_SPRITE_GLSL}
+#endif
 void main() {
   vec2 c = (gl_PointCoord - 0.5) * 2.0;
   c.y = -c.y;
@@ -2170,6 +2215,16 @@ void main() {
   if (r > 1.0) discard;
   float soft = (1.0 - r) * sqrt(1.0 - r);
 #endif
+#ifdef SPRITE
+  // Painted drops and torn mist in place of a plain disc; tiny sprites keep the disc.
+  #ifdef MIST
+  vec4 art = spraySprite(c, vRnd, 1.0);
+  soft *= 0.35 + 1.1 * art.a;
+  #else
+  vec4 art = spraySprite(q, vRnd, 0.0);
+  soft = mix(soft, art.a * (1.0 - smoothstep(0.8, 1.0, r)), 0.8);
+  #endif
+#endif
   // Soft particles: fade out over the last 0.8 m in front of whatever the prepass drew (hulls,
   // islands) instead of being cut off along a hard line.
   if (uSoft > 0.5) {
@@ -2182,6 +2237,9 @@ void main() {
     soft *= clamp((sceneZ - vViewZ) / 0.8, 0.0, 1.0);
   }
   gl_FragColor = vec4(uColor * vLit, vAlpha * soft);
+#ifdef SPRITE
+  gl_FragColor.rgb *= 0.18 + 0.9 * art.r;
+#endif
   #include <colorspace_fragment>
 }
 `;

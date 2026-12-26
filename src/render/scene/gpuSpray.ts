@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT } from '../ocean/shaders';
+import { sprayTexture } from './effects';
 import { SPRAY_STYLE } from './particles';
 import type { ParticleStyle, SprayEmitter } from './particles';
 import { GRAVITY, makeRng, planRingWrite } from './sprayMath';
@@ -51,6 +52,7 @@ export class GpuSprayPool {
     geo.setDrawRange(0, 0);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
+        uSprayTex: { value: sprayTexture() },
         uTime: { value: 0 },
         uPixelScale: { value: 400 },
         uAspect: { value: 1.6 },
@@ -68,7 +70,7 @@ export class GpuSprayPool {
       },
       vertexShader: GPU_SPRAY_VERT,
       fragmentShader: GPU_SPRAY_FRAG,
-      ...(opts.mist ? { defines: { MIST: '' } } : {}),
+      defines: opts.mist ? { MIST: '', SPRITE: '' } : { SPRITE: '' },
       transparent: true,
       depthWrite: false,
     });

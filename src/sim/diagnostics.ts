@@ -7,6 +7,7 @@ import type {
   ResolvedSea,
   ResolvedSpectralSystem,
 } from '../ocean/systems';
+import type { SecondOrder } from '../ocean/secondOrder';
 import type { SeaDiagnostics } from './types';
 
 /** The diagnostics being built, with the water and current they are judged in. */
@@ -21,6 +22,10 @@ export function seaDiagnostics(
   sea: ResolvedSea,
   representedHs: number,
   current: { x: number; y: number } = { x: 0, y: 0 },
+  /** The second-order part when it is asked for (null: the sea has no spectral waves). */
+  secondOrder?: SecondOrder | null,
+  /** The sea's Hs over time, when scheduled events change it. */
+  hsAt: (t: number) => number = () => representedHs,
 ): SeaDiagnostics {
   const out: Report = {
     hs: representedHs,
@@ -30,7 +35,7 @@ export function seaDiagnostics(
     current,
   };
   for (const s of [...sea.spectral, ...sea.longSwells]) reportSpectral(out, s);
-  for (const f of sea.focused) reportFocused(out, f);
+  for (const f of sea.focused) reportFocused(out, f, hsAt(f.focusTime));
   for (const r of sea.regular) reportRegular(out, r);
   if (sea.regular.length > MAX_REGULAR) {
     out.warnings.push(
@@ -56,7 +61,35 @@ export function seaDiagnostics(
     });
     if (w.notice) out.warnings.push(`${w.id}: ${w.notice}`);
   }
-  return { hs: out.hs, systems: out.systems, warnings: out.warnings };
+  if (secondOrder !== undefined) reportSecondOrder(out, sea, secondOrder);
+  return {
+    hs: out.hs,
+    systems: out.systems,
+    warnings: out.warnings,
+    ...(out.secondOrder ? { secondOrder: out.secondOrder } : {}),
+  };
+}
+
+function reportSecondOrder(out: Report, sea: ResolvedSea, so: SecondOrder | null): void {
+  if (!so) {
+    out.warnings.push(
+      'Second-order waves need an irregular sea: this sea has none, so none are added.',
+    );
+    return;
+  }
+  out.secondOrder = { share: so.share, ratio: so.ratio * so.limit };
+  if (so.limit < 1) {
+    out.warnings.push(
+      `Second-order theory breaks down in this sea (its part would be ${(100 * so.ratio).toFixed(0)} % ` +
+        `of the linear waves), so it is held at ${(100 * so.ratio * so.limit).toFixed(0)} %. ` +
+        'Use deeper water or lower waves for trustworthy crest heights.',
+    );
+  }
+  if (sea.focused.length + sea.longSwells.length > 0) {
+    out.warnings.push(
+      'Second-order waves are added for the irregular seas only, not for rogue groups or very long swells.',
+    );
+  }
 }
 
 function reportSpectral(out: Report, s: ResolvedSpectralSystem): void {
@@ -80,7 +113,7 @@ function reportSpectral(out: Report, s: ResolvedSpectralSystem): void {
   checkCurrent(out, s.id, kp, Math.cos(s.theta0), Math.sin(s.theta0));
 }
 
-function reportFocused(out: Report, f: ResolvedFocusedGroup): void {
+function reportFocused(out: Report, f: ResolvedFocusedGroup, hs: number): void {
   out.systems.push({
     id: f.id,
     hs: f.crestHeight,
@@ -106,8 +139,8 @@ function reportFocused(out: Report, f: ResolvedFocusedGroup): void {
         `${limit.toFixed(3)}). Linear theory is approximate this close to breaking.`,
     );
   }
-  if (out.hs > 0.05) {
-    const ratio = f.crestHeight / out.hs;
+  if (hs > 0.05) {
+    const ratio = f.crestHeight / hs;
     if (ratio > 1.8) {
       out.warnings.push(
         `${f.id}: focused crest is ${ratio.toFixed(1)} Hs of the background sea. Recorded ` +

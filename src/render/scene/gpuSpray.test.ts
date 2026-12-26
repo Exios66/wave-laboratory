@@ -90,7 +90,7 @@ describe('GpuSprayPool', () => {
 describe('mist pool', () => {
   it('compiles its own soft program only when asked for mist', () => {
     const mist = new GpuSprayPool(8, MIST_STYLE, { mist: true });
-    expect(mist.material.defines).toEqual({ MIST: '' });
+    expect(mist.material.defines).toEqual({ MIST: '', SPRITE: '' });
     const plain = new GpuSprayPool(8);
     expect('MIST' in (plain.material.defines ?? {})).toBe(false);
     mist.dispose();

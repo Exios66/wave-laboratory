@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  SeabirdLayer,
   bankAngle,
   birdCounts,
   createBirdSlots,
@@ -259,5 +260,18 @@ describe('flight dynamics', () => {
     wingPose('tern', 3, 0.2, 0, 1, pose);
     expect(pose.inner).toBeGreaterThan(1.2);
     expect(pose.flap).toBe(0);
+  });
+});
+
+describe('splashes', () => {
+  it('are drawn once unseen, so that the first plunge has nothing left to load', () => {
+    const layer = new SeabirdLayer();
+    const splashes = layer.object.children.filter((o) => o.name === 'bird-splash') as THREE.Mesh[];
+    expect(splashes.filter((s) => s.visible)).toHaveLength(1);
+    const first = splashes.find((s) => s.visible)!;
+    expect((first.material as THREE.MeshBasicMaterial).opacity).toBe(0);
+    (first.onAfterRender as () => void)();
+    expect(first.visible).toBe(false);
+    layer.dispose();
   });
 });

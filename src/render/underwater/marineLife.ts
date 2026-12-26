@@ -3,11 +3,13 @@
  * wreck sites, tuna, gliding rays and pulsing jellyfish.
  *
  * Placement and motion are the pure functions in `marineLifeModel.ts`; this layer owns one
- * `InstancedMesh` per species (one draw call each) and rewrites the instance matrices every
- * frame with no allocation. Tails, wings and bells animate in the vertex shader. The plan (which
- * schools occupy which instance slots) is rebuilt only when the camera has moved a fair way.
+ * `InstancedMesh` per look (`MARINE_LOOKS`: clownfish, tang, manta…; one draw call each) and
+ * rewrites the instance matrices every frame with no allocation. The models come from the reef
+ * sprite pack; until it has loaded each species is one simple shape in a few tints. Tails, wings
+ * and bells animate in the vertex shader. The plan (which schools occupy which instance slots) is
+ * rebuilt only when the camera has moved a fair way.
  *
- * Draw-call budget (`MARINE_BUDGET`): full 6, mid 3, lite 1 (jellyfish only). Surfaced
+ * `MARINE_BUDGET` caps the draw calls and instances per tier (lite: jellyfish only). Surfaced
  * (`!frame.underwater`) the group is hidden and nothing updates.
  *
  * The absorption pass fades red first, so the palettes lean blue, green and silver, with a small
@@ -22,12 +24,21 @@ import {
   type UwUniforms,
 } from './uwMaterials';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  modelsOf,
+  packMaps,
+  showInstances,
+  type SpriteLibrary,
+  type SpritePack,
+} from '../scenery/sprites';
 import type { SceneryFrame, SceneryLayer } from '../scenery/types';
 import {
   fishPose,
   makeFishPose,
   MARINE_BUDGET,
+  MARINE_LOOKS,
   MARINE_RANGE,
+  marineLook,
   planMarineLife,
   unitHash,
   type MarinePlan,
@@ -63,12 +74,20 @@ const WIGGLE_GLSL: Record<Wiggle, string> = {
   `,
 };
 
+/** Jelly glass: clear where it faces the eye, brighter and denser towards its edges. */
+const GLASS_VERTEX = /* glsl */ `#include <project_vertex>
+{
+  vec3 gn = mat3(modelViewMatrix) * mat3(instanceMatrix) * normal;
+  vGlass = 1.0 - abs(dot(normalize(gn), normalize(-mvPosition.xyz)));
+}`;
+
 function animate(
   mat: THREE.Material,
   kind: Wiggle,
   time: { value: number },
   freq: number,
   amp: number,
+  glass = false,
 ): void {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
@@ -80,8 +99,28 @@ function animate(
         '#include <common>\nuniform float uTime;\nuniform float uFreq;\nuniform float uAmp;',
       )
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIGGLE_GLSL[kind]}`);
+    if (!glass) return;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vGlass;')
+      .replace('#include <project_vertex>', GLASS_VERTEX);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vGlass;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+  // Markings (darker or more colourful than the clear jelly) stay solid.
+  float gMark = 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+  diffuseColor.a *= mix(0.45, 1.5, smoothstep(0.1, 0.95, max(vGlass * vGlass, 0.8 * gMark)));
+  diffuseColor.rgb *= 0.8 + 0.5 * vGlass;`,
+      );
   };
-  mat.customProgramCacheKey = () => `marine-${kind}-${freq}-${amp}`;
+  mat.customProgramCacheKey = () => `marine-${kind}-${freq}-${amp}${glass ? '-glass' : ''}`;
+}
+
+/** Colour maps and the self-light that keeps fish readable at depth. */
+function painted(pack?: SpritePack): THREE.MeshStandardMaterialParameters {
+  if (!pack) return { emissive: new THREE.Color(0x2a6580) };
+  return { ...packMaps(pack), emissiveMap: pack.map, emissive: new THREE.Color(0x4a5a60) };
 }
 
 /**
@@ -95,11 +134,12 @@ function litFish(
   freq: number,
   amp: number,
   uw: () => UwUniforms,
+  pack?: SpritePack,
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     roughness: 0.45,
     metalness: 0,
-    emissive: new THREE.Color(0x2a6580),
+    ...painted(pack),
     side: kind === 'wing' ? THREE.DoubleSide : THREE.FrontSide,
   });
   mat.onBeforeCompile = (shader) => {
@@ -142,8 +182,8 @@ varying float vFishUp;`,
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-  // Countershading: a dark back and a pale belly, as fish are coloured against the light.
-  float fShade = mix(0.55, 1.25, smoothstep(-0.6, 0.6, vFishUp));
+  // Countershading: a dark back and a pale belly, as fish are coloured against the light${pack ? ' (mostly painted)' : ''}.
+  float fShade = mix(${pack ? '0.8, 1.1' : '0.55, 1.25'}, smoothstep(-0.6, 0.6, vFishUp));
   diffuseColor.rgb *= fShade;`,
       )
       .replace(
@@ -161,7 +201,7 @@ varying float vFishUp;`,
   }`,
       );
   };
-  mat.customProgramCacheKey = () => `marine-lit-${kind}-${freq}-${amp}`;
+  mat.customProgramCacheKey = () => `marine-lit-${kind}-${freq}-${amp}${pack ? '-pack' : ''}`;
   return mat;
 }
 
@@ -218,7 +258,7 @@ function jellyGeometry(): THREE.BufferGeometry {
 }
 
 interface SpeciesStyle {
-  /** Instance colours: [r, g, b] bases, picked per fish. */
+  /** Instance colours of the simple shapes: [r, g, b] bases, picked per fish. */
   palette: readonly (readonly [number, number, number])[];
 }
 
@@ -265,25 +305,42 @@ const STYLE: Record<MarineSpecies, SpeciesStyle> = {
   },
 };
 
-interface SpeciesMesh {
+interface LookMesh {
   species: MarineSpecies;
+  /** Index into `MARINE_LOOKS[species]`; null when one shape stands for them all. */
+  look: number | null;
+  scale: number;
   mesh: THREE.InstancedMesh;
   mat: THREE.Material;
   /** Lit standard material for the full tier (fish and rays; null for jellies). */
   lit: THREE.MeshStandardMaterial | null;
-  /** Schools assigned to this species in the current plan. */
-  schools: SchoolSpec[];
 }
+
+/** How each species swims: wiggle, frequency [rad/s] and amplitude. */
+const SWIM: Record<MarineSpecies, readonly [Wiggle, number, number]> = {
+  baitfish: ['tail', 11, 0.1],
+  reef: ['tail', 8, 0.1],
+  tuna: ['tail', 6, 0.08],
+  shark: ['tail', 3.5, 0.07],
+  ray: ['wing', 1.6, 0.4],
+  jelly: ['bell', 1.7, 0.16],
+};
+const ORDER: readonly MarineSpecies[] = ['baitfish', 'reef', 'tuna', 'shark', 'ray', 'jelly'];
 
 export class MarineLifeLayer implements SceneryLayer {
   readonly object = new THREE.Group();
   private enabled = true;
   private readonly time = { value: 0 };
   private uw: UwUniforms = createUwUniforms();
-  private readonly meshes: SpeciesMesh[] = [];
+  private meshes: LookMesh[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
-  private readonly jellyMat: THREE.MeshBasicMaterial;
+  private jellyMat!: THREE.MeshBasicMaterial;
+  private sprites: SpriteLibrary | null = null;
+  private adopted = false;
+  private shadowOn = false;
   private readonly pose = makeFishPose();
+  /** Next free instance of each mesh while a frame is posed. */
+  private readonly slots = new Uint16Array(32);
   private readonly sites: ReefSite[] = [];
   private plan: MarinePlan | null = null;
   private planX = Number.NaN;
@@ -303,60 +360,97 @@ export class MarineLifeLayer implements SceneryLayer {
   constructor() {
     this.object.name = 'marine-life';
     this.object.visible = false;
-    const fishGeo = fishGeometry();
-    const rayGeo = rayGeometry();
-    const jellyGeo = jellyGeometry();
-    this.geometries.push(fishGeo, rayGeo, jellyGeo);
+    const fish = fishGeometry();
+    const ray = rayGeometry();
+    const jelly = jellyGeometry();
+    this.geometries.push(fish, ray, jelly);
+    this.build((sp) => [
+      { look: null, scale: 1, geo: sp === 'jelly' ? jelly : sp === 'ray' ? ray : fish },
+    ]);
+  }
 
-    this.jellyMat = new THREE.MeshBasicMaterial({
+  /** Take the fish from here once their pack has loaded. */
+  setSprites(sprites: SpriteLibrary): void {
+    this.sprites = sprites;
+  }
+
+  /** One instanced mesh per shape of every species; the materials are shared within a species. */
+  private build(
+    shapes: (
+      sp: MarineSpecies,
+    ) => { look: number | null; scale: number; geo: THREE.BufferGeometry }[],
+    pack?: SpritePack,
+  ): void {
+    const glass = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0.5,
-      depthWrite: false,
+      // The water tints by depth: the sculpted bells write theirs, or they would fade as if they
+      // hung at the distance of whatever is behind them.
+      depthWrite: pack !== undefined,
       side: THREE.DoubleSide,
+      map: pack?.map ?? null,
     });
-    animate(this.jellyMat, 'bell', this.time, 1.7, 0.16);
-
-    const lambert = (kind: Wiggle, freq: number, amp: number): THREE.MeshLambertMaterial => {
-      const m = new THREE.MeshLambertMaterial({
-        emissive: new THREE.Color(0x2a6580),
-        side: kind === 'wing' ? THREE.DoubleSide : THREE.FrontSide,
-      });
-      animate(m, kind, this.time, freq, amp);
-      return m;
-    };
-
-    const uw = () => this.uw;
-    const fish = (kind: Wiggle, freq: number, amp: number) => ({
-      mat: lambert(kind, freq, amp),
-      lit: litFish(kind, this.time, freq, amp, uw),
-    });
-    const defs: {
-      sp: MarineSpecies;
-      geo: THREE.BufferGeometry;
-      mat: THREE.Material;
-      lit: THREE.MeshStandardMaterial | null;
-    }[] = [
-      { sp: 'baitfish', geo: fishGeo, ...fish('tail', 11, 0.1) },
-      { sp: 'reef', geo: fishGeo, ...fish('tail', 8, 0.1) },
-      { sp: 'tuna', geo: fishGeo, ...fish('tail', 6, 0.08) },
-      { sp: 'shark', geo: fishGeo, ...fish('tail', 3.5, 0.07) },
-      { sp: 'ray', geo: rayGeo, ...fish('wing', 1.6, 0.4) },
-      { sp: 'jelly', geo: jellyGeo, mat: this.jellyMat, lit: null },
-    ];
-    for (const d of defs) {
-      // Full-tier caps are the largest (doubled on Cinematic); lower tiers use fewer slots.
-      const cap = 2 * (MARINE_BUDGET.full.caps[d.sp] ?? 0);
-      const mesh = new THREE.InstancedMesh(d.geo, d.mat, cap);
-      mesh.name = `marine-${d.sp}`;
-      mesh.count = 0;
-      mesh.visible = false;
-      mesh.frustumCulled = false;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      // Full-size colour attribute up front (count is 0 here), so the plan only rewrites it.
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
-      this.object.add(mesh);
-      this.meshes.push({ species: d.sp, mesh, mat: d.mat, lit: d.lit, schools: [] });
+    animate(glass, 'bell', this.time, SWIM.jelly[1], SWIM.jelly[2], pack !== undefined);
+    this.jellyMat = glass;
+    for (const sp of ORDER) {
+      const [kind, freq, amp] = SWIM[sp];
+      let mat: THREE.Material = glass;
+      let lit: THREE.MeshStandardMaterial | null = null;
+      if (sp !== 'jelly') {
+        mat = new THREE.MeshLambertMaterial({
+          ...painted(pack),
+          side: kind === 'wing' ? THREE.DoubleSide : THREE.FrontSide,
+        });
+        animate(mat, kind, this.time, freq, amp);
+        lit = litFish(kind, this.time, freq, amp, () => this.uw, pack);
+      }
+      for (const { look, scale, geo } of shapes(sp)) {
+        // Full-tier caps are the largest (doubled on Cinematic); lower tiers use fewer slots.
+        const cap = 2 * (MARINE_BUDGET.full.caps[sp] ?? 0);
+        const mesh = new THREE.InstancedMesh(geo, mat, cap);
+        mesh.name = `marine-${look === null ? sp : MARINE_LOOKS[sp][look]!.model}`;
+        mesh.count = 0;
+        mesh.visible = false;
+        mesh.frustumCulled = false;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        // Full-size colour attribute up front (count is 0 here), so the plan only rewrites it.
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(
+          new Float32Array(cap * 3).fill(1),
+          3,
+        );
+        this.object.add(mesh);
+        this.meshes.push({ species: sp, look, scale, mesh, mat, lit });
+      }
     }
+  }
+
+  /** Swap the simple shapes for the pack's fish once it is here. */
+  private adoptSprites(): void {
+    const pack = this.adopted ? null : this.sprites?.get('reef');
+    if (!pack) return;
+    this.adopted = true;
+    this.clearMeshes();
+    this.build(
+      (sp) =>
+        MARINE_LOOKS[sp].map((l, look) => ({
+          look,
+          scale: l.scale,
+          geo: modelsOf(pack, [l.model])[0]!,
+        })),
+      pack,
+    );
+    this.setShadow(this.shadowOn);
+    this.plan = null;
+  }
+
+  private clearMeshes(): void {
+    for (const m of this.meshes) {
+      this.object.remove(m.mesh);
+      m.mesh.dispose();
+      m.mat.dispose();
+      m.lit?.dispose();
+    }
+    this.meshes = [];
   }
 
   /** Share the underwater scenery's caustic and shadow uniforms (call before the first render). */
@@ -366,6 +460,7 @@ export class MarineLifeLayer implements SceneryLayer {
 
   /** Mask the fish caustics with the hull shadow while it is drawn. */
   setShadow(on: boolean): void {
+    this.shadowOn = on;
     for (const m of this.meshes) if (m.lit) setUnderwaterShadow(m.lit, on);
   }
 
@@ -423,28 +518,29 @@ export class MarineLifeLayer implements SceneryLayer {
     this.planY = wy;
     this.planTier = t;
     const col = new THREE.Color();
-    for (const m of this.meshes) {
-      m.schools.length = 0;
-      m.mesh.count = this.plan.totals[m.species];
-      m.mesh.visible = m.mesh.count > 0;
-    }
-    const slot: Partial<Record<MarineSpecies, number>> = {};
+    for (const m of this.meshes) m.mesh.count = 0;
     for (const s of this.plan.schools) {
-      const m = this.meshes.find((x) => x.species === s.species)!;
-      m.schools.push(s);
       const pal = STYLE[s.species].palette;
-      let at = slot[s.species] ?? 0;
-      for (let i = 0; i < s.count; i++, at++) {
-        const c = pal[Math.floor(unitHash(s.seed, i * 7 + 99) * pal.length) % pal.length]!;
+      for (let i = 0; i < s.count; i++) {
+        const m = this.meshOf(s, i);
         const v = 0.85 + 0.3 * unitHash(s.seed, i * 7 + 98);
-        col.setRGB(c[0] * v, c[1] * v, c[2] * v);
-        m.mesh.setColorAt(at, col);
+        if (m.look === null) {
+          const c = pal[Math.floor(unitHash(s.seed, i * 7 + 99) * pal.length) % pal.length]!;
+          col.setRGB(c[0] * v, c[1] * v, c[2] * v);
+        } else col.setScalar(v);
+        m.mesh.setColorAt(m.mesh.count++, col);
       }
-      slot[s.species] = at;
     }
     for (const m of this.meshes) {
+      showInstances(m.mesh);
       if (m.mesh.instanceColor) m.mesh.instanceColor.needsUpdate = true;
     }
+  }
+
+  /** The mesh that draws fish `i` of a school. */
+  private meshOf(s: SchoolSpec, i: number): LookMesh {
+    const look = this.adopted ? marineLook(s, i) : null;
+    return this.meshes.find((m) => m.species === s.species && m.look === look)!;
   }
 
   /**
@@ -460,6 +556,7 @@ export class MarineLifeLayer implements SceneryLayer {
       return;
     }
     this.object.visible = true;
+    this.adoptSprites();
     const cam = frame.camera.position;
     // Three.js (x, y up, z) -> world (x east, y north).
     const wx = cam.x;
@@ -476,12 +573,8 @@ export class MarineLifeLayer implements SceneryLayer {
     this.jellyMat.color.setRGB(glow, glow, glow);
     this.jellyMat.opacity = 0.42 + 0.35 * night;
 
-    let flares = 0;
-    for (const m of this.meshes) {
-      if (!m.mesh.visible) continue;
-      flares = this.poseSchools(m, frame, flares);
-      m.mesh.instanceMatrix.needsUpdate = true;
-    }
+    this.poseSchools(frame);
+    for (const m of this.meshes) if (m.mesh.visible) m.mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Plan the schools again if the settings changed or the camera moved far; returns the tier. */
@@ -507,27 +600,31 @@ export class MarineLifeLayer implements SceneryLayer {
     return tier;
   }
 
-  /** Write one species' instance matrices for this frame; returns the flare points used so far. */
-  private poseSchools(m: (typeof this.meshes)[number], frame: SceneryFrame, used: number): number {
+  /** Write every fish's instance matrix for this frame, in the order the plan coloured them. */
+  private poseSchools(frame: SceneryFrame): void {
     const t = frame.t;
     const cam = frame.camera.position;
     const pose = this.pose;
-    let flares = used;
-    const arr = m.mesh.instanceMatrix.array as Float32Array;
-    const upright = m.species === 'jelly';
-    let o = 0;
-    for (const s of m.schools) {
-      for (let i = 0; i < s.count; i++, o += 16) {
+    let flares = 0;
+    this.slots.fill(0);
+    for (const s of this.plan!.schools) {
+      for (let i = 0; i < s.count; i++) {
+        const m = this.meshOf(s, i);
+        const at = this.meshes.indexOf(m);
+        const o = 16 * this.slots[at]!;
+        this.slots[at]!++;
+        const arr = m.mesh.instanceMatrix.array as Float32Array;
         fishPose(s, i, t, this.seabed, frame.hs, pose);
-        const yaw = upright ? s.phase : pose.yaw;
-        const c = Math.cos(yaw) * pose.scale;
-        const sn = Math.sin(yaw) * pose.scale;
+        const yaw = s.species === 'jelly' ? s.phase : pose.yaw;
+        const size = pose.scale * m.scale;
+        const c = Math.cos(yaw) * size;
+        const sn = Math.sin(yaw) * size;
         arr[o] = c;
         arr[o + 1] = 0;
         arr[o + 2] = -sn;
         arr[o + 3] = 0;
         arr[o + 4] = 0;
-        arr[o + 5] = pose.scale;
+        arr[o + 5] = size;
         arr[o + 6] = 0;
         arr[o + 7] = 0;
         arr[o + 8] = sn;
@@ -541,7 +638,6 @@ export class MarineLifeLayer implements SceneryLayer {
         if (i === 0) flares = this.noteFlare(pose.x, -pose.depth, -pose.y, cam, flares);
       }
     }
-    return flares;
   }
 
   /**
@@ -567,13 +663,8 @@ export class MarineLifeLayer implements SceneryLayer {
 
   /** Dispose the meshes, materials and geometries and remove the meshes from the group. */
   dispose(): void {
-    for (const m of this.meshes) {
-      m.mesh.dispose();
-      m.mat.dispose();
-      m.lit?.dispose();
-    }
+    this.clearMeshes();
     for (const g of this.geometries) g.dispose();
-    this.meshes.length = 0;
     this.object.clear();
   }
 }

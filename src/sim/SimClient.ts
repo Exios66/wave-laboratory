@@ -96,13 +96,13 @@ export class SimClient extends Emitter<SimClientEvents> {
   }
 
   /**
-   * Ask for the sea surface at a point without advancing time (the sim is paused, or the camera
-   * moved). Skipped while a request is already in flight; returns whether it was sent.
+   * Ask for a frame, with the sea surface at a point, without advancing time (the sim is paused,
+   * or the camera moved). Skipped while a request is already in flight; returns whether it was sent.
    */
-  probe(cameraProbe: CameraProbe): boolean {
+  probe(cameraProbe?: CameraProbe): boolean {
     if (this.inFlight || this.loading) return false;
     this.inFlight = true;
-    this.send({ type: 'advance', dt: 0, cameraProbe });
+    this.send(cameraProbe ? { type: 'advance', dt: 0, cameraProbe } : { type: 'advance', dt: 0 });
     return true;
   }
 

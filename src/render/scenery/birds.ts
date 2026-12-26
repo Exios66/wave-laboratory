@@ -16,6 +16,8 @@ import * as THREE from 'three';
 import { mulberry32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
 import { KN } from './wildlife';
+import { splashCrownTexture } from '../scene/effects';
+import { modelsOf, packMaps, type SpriteLibrary, type SpritePack } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
 // ---------------------------------------------------------------------------------------------
@@ -676,36 +678,120 @@ function outerWingGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** A splash: a ring of spray spikes flaring outward over a flat foam disc. Unit size. */
+/** A splash: a flared sheet of water torn into jets, to wear the painted crown. Unit size. */
 function crownGeometry(): THREE.BufferGeometry {
-  const N = 11;
-  const pos: number[] = [];
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * TAU;
-    const w = (0.5 / N) * TAU;
-    const h = 0.65 + 0.35 * Math.abs(Math.sin(i * 2.7));
-    pos.push(
-      Math.cos(a - w) * 0.45,
-      0,
-      Math.sin(a - w) * 0.45,
-      Math.cos(a + w) * 0.45,
-      0,
-      Math.sin(a + w) * 0.45,
-      Math.cos(a) * 1.0,
-      h,
-      Math.sin(a) * 1.0,
-    );
+  const g = new THREE.CylinderGeometry(1, 0.42, 1, 28, 3, true);
+  g.translate(0, 0.5, 0);
+  // The sheet curls outward toward its lip.
+  const pos = g.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const k = (0.42 + 0.58 * y * y) / (0.42 + 0.58 * y);
+    pos.setX(i, pos.getX(i) * k);
+    pos.setZ(i, pos.getZ(i) * k);
   }
-  for (let i = 0; i < 14; i++) {
-    const a0 = (i / 14) * TAU;
-    const a1 = ((i + 1) / 14) * TAU;
-    pos.push(0, 0.03, 0, Math.cos(a1) * 0.7, 0.03, Math.sin(a1) * 0.7);
-    pos.push(Math.cos(a0) * 0.7, 0.03, Math.sin(a0) * 0.7);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeBoundingSphere();
   return g;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sculpted species
+// ---------------------------------------------------------------------------------------------
+
+/** A species in the `birds` sprite pack and its size against the slot's own scale. */
+export interface BirdLook {
+  model: string;
+  scale: number;
+}
+
+const GULLS: readonly BirdLook[] = [
+  { model: 'gull-herring', scale: 1 },
+  { model: 'gull-black-headed', scale: 0.86 },
+  { model: 'gull-skua', scale: 1.05 },
+];
+const DIVERS: readonly BirdLook[] = [
+  { model: 'tern-arctic', scale: 1 },
+  { model: 'gannet', scale: 1.7 },
+  { model: 'pelican', scale: 2.0 },
+];
+const SOARERS: readonly BirdLook[] = [
+  { model: 'albatross-wandering', scale: 1 },
+  { model: 'albatross-black-browed', scale: 0.9 },
+  { model: 'frigatebird', scale: 0.95 },
+];
+
+/**
+ * The species a slot's bird belongs to. A flock is mostly one kind with a stray or two; the birds
+ * that dive are mostly terns, with gannets and a pelican among them.
+ */
+export function birdLook(slot: BirdSlot): BirdLook {
+  switch (slot.mode) {
+    case 'soar':
+      return SOARERS[slot.index % SOARERS.length]!;
+    case 'dive':
+      return DIVERS[slot.r3 < 0.5 ? 0 : slot.r3 < 0.8 ? 1 : 2]!;
+    default:
+      return GULLS[slot.r3 < 0.7 ? slot.group % 2 : slot.r3 < 0.88 ? (slot.group + 1) % 2 : 2]!;
+  }
+}
+
+/**
+ * Painted plumage on one mesh per bird; the vertex shader raises the wings at the shoulder and
+ * bends them at the wrist (`aWing`), by how much each point follows them (`aRig`).
+ */
+function plumage(pack: SpritePack): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ ...packMaps(pack), roughness: 0.85, metalness: 0 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec3 aRig;
+attribute vec2 aWing;
+// Turn v about the x axis so that its outer side (|z|) rises by angle a.
+vec3 wingRaise(vec3 v, float s, float a) {
+  float c = cos(a);
+  float n = sin(a);
+  float z = v.z * s;
+  return vec3(v.x, v.y * c + z * n, (z * c - v.y * n) * s);
+}`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+float wingSide = position.z < 0.0 ? -1.0 : 1.0;
+objectNormal = wingRaise(objectNormal, wingSide, aWing.x * aRig.x + aWing.y * aRig.y);`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+{
+  vec3 wrist = vec3(0.0, ${SHOULDER_Y}, wingSide * ${SHOULDER_Z + WRIST_Z});
+  vec3 shoulder = vec3(0.0, ${SHOULDER_Y}, wingSide * ${SHOULDER_Z});
+  transformed = wrist + wingRaise(transformed - wrist, wingSide, aWing.y * aRig.y);
+  transformed = shoulder + wingRaise(transformed - shoulder, wingSide, aWing.x * aRig.x);
+}`,
+      );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      SELF_LIT,
+    );
+  };
+  mat.customProgramCacheKey = () => 'bird-plumage';
+  return mat;
+}
+
+/**
+ * Seen from below against a bright sky the birds would read as dark specks. A little self-light
+ * (scaled by the plumage's own colour, so wingtips stay dark) keeps them white.
+ */
+const SELF_LIT = `#include <emissivemap_fragment>
+\ttotalEmissiveRadiance *= diffuseColor.rgb;`;
+
+/** All the birds of one species. */
+interface Flight {
+  mesh: THREE.InstancedMesh;
+  wing: THREE.InstancedBufferAttribute;
+  scale: number;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -756,6 +842,11 @@ export class SeabirdLayer implements SceneryLayer {
   private readonly outerL: THREE.InstancedMesh;
   private readonly outerR: THREE.InstancedMesh;
   private readonly meshes: readonly THREE.InstancedMesh[];
+  private sprites: SpriteLibrary | null = null;
+  /** The sculpted species once their pack has loaded, and each slot's place among them. */
+  private flights: Flight[] = [];
+  private places: { flight: Flight; at: number }[] = [];
+  private plumage: THREE.MeshStandardMaterial | null = null;
   private readonly crown = crownGeometry();
   private readonly splashes: Splash[] = [];
 
@@ -800,12 +891,10 @@ export class SeabirdLayer implements SceneryLayer {
     private readonly syncExtraShips?: (out: ShipTrack[], count: number, t: number) => number,
   ) {
     this.object.name = 'birds';
-    // Seen from below against a bright sky the birds would read as dark specks. A little
-    // self-light (scaled by each vertex's own colour, so wingtips stay dark) keeps them white.
     this.material.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= diffuseColor.rgb;',
+        SELF_LIT,
       );
     };
     const n = this.slots.length;
@@ -844,6 +933,7 @@ export class SeabirdLayer implements SceneryLayer {
     for (let i = 0; i < SPLASHES; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf4f8fb,
+        map: splashCrownTexture(),
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -855,8 +945,61 @@ export class SeabirdLayer implements SceneryLayer {
       this.object.add(mesh);
       this.splashes.push({ mesh, mat, age: SPLASH_LIFE });
     }
+    // Draw the first one once, unseen, so that shape and picture are on the graphics card in time.
+    const first = this.splashes[0]!;
+    first.mesh.visible = true;
+    first.mesh.frustumCulled = false;
+    first.mesh.onAfterRender = () => {
+      first.mesh.onAfterRender = () => {};
+      first.mesh.frustumCulled = true;
+      if (first.age >= SPLASH_LIFE) first.mesh.visible = false;
+    };
     for (let i = 0; i < SHIP_VESSELS; i++)
       this.ships.push({ x: 0, z: 0, vx: 0, vz: 0, fx: 1, fz: 0, length: 30, height: 4, t0: 0 });
+  }
+
+  /** Use the sculpted birds once their pack has loaded. */
+  setSprites(library: SpriteLibrary): void {
+    this.sprites = library;
+  }
+
+  /** Swap the simple birds for the sculpted species as soon as the pack is there. */
+  private adoptSprites(): void {
+    const pack = this.sprites?.get('birds');
+    if (!pack) return;
+    this.sprites = null;
+    this.plumage = plumage(pack);
+    const looks = this.slots.map(birdLook);
+    const byModel = new Map<string, Flight>();
+    for (const look of new Set(looks)) {
+      const n = looks.filter((l) => l === look).length;
+      const geo = modelsOf(pack, [look.model])[0]!.clone();
+      const wing = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
+      wing.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aWing', wing);
+      const mesh = new THREE.InstancedMesh(geo, this.plumage, n);
+      mesh.name = `bird-${look.model}`;
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.object.add(mesh);
+      byModel.set(look.model, { mesh, wing, scale: look.scale });
+    }
+    this.flights = [...byModel.values()];
+    const filled = new Map<Flight, number>();
+    this.places = looks.map((look) => {
+      const flight = byModel.get(look.model)!;
+      const at = filled.get(flight) ?? 0;
+      filled.set(flight, at + 1);
+      return { flight, at };
+    });
+    for (const m of this.meshes) m.visible = false;
+  }
+
+  /** Take a slot's bird out of the picture. */
+  private hide(index: number): void {
+    const place = this.places[index];
+    if (place) place.flight.mesh.setMatrixAt(place.at, this.mZero);
+    else for (const m of this.meshes) m.setMatrixAt(index, this.mZero);
   }
 
   setVessels(vessels: readonly SceneryVessel[]): void {
@@ -882,10 +1025,12 @@ export class SeabirdLayer implements SceneryLayer {
 
   update(frame: SceneryFrame): void {
     if (!this.object.visible) return;
+    this.adoptSprites();
     const t = frame.wallT;
     const dt = frame.dt;
     this.updateContext(frame);
     this.material.emissive.setScalar(0.42 * frame.daylight);
+    this.plumage?.emissive.setScalar(0.3 * frame.daylight);
     this.updateShips(frame, t);
 
     const ctx = this.ctx;
@@ -902,7 +1047,7 @@ export class SeabirdLayer implements SceneryLayer {
       // A ship gull whose ship is gone simply vanishes (it has nothing to be placed by).
       if (st.presence <= 0.002 || (slot.mode === 'ship' && !shipOk)) {
         if (slot.mode === 'ship' && !shipOk) st.presence = 0;
-        for (const m of this.meshes) m.setMatrixAt(slot.index, this.mZero);
+        this.hide(slot.index);
         continue;
       }
 
@@ -954,18 +1099,32 @@ export class SeabirdLayer implements SceneryLayer {
 
       // Size: fade in/out with presence; a little larger far away so they still read as birds.
       const dist = this.p0.distanceTo(frame.camera.position);
+      const place = this.places[slot.index];
       const s =
-        slot.scale * smoothstep(0, 0.35, st.presence) * (1 + 1.3 * smoothstep(60, 420, dist));
+        slot.scale *
+        (place?.flight.scale ?? 1) *
+        smoothstep(0, 0.35, st.presence) *
+        (1 + 1.3 * smoothstep(60, 420, dist));
       this.mBody.makeBasis(this.fwd, this.up, this.right).scale(this.tmp.setScalar(s));
       this.mBody.setPosition(this.p0);
-      this.body.setMatrixAt(slot.index, this.mBody);
 
       wingPose(slot.role, t, slot.r1, this.vel.y, fold, this.pose);
+      if (place) {
+        place.flight.mesh.setMatrixAt(place.at, this.mBody);
+        place.flight.wing.setXY(place.at, this.pose.inner, this.pose.outer);
+        continue;
+      }
+      this.body.setMatrixAt(slot.index, this.mBody);
       this.setWing(slot.index, 1, this.innerR, this.outerR);
       this.setWing(slot.index, -1, this.innerL, this.outerL);
     }
     this.primed = true;
-    for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    if (this.flights.length > 0) {
+      for (const f of this.flights) {
+        f.mesh.instanceMatrix.needsUpdate = true;
+        f.wing.needsUpdate = true;
+      }
+    } else for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
     this.updateSplashes(dt);
   }
 
@@ -1100,6 +1259,11 @@ export class SeabirdLayer implements SceneryLayer {
     this.material.dispose();
     for (const s of this.splashes) s.mat.dispose();
     for (const m of this.meshes) m.dispose();
+    for (const f of this.flights) {
+      f.mesh.geometry.dispose();
+      f.mesh.dispose();
+    }
+    this.plumage?.dispose();
     this.object.clear();
   }
 }

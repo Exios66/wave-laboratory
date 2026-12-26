@@ -3,10 +3,12 @@
  * explanation of what it demonstrates.
  */
 import { WEATHER_PRESETS } from '../weather/presets';
+import { basinOf, type BasinTemplate } from './basins';
 import {
   EnvironmentSchema,
   ExperimentSchema,
   SCHEMA_VERSION,
+  type EventAction,
   type Weather,
   type Environment,
   type Experiment,
@@ -65,6 +67,7 @@ function experiment(
   vessels: VesselConfig[],
   probes: ProbeConfig[],
   weather?: Weather,
+  events: Experiment['events'] = [],
 ): Experiment {
   return ExperimentSchema.parse({
     schemaVersion: SCHEMA_VERSION,
@@ -75,6 +78,7 @@ function experiment(
     waves,
     vessels,
     probes,
+    events,
     timestep: 1 / 120,
     quality: 'high',
   });
@@ -85,6 +89,47 @@ function weatherOf(id: string, o: Partial<Weather> = {}): Weather {
   const p = WEATHER_PRESETS.find((x) => x.id === id);
   if (!p) throw new Error(`Unknown weather preset ${id}`);
   return { ...structuredClone(p.weather), ...o };
+}
+
+const event = (
+  id: string,
+  name: string,
+  time: number,
+  action: EventAction,
+): Experiment['events'][number] => ({ id, name, enabled: true, time, action });
+
+/** A basin in a quiet sea, with ships and gauges in its water. */
+function basinExperiment(
+  name: string,
+  description: string,
+  kind: BasinTemplate,
+  vessels: VesselConfig[],
+  probes: ProbeConfig[],
+): Experiment {
+  return ExperimentSchema.parse({
+    ...experiment(
+      name,
+      description,
+      env({ windSpeed: 3, depth: 40, sunElevationDeg: 42, waterType: 'coastal-1' }),
+      [
+        {
+          id: 'wind-1',
+          name: 'Breeze outside',
+          kind: 'wind',
+          enabled: true,
+          followWeather: false,
+          windSpeed: 3,
+          fetchKm: 3,
+          directionDeg: 230,
+          spreading: spreading(6),
+          seed: 23,
+        },
+      ],
+      vessels,
+      probes,
+    ),
+    basin: basinOf(kind),
+  });
 }
 
 const weatherSea = (
@@ -405,6 +450,36 @@ export const PRESETS: readonly Preset[] = [
     ),
   },
   {
+    id: 'second-order-storm',
+    title: 'Crest heights in a storm',
+    summary:
+      'A storm sea in 60 m of water with second-order waves: crests stand higher than troughs lie deep.',
+    experiment: experiment(
+      'Crest heights in a storm',
+      'Waves in a real sea force each other. Pairs of them add small waves at twice the frequency, ' +
+        'which lift the crests and flatten the troughs, and long ones that lower the sea under each ' +
+        'wave group. Offshore platforms are built for these crests. Switch "Second-order waves" off ' +
+        'in the environment inspector and compare the highest crests at the gauge.',
+      env({ depth: 60, windSpeed: 20, windDirectionDeg: 270, secondOrder: true }),
+      [
+        {
+          id: 'wind-1',
+          name: 'Storm sea',
+          kind: 'wind',
+          enabled: true,
+          followWeather: false,
+          windSpeed: 20,
+          fetchKm: 300,
+          directionDeg: 270,
+          spreading: spreading(12),
+          seed: 1995,
+        },
+      ],
+      [vessel('ship-1', 'cargo-ship', 'MV Meridian', { headingDeg: 270, speedKn: 6 })],
+      [gauge(0, 120)],
+    ),
+  },
+  {
     id: 'wave-tank-wigley',
     title: 'Wave tank: Wigley hull in regular waves',
     summary:
@@ -688,6 +763,146 @@ export const PRESETS: readonly Preset[] = [
         gauge(-300, 0, 'gauge-out', 'Outside the reef'),
         gauge(-200, 0, 'gauge-in', 'Inside the lagoon'),
       ],
+    ),
+  },
+  {
+    id: 'storm-builds',
+    title: 'A storm builds',
+    summary:
+      'Two minutes from a moderate sea to a gale, on a schedule: the wind rises and backs, the sea grows, rain closes in, the trawler turns to face it and a rogue wave finds her.',
+    experiment: experiment(
+      'A storm builds',
+      'Everything here is on the schedule in the scene panel. The wind goes from a breeze to a ' +
+        'gale while the wind sea grows to its full height; the trawler is ordered head to sea; ' +
+        'and a focused group meets near her at 150 s. Move the times and run it again.',
+      env({ windSpeed: 7, windDirectionDeg: 300 }),
+      [
+        {
+          id: 'storm-sea',
+          name: 'Storm sea',
+          kind: 'spectrum',
+          enabled: true,
+          spectrum: 'jonswap',
+          hs: 5,
+          tp: 10,
+          gamma: 3.3,
+          directionDeg: 270,
+          depthLimited: false,
+          swell: false,
+          spreading: spreading(10),
+          seed: 150,
+        },
+      ],
+      [vessel('trawler-1', 'trawler', 'Trawler', { headingDeg: 0, speedKn: 6 })],
+      [gauge(60, 0)],
+      weatherOf('breeze'),
+      [
+        event('sea-start', 'Moderate sea', 0, {
+          kind: 'waves',
+          waveId: 'storm-sea',
+          gain: 0.25,
+          duration: 0,
+        }),
+        event('wind-rises', 'The wind rises', 15, {
+          kind: 'wind',
+          windSpeed: 21,
+          windDirectionDeg: 270,
+          duration: 90,
+        }),
+        event('sea-grows', 'The sea grows', 20, {
+          kind: 'waves',
+          waveId: 'storm-sea',
+          gain: 1,
+          duration: 100,
+        }),
+        event('rain', 'Rain closes in', 40, {
+          kind: 'weather',
+          rainMmH: 18,
+          cloudCover: 1,
+          visibilityKm: 5,
+          lightning: true,
+          duration: 60,
+        }),
+        event('head-to-sea', 'Trawler: head to sea', 60, {
+          kind: 'order',
+          vesselId: 'trawler-1',
+          headingDeg: 270,
+          speedKn: 5,
+        }),
+        event('rogue', 'Rogue wave', 150, {
+          kind: 'rogue',
+          crestHeight: 9,
+          tp: 12,
+          directionDeg: 270,
+          x: -100,
+          y: 80,
+        }),
+      ],
+    ),
+  },
+  {
+    id: 'dam-break',
+    title: 'Dam break in a basin',
+    summary:
+      'A wall of water 5.5 m high is let go in a walled tank: a bore runs down it, picks up a lifeboat and comes back from the far wall.',
+    experiment: basinExperiment(
+      'Dam break in a basin',
+      'The water in the basin is solved on a grid with the shallow-water equations. Watch the ' +
+        'steep front on the gauges, then compare the speeds with the depth on each side of it.',
+      'dam',
+      [vessel('boat-1', 'lifeboat', 'Lifeboat', { x: 25, headingDeg: 90, autopilot: false })],
+      [gauge(-10, 0, 'gauge-1', 'Near the dam'), gauge(50, 0, 'gauge-2', 'Down the tank')],
+    ),
+  },
+  {
+    id: 'solitary-beach',
+    title: 'Solitary wave runs up a beach',
+    summary:
+      'A small tsunami in a tank: a single 1.2 m hump keeps its shape over the flat bed, steepens and breaks on a 1:18 beach, and runs up it.',
+    experiment: basinExperiment(
+      'Solitary wave runs up a beach',
+      'The Boussinesq equations hold the hump together over the flat bed, where the plain ' +
+        'shallow-water model would turn it into a bore. Switch the water model in the basin ' +
+        'inspector to see the difference.',
+      'beach',
+      [],
+      [gauge(-40, 0, 'gauge-1', 'Over the flat bed'), gauge(30, 0, 'gauge-2', 'On the beach')],
+    ),
+  },
+  {
+    id: 'shoal-focus',
+    title: 'Waves bend over a shoal',
+    summary:
+      'Regular waves cross a round shoal: they slow down over it, bend round it and meet behind it in a patch of high water.',
+    experiment: basinExperiment(
+      'Waves bend over a shoal',
+      'Refraction and diffraction on a grid. Compare the gauge behind the shoal with the one to ' +
+        'its side: the shoal works as a lens.',
+      'shoal',
+      [],
+      [gauge(0, 0, 'gauge-1', 'Behind the shoal'), gauge(0, 48, 'gauge-2', 'To its side')],
+    ),
+  },
+  {
+    id: 'harbour-entrance',
+    title: 'Swell at a harbour entrance',
+    summary:
+      'Waves reach a breakwater and spread through its entrance into quiet water, where a trawler lies in the open and a lifeboat behind the wall.',
+    experiment: basinExperiment(
+      'Swell at a harbour entrance',
+      'Diffraction: behind the breakwater the waves fan out from the gap and are lower away ' +
+        'from its axis. The trawler lies on the axis, the lifeboat in the shelter.',
+      'harbour',
+      [
+        vessel('trawler-1', 'trawler', 'Trawler', { x: 45, headingDeg: 270, autopilot: false }),
+        vessel('boat-1', 'lifeboat', 'Lifeboat', {
+          x: 25,
+          y: 52,
+          headingDeg: 0,
+          autopilot: false,
+        }),
+      ],
+      [gauge(-70, 0, 'gauge-1', 'Outside'), gauge(40, 52, 'gauge-2', 'In the shelter')],
     ),
   },
   {

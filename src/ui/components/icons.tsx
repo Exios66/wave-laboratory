@@ -19,6 +19,8 @@ type IconName =
   | 'wave'
   | 'ship'
   | 'gauge'
+  | 'clock'
+  | 'basin'
   | 'globe'
   | 'cloud'
   | 'download'
@@ -27,6 +29,8 @@ type IconName =
   | 'eye'
   | 'camera'
   | 'plane'
+  | 'section'
+  | 'split'
   | 'warning'
   | 'wrench'
   | 'settings'
@@ -55,6 +59,8 @@ const paths: Record<IconName, ReactElement> = {
   restart: <path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4" />,
   plus: <path d="M12 5v14M5 12h14" />,
   trash: <path d="M5 7h14M10 11v6M14 11v6M7 7l1 13h8l1-13M9 7V4h6v3" />,
+  split: <path d="M3 5h18v14H3zM12 5v14" />,
+  section: <path d="M3 8c2.5-3 4.5-3 7 0s4.5 3 7 0c1.5-1.8 2.7-2.3 4-2v14H3zM12 12v5M9.5 14.5h5" />,
   undo: <path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
   redo: <path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3" />,
   save: <path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6" />,
@@ -74,6 +80,13 @@ const paths: Record<IconName, ReactElement> = {
       <path d="M12 3v14" />
       <circle cx="12" cy="18" r="3" />
       <path d="M9 6h6" />
+    </>
+  ),
+  basin: <path d="M3 6v13h18V6M3 11c2-1.8 4-1.8 6 0s4 1.8 6 0 4-1.8 6 0" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
     </>
   ),
   globe: (

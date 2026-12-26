@@ -11,7 +11,7 @@
  * Fields are evaluated at "snapshot" instants and interpolated linearly in time, which is
  * accurate to (ωΔt)²/8 — < 0.4 % for 2 s waves at the default 20 Hz snapshot rate.
  */
-import type { Environment, WaveSystem } from '../schema/experiment';
+import type { Basin as BasinConfig, Environment, WaveSystem } from '../schema/experiment';
 import {
   buildCascadeSpectrum,
   cascadeSpecs,
@@ -29,16 +29,20 @@ import type { CoastBand } from './coast/bands';
 import { coastBands, regularBand } from './coast/bands';
 import type { CoastField } from './coast/coastField';
 import { FFT, signedIndex } from './fft';
+import { SecondOrder } from './secondOrder';
 import {
   nonlinearKinematics,
   nonlinearSurface,
   type NonlinearKinematics,
   type NonlinearSurface,
 } from './nonlinearEval';
+import { Basin } from './basin/basin';
+import { SeaMix, type SeaGains } from './seaMix';
 import { currentVelocity } from './current';
 import {
   equivalentWave,
   resolveSea,
+  systemOf,
   type ResolvedNonlinearWave,
   type ResolvedRegularWave,
   type ResolvedSea,
@@ -63,6 +67,13 @@ const enum F {
 
 /** Non-dimensional depths k_ref·|z| of the dynamic-pressure levels below the surface. */
 const PRESSURE_LEVELS_KZ = [0.5, 1.5, 3.5] as const;
+
+/** Reference wavenumber of a cascade and the depths its pressure is worked out at [m]. */
+function pressureLevels(c: CascadeSpectrum): Pick<CascadeFields, 'kRef' | 'levels'> {
+  const kRef = c.kMean > 0 ? c.kMean : (c.spec.kLow + Math.min(c.spec.kHigh, 1e3)) / 2 || 1;
+  const [a, b, d] = PRESSURE_LEVELS_KZ;
+  return { kRef, levels: [-a / kRef, -b / kRef, -d / kRef] };
+}
 
 export interface SurfaceSample {
   /** Free-surface elevation above mean water level [m]. */
@@ -120,6 +131,20 @@ interface CascadeFields {
 interface Snapshot {
   t: number;
   cascades: CascadeFields[];
+  /** Second-order part of the elevation spectrum, or null (see {@link BoundSnapshot}). */
+  bound: Float32Array | null;
+}
+
+/**
+ * The second-order part of the sea at one instant, for the view: its elevation spectrum on the
+ * n² grid of one cascade (interleaved complex, natural FFT order), added before the inverse FFT.
+ */
+export interface BoundSnapshot {
+  t: number;
+  /** Index of the cascade (CascadeSpec.index) it belongs to. */
+  cascade: number;
+  n: number;
+  h: Float32Array;
 }
 
 export interface OceanFieldOptions {
@@ -129,6 +154,10 @@ export interface OceanFieldOptions {
   cascadeSizes?: readonly number[];
   /** Physics grid resolution (tests may lower it). */
   physicsGrid?: number;
+  /** Height factors over time of the wave systems that scheduled events change. */
+  gains?: SeaGains | null;
+  /** A walled basin with grid-solved water. */
+  basin?: BasinConfig;
 }
 
 export class OceanField {
@@ -139,6 +168,8 @@ export class OceanField {
   private readonly fft: FFT;
   private readonly n: number;
   private readonly work: Float64Array[];
+  /** The spectrum of a cascade without second-order waves. */
+  private readonly noBound: Float64Array;
   private snapA: Snapshot | null = null;
   private snapB: Snapshot | null = null;
   private readonly kx: Float64Array;
@@ -156,6 +187,19 @@ export class OceanField {
   private nlBand: Int32Array;
   /** Coast factors at the last label point, per band; all 1 on the open sea. */
   private readonly fac = new Float64Array(4).fill(1);
+  /** The wave systems of the cascades, kept apart while events change their heights. */
+  private readonly mix: SeaMix | null;
+  private readonly gains: SeaGains | null;
+  /** Height factor of each analytic wave at `gainT`; all 1 without events. */
+  private readonly regGain: Float64Array;
+  private gainT = Number.NaN;
+  /** A walled basin with water of its own, inside which every query is answered from it. */
+  readonly basin: Basin | null;
+  private basinT = 0;
+  private readonly basinFlow = { pressure: 0, u: 0, v: 0, w: 0 };
+  private readonly basinEdge: SurfaceSample = { eta: 0, slopeX: 0, slopeY: 0, etaT: 0 };
+  /** Second-order bound waves of the spectral sea, when the environment asks for them. */
+  readonly secondOrder: SecondOrder | null;
 
   constructor(waves: readonly WaveSystem[], env: Environment, opts: OceanFieldOptions = {}) {
     this.env = env;
@@ -171,13 +215,26 @@ export class OceanField {
     const specs = cascadeSpecs(opts.cascadeSizes ?? CASCADE_SIZES).filter((s) => s.physics);
     // Cascades without energy (e.g. only regular waves, or calm water) are skipped entirely so
     // they cost no FFTs.
-    this.cascades = specs
-      .map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
-      .filter((c) => c.variance > 0);
+    // A scheduled sea starts at its greatest heights: the coast and the second order are set up
+    // for those, and the first snapshot brings it to its time.
+    this.mix = opts.gains
+      ? new SeaMix(specs, this.n, this.sea.spectral, this.sea.dispersion, opts.gains)
+      : null;
+    this.gains = opts.gains ?? null;
+    this.basin = opts.basin ? new Basin(opts.basin, env) : null;
+    this.regGain = Float64Array.from(this.sea.regular, (r) => this.gains?.peak(systemOf(r)) ?? 1);
+    this.cascades = (
+      this.mix?.cascades ??
+      specs.map((s) => buildCascadeSpectrum(s, this.n, this.sea.spectral, this.sea.dispersion))
+    ).filter((c) => c.variance > 0);
+    this.secondOrder = env.secondOrder
+      ? SecondOrder.of(this.cascades, env.gravity, env.depth, env.choppiness)
+      : null;
     this.cascadeBand = Int32Array.from(this.cascades, (c) => c.spec.index);
     this.regBand = new Int32Array(this.sea.regular.length);
     this.nlBand = new Int32Array(this.sea.nonlinear.length);
     this.work = Array.from({ length: F.Count / 2 }, () => new Float64Array(2 * this.n * this.n));
+    this.noBound = new Float64Array(2 * this.n * this.n);
     this.kx = new Float64Array(this.n);
     this.ky = new Float64Array(this.n);
     for (let i = 0; i < this.n; i++) this.kx[i] = signedIndex(i, this.n);
@@ -210,8 +267,9 @@ export class OceanField {
       : new Int32Array(this.sea.nonlinear.length);
   }
 
-  /** Seabed depth [m] at world (x, y): the coast's, or the open sea's `env.depth`. */
+  /** Seabed depth [m] at world (x, y): the basin's, the coast's, or the open sea's `env.depth`. */
   seabedDepth(x: number, y: number): number {
+    if (this.basin?.contains(x, y)) return this.basin.bedDepth(x, y);
     return this.coastField ? this.coastField.depth(x, y) : this.env.depth;
   }
 
@@ -236,6 +294,10 @@ export class OceanField {
     ];
     if (!(variance > 0) && steady.length === 0)
       steady = [...this.sea.regular, ...nonlinear.map(equivalentWave)];
+    steady = steady.map((r) => {
+      const g = this.regGain[this.sea.regular.indexOf(r)] ?? 1;
+      return g === 1 ? r : { ...r, amplitude: g * r.amplitude };
+    });
     for (const r of steady) variance += (r.amplitude * r.amplitude) / 2;
     return {
       bands: coastBands(cascades, steady, this.env.depth, this.g),
@@ -260,6 +322,22 @@ export class OceanField {
 
   /** Make sure snapshots bracket time t (computing new ones as needed). */
   prepare(t: number): void {
+    this.prepareSea(t);
+    this.advanceBasin(t);
+  }
+
+  /**
+   * Move the basin's water on to time t. This leaves the sea's snapshots where they are: ships ask
+   * for the water at the end of the present interval, which the snapshots already reach.
+   */
+  private advanceBasin(t: number): void {
+    if (this.basin && t > this.basinT) {
+      this.basinT = t;
+      this.basin.advance(t, (x, y, at) => this.openSurface(x, y, at, this.basinEdge).eta);
+    }
+  }
+
+  private prepareSea(t: number): void {
     const dt = this.snapshotInterval;
     const i0 = Math.floor(t / dt + 1e-9);
     const t0 = i0 * dt;
@@ -280,8 +358,25 @@ export class OceanField {
   }
 
   private computeSnapshot(t: number, reuse: Snapshot | null): Snapshot {
+    if (this.mix?.setTime(t)) this.secondOrder?.refresh();
+    this.secondOrder?.evaluate(t);
     const cascades = this.cascades.map((c, i) => this.evaluateCascade(c, t, reuse?.cascades[i]));
-    return { t, cascades };
+    let bound: Float32Array | null = null;
+    if (this.secondOrder) {
+      bound = reuse?.bound ?? new Float32Array(this.secondOrder.h.length);
+      bound.set(this.secondOrder.h);
+    }
+    return { t, cascades, bound };
+  }
+
+  /** The second-order spectra at the two instants round the current time (none when off). */
+  boundSnapshots(): BoundSnapshot[] {
+    const so = this.secondOrder;
+    if (!so) return [];
+    const cascade = this.cascades[so.base]!.spec.index;
+    return [this.snapA, this.snapB].flatMap((s) =>
+      s?.bound ? [{ t: s.t, cascade, n: so.n, h: s.bound }] : [],
+    );
   }
 
   private evaluateCascade(c: CascadeSpectrum, t: number, reuse?: CascadeFields): CascadeFields {
@@ -289,12 +384,7 @@ export class OceanField {
     const dk = (2 * Math.PI) / c.spec.size;
     const lambda = this.env.choppiness;
     const depth = this.env.depth;
-    const kRef = c.kMean > 0 ? c.kMean : (c.spec.kLow + Math.min(c.spec.kHigh, 1e3)) / 2 || 1;
-    const levels: [number, number, number] = [
-      -PRESSURE_LEVELS_KZ[0] / kRef,
-      -PRESSURE_LEVELS_KZ[1] / kRef,
-      -PRESSURE_LEVELS_KZ[2] / kRef,
-    ];
+    const { kRef, levels } = pressureLevels(c);
     const [w0, w1, w2, w3, w4, w5] = this.work as [
       Float64Array,
       Float64Array,
@@ -305,6 +395,7 @@ export class OceanField {
     ];
     for (const w of this.work) w.fill(0);
     const h0 = c.h0;
+    const bound = this.boundIn(c);
     for (let iy = 0; iy < n; iy++) {
       const ky = this.ky[iy]! * dk;
       const iyNeg = (n - iy) % n;
@@ -317,7 +408,10 @@ export class OceanField {
         const ai = h0[2 * cell + 1]!;
         const br = h0[2 * neg]!;
         const bi = h0[2 * neg + 1]!;
-        if (ar === 0 && ai === 0 && br === 0 && bi === 0) continue;
+        // Second-order part of the elevation spectrum here, and its rate of change.
+        const sr = bound.h[2 * cell]!;
+        const si = bound.h[2 * cell + 1]!;
+        if (ar === 0 && ai === 0 && br === 0 && bi === 0 && sr === 0 && si === 0) continue;
         const kx = this.kx[ix]! * dk;
         const k = Math.hypot(kx, ky);
         const cos = Math.cos(omega * t);
@@ -333,20 +427,24 @@ export class OceanField {
         const htr = omega * (e1i - e2i);
         const hti = omega * (-e1r + e2r);
         const coth = 1 / tanhKh(k, depth);
-        const ux = (kx / k) * coth;
-        const uy = (ky / k) * coth;
+        // The mean level (k = 0) of the second order has no displacement or flow.
+        const ux = k > 0 ? (kx / k) * coth : 0;
+        const uy = k > 0 ? (ky / k) * coth : 0;
         const a1 = pressureAttenuation(k, levels[0], depth);
         const a2 = pressureAttenuation(k, levels[1], depth);
         const a3 = pressureAttenuation(k, levels[2], depth);
         const j = 2 * cell;
         // Pack two real fields A, B as Â + i·B̂. Multiplying by i: (r, i) → (−i, r).
+        // Bound waves move the surface and the pressure, not the labels or the horizontal flow.
+        const er = hr + sr;
+        const ei = hi + si;
         // w0: η + i·ηx       ηx = i kx h
-        w0[j] = hr - kx * hr;
-        w0[j + 1] = hi - kx * hi;
+        w0[j] = er - kx * er;
+        w0[j + 1] = ei - kx * ei;
         // NB: i·(i kx h) = −kx h  → contributes (−kx·hr, −kx·hi)
         // w1: ηy + i·ηxy     ηy = i ky h, ηxy = −kx ky h
-        w1[j] = -ky * hi + -(-kx * ky * hi);
-        w1[j + 1] = ky * hr + -kx * ky * hr;
+        w1[j] = -ky * ei + -(-kx * ky * ei);
+        w1[j + 1] = ky * er + -kx * ky * er;
         // w2: Dx + i·Dy      D = λ i (k/|k|) coth(kh) h
         const dxr = -lambda * ux * hi;
         const dxi = lambda * ux * hr;
@@ -357,18 +455,31 @@ export class OceanField {
         // w3: ηt + i·Ux      Ux = i (kx/k) coth ∂h/∂t
         const uxr = -ux * hti;
         const uxi = ux * htr;
-        w3[j] = htr - uxi;
-        w3[j + 1] = hti + uxr;
+        w3[j] = htr + bound.ht[2 * cell]! - uxi;
+        w3[j + 1] = hti + bound.ht[2 * cell + 1]! + uxr;
         // w4: Uy + i·P1
         const uyr = -uy * hti;
         const uyi = uy * htr;
-        w4[j] = uyr - a1 * hi;
-        w4[j + 1] = uyi + a1 * hr;
+        w4[j] = uyr - a1 * ei;
+        w4[j + 1] = uyi + a1 * er;
         // w5: P2 + i·P3
-        w5[j] = a2 * hr - a3 * hi;
-        w5[j + 1] = a2 * hi + a3 * hr;
+        w5[j] = a2 * er - a3 * ei;
+        w5[j + 1] = a2 * ei + a3 * er;
       }
     }
+    return { size: c.spec.size, n, kRef, levels, fields: this.unpack(reuse) };
+  }
+
+  /** Second-order part of a cascade's spectrum and its rate of change: zeros where it has none. */
+  private boundIn(c: CascadeSpectrum): { h: Float64Array; ht: Float64Array } {
+    const so = this.secondOrder;
+    if (so && this.cascades[so.base] === c) return so;
+    return { h: this.noBound, ht: this.noBound };
+  }
+
+  /** The spectra in `work` turned into fields of the surface, two from each. */
+  private unpack(reuse?: CascadeFields): Float64Array[] {
+    const n = this.n;
     const fields: Float64Array[] =
       reuse?.fields ?? Array.from({ length: F.Count }, () => new Float64Array(n * n));
     const pairs: [number, number][] = [
@@ -390,17 +501,21 @@ export class OceanField {
         fb[i] = w[2 * i + 1]!;
       }
     }
-    return { size: c.spec.size, n, kRef, levels, fields };
+    return fields;
   }
 
   // ---------------------------------------------------------------- sampling
 
   private interpWeight(t: number): number {
-    if (!this.snapA || !this.snapB) this.prepare(t);
+    if (this.gains && t !== this.gainT) {
+      this.gainT = t;
+      this.sea.regular.forEach((r, i) => (this.regGain[i] = this.gains!.at(systemOf(r), t)));
+    }
+    if (!this.snapA || !this.snapB) this.prepareSea(t);
     const a = this.snapA!;
     const b = this.snapB!;
     if (t < a.t - 1e-9 || t > b.t + 1e-9) {
-      this.prepare(t);
+      this.prepareSea(t);
       return this.interpWeight(t);
     }
     return (t - a.t) / (b.t - a.t);
@@ -425,7 +540,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const amp = r.amplitude * fac[this.regBand[i]!]!;
+      const amp = r.amplitude * fac[this.regBand[i]!]! * this.regGain[i]!;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const s = -lambda * amp * r.cothKh * Math.sin(theta);
       dx += s * r.dirX;
@@ -469,6 +584,15 @@ export class OceanField {
   /** Surface elevation, slope and vertical velocity at world point (x, y) and time t. */
   surface(x: number, y: number, t: number, out?: SurfaceSample): SurfaceSample {
     const res = out ?? { eta: 0, slopeX: 0, slopeY: 0, etaT: 0 };
+    if (this.basin?.contains(x, y)) {
+      this.advanceBasin(t);
+      return this.basin.surface(t, res);
+    }
+    return this.openSurface(x, y, t, res);
+  }
+
+  /** The same of the open sea, over a basin too. */
+  private openSurface(x: number, y: number, t: number, res: SurfaceSample): SurfaceSample {
     const w = this.interpWeight(t);
     // The sea is defined in the frame of the moving water: sample it where this point was
     // carried from, x − U t (a uniform current Doppler shifts every component by k·U).
@@ -494,7 +618,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
@@ -534,7 +658,10 @@ export class OceanField {
    */
   fluid(x: number, y: number, z: number, t: number, out?: FluidSample): FluidSample {
     const res = out ?? { pressure: 0, u: 0, v: 0, w: 0, eta: 0 };
-    const surf = this.surface(x, y, t, this.scratchSurface);
+    const basin = this.basin?.contains(x, y) ? this.basin : null;
+    const surf = basin
+      ? this.surface(x, y, t, this.scratchSurface)
+      : this.openSurface(x, y, t, this.scratchSurface);
     const eta = surf.eta;
     res.eta = eta;
     if (z >= eta) {
@@ -542,6 +669,10 @@ export class OceanField {
       res.u = 0;
       res.v = 0;
       res.w = 0;
+      return res;
+    }
+    if (basin) {
+      basin.flow(z, t, eta, surf.etaT, res);
       return res;
     }
     const h = this.env.depth;
@@ -572,7 +703,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const c = Math.cos(theta);
@@ -620,7 +751,10 @@ export class OceanField {
     zetas: ArrayLike<number>,
     out: ColumnSample,
   ): ColumnSample {
-    const surf = this.surface(x, y, t, this.scratchSurface);
+    const basin = this.basin?.contains(x, y) ? this.basin : null;
+    const surf = basin
+      ? this.surface(x, y, t, this.scratchSurface)
+      : this.openSurface(x, y, t, this.scratchSurface);
     out.eta = surf.eta;
     out.slopeX = surf.slopeX;
     out.slopeY = surf.slopeY;
@@ -630,6 +764,19 @@ export class OceanField {
     out.u.fill(0, 0, m);
     out.v.fill(0, 0, m);
     out.w.fill(0, 0, m);
+    if (basin) {
+      // Hydrostatic under the surface, one velocity through the depth.
+      const h = this.env.depth;
+      for (let j = 0; j < m; j++) {
+        const z = surf.eta + (Math.min(0, zetas[j]!) * (h + surf.eta)) / h;
+        basin.flow(z, t, surf.eta, surf.etaT, this.basinFlow);
+        out.head[j] = surf.eta;
+        out.u[j] = this.basinFlow.u;
+        out.v[j] = this.basinFlow.v;
+        out.w[j] = this.basinFlow.w;
+      }
+      return out;
+    }
     const wgt = this.interpWeight(t);
     const [x0, y0] = this.label;
     const h = this.env.depth;
@@ -659,7 +806,7 @@ export class OceanField {
     const regular = this.sea.regular;
     for (let i = 0; i < regular.length; i++) {
       const r = regular[i]!;
-      const f = fac[this.regBand[i]!]!;
+      const f = fac[this.regBand[i]!]! * this.regGain[i]!;
       const amp = r.amplitude * f;
       const theta = r.k * (r.dirX * x0 + r.dirY * y0) - r.omega * t + r.phase;
       const cs = Math.cos(theta);
@@ -700,10 +847,22 @@ export class OceanField {
 
   /** Total expected H_s represented by the physics cascades + regular components. */
   get representedVariance(): number {
+    return this.varianceAt(this.snapA?.t ?? 0);
+  }
+
+  /** Significant wave height of everything represented at time t [m] (events change it). */
+  hsAt(t: number): number {
+    return 4 * Math.sqrt(this.varianceAt(t));
+  }
+
+  private varianceAt(t: number): number {
     let v = 0;
-    for (const c of this.cascades) v += c.variance;
+    if (this.mix) v = this.mix.varianceAt(t);
+    else for (const c of this.cascades) v += c.variance;
     // Focused-group energy is transient (one passing crest), not part of the stationary H_s.
-    for (const r of this.sea.regular) if (!r.group) v += (r.amplitude * r.amplitude) / 2;
+    for (const r of this.sea.regular) {
+      if (!r.group) v += (r.amplitude * (this.gains?.at(systemOf(r), t) ?? 1)) ** 2 / 2;
+    }
     // A solitary hump carries no stationary variance; periodic waves do.
     for (const w of this.sea.nonlinear) {
       for (const a of w.harmonics) v += (a * a) / 2;

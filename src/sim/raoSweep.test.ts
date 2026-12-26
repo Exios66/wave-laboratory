@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRESETS } from '../schema/presets';
+import { PRESETS, presetExperiment } from '../schema/presets';
 import { fitResponse, raoExperiment, raoPeriods, raoPoint } from './raoSweep';
 
 const tank = PRESETS.find((p) => p.id === 'wave-tank-wigley')!.experiment;
@@ -16,13 +16,20 @@ describe('response sweep', () => {
 
   it('puts one ship alone in one small regular wave, with nothing else acting', () => {
     const e = raoExperiment(
-      { ...tank, vessels: [...tank.vessels, { ...tank.vessels[0]!, id: 'other' }] },
+      {
+        ...tank,
+        vessels: [...tank.vessels, { ...tank.vessels[0]!, id: 'other' }],
+        events: presetExperiment('storm-builds').events,
+        basin: presetExperiment('dam-break').basin,
+      },
       id,
       90,
       8,
     );
     expect(e.vessels.map((v) => v.id)).toEqual([id]);
     expect(e.waves).toHaveLength(1);
+    expect(e.events).toEqual([]);
+    expect(e.basin).toBeUndefined();
     expect(e.waves[0]).toMatchObject({ kind: 'regular', theory: 'airy', period: 8 });
     expect(e.environment).toMatchObject({ windSpeed: 0, currentSpeed: 0, coast: { kind: 'none' } });
     // Beam seas: the waves come from 90° off the bow.

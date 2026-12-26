@@ -5,7 +5,7 @@ import { useLab } from './store';
 import { experimentFromLocation } from './fileOps';
 import { LabRuntime } from './runtime';
 import type { FromWorker, SimFrame, ToWorker } from '../sim/types';
-import { telemetry } from './telemetry';
+import { telemetry, TelemetryHistory } from './telemetry';
 import type { LabRendererApi } from '../render/api';
 
 const lab = useLab.getState;
@@ -292,6 +292,40 @@ describe('LabRuntime.attach with an async renderer', () => {
     expect(runtime!.rendererApi).toBe(fake);
   });
 
+  it('tells a superseded factory not to build a second renderer on the canvas', async () => {
+    const canvas = fakeCanvas();
+    const fake = fakeRenderer();
+    const build = vi.fn(() => fake);
+    const factory = async (_: HTMLCanvasElement, current: () => boolean) => {
+      await Promise.resolve();
+      return current() ? build() : null;
+    };
+    const first = runtime!.attach(canvas, factory);
+    const second = runtime!.attach(canvas, factory);
+    await Promise.all([first, second]);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(runtime!.rendererApi).toBe(fake);
+  });
+
+  it('asks a paused simulation for a new slice only when the cross-section moved', async () => {
+    const fake = fakeRenderer();
+    const slice = { x: 0, y: 0, dirX: 1, dirY: 0, length: 100, depth: 20 };
+    const probe = (section: typeof slice) => ({ x: 0, y: 0, section });
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(probe(slice));
+    await runtime!.attach(fakeCanvas(), () => fake);
+    const r = runtime as unknown as {
+      client: { probe: ReturnType<typeof vi.fn> };
+      probeWhilePaused(p: unknown): void;
+    };
+    r.client.probe = vi.fn(() => true);
+    r.probeWhilePaused(probe(slice));
+    r.probeWhilePaused(probe({ ...slice }));
+    expect(r.client.probe).toHaveBeenCalledTimes(1);
+    r.probeWhilePaused(probe({ ...slice, length: 125 }));
+    r.probeWhilePaused(probe({ ...slice, length: 125, dirX: 0, dirY: 1 }));
+    expect(r.client.probe).toHaveBeenCalledTimes(3);
+  });
+
   it('hands the coast window to the renderer, also to one that attaches later', async () => {
     const window = {
       originX: -1024,
@@ -353,6 +387,95 @@ describe('LabRuntime.attach with an async renderer', () => {
     loadReply();
     tick();
     expect(asked()).toBe(2);
+  });
+
+  it('keeps a second version of the scene on the same clock, camera and scene', async () => {
+    const view = (yaw: number) => ({ yaw, polar: 1, radius: 90, userMoved: true, explore: null });
+    const renderer = () => {
+      let state = view(0);
+      const r = fakeRenderer();
+      vi.mocked(r.viewState).mockImplementation(() => state);
+      vi.mocked(r.setViewState).mockImplementation((v) => void (state = v as typeof state));
+      vi.mocked(r.cameraProbePoint).mockReturnValue(null);
+      return { r, turn: (yaw: number) => void (state = view(yaw)), yaw: () => state.yaw };
+    };
+    const loops: ((t: number) => void)[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((f: (t: number) => void) => loops.push(f)),
+    );
+    const tick = (ms = 100) => {
+      now += ms;
+      for (const f of loops.splice(0)) f(now);
+    };
+    loadReply(0);
+    lab().setPlaying(true);
+    const [left, right] = [renderer(), renderer()];
+    await runtime!.attach(fakeCanvas(), () => left.r);
+    const output = {
+      telemetry: new TelemetryHistory(),
+      loaded: vi.fn(),
+      oceanHs: vi.fn(),
+      frame: vi.fn(),
+      error: vi.fn(),
+      unsupported: vi.fn(),
+      renderScale: vi.fn(),
+      ready: () => true,
+      lastFrame: () => null,
+    };
+    const second = new LabRuntime({
+      lead: runtime!,
+      variant: (e) => ({ ...e, title: 'other' }),
+      order: (cmd) => ({ ...cmd, speedKn: 3 }),
+      output,
+    });
+    const other = FakeWorker.instances.at(-1)!;
+    await second.attach(fakeCanvas(), () => right.r);
+    // Both start again; the second runs its own version.
+    expect(worker.sent.at(-1)!.type).toBe('load');
+    expect(other.sent).toMatchObject([{ type: 'load', experiment: { title: 'other' } }]);
+    loadReply(0);
+    const advances = (w: FakeWorker) =>
+      w.sent.flatMap((m) => (m.type === 'advance' && m.dt > 0 ? [m.dt] : []));
+    const before = advances(worker).length;
+    tick();
+    expect(advances(worker)).toHaveLength(before); // waits for the other side to load
+    other.dispatch(LOADED);
+    other.dispatch(frame(0));
+    tick();
+    expect(advances(worker)).toHaveLength(before + 1);
+    // The second goes exactly to where the first is, not by its own clock.
+    worker.dispatch(frame(0.2));
+    tick();
+    expect(advances(other)).toEqual([0.2]);
+    // A slow second side holds the first back.
+    worker.dispatch(frame(0.6));
+    const held = advances(worker).length;
+    tick();
+    tick();
+    expect(advances(worker)).toHaveLength(held);
+    // Turning either camera turns the other.
+    left.turn(1);
+    tick();
+    expect(right.yaw()).toBe(1);
+    right.turn(2);
+    tick();
+    expect(left.yaw()).toBe(2);
+    // Orders go to both, as each takes them; the second's frames stay out of the lab's store.
+    runtime!.command('v1', { speedKn: 9 });
+    expect(worker.sent.at(-1)).toMatchObject({ type: 'command', command: { speedKn: 9 } });
+    expect(other.sent.at(-1)).toMatchObject({ type: 'command', command: { speedKn: 3 } });
+    other.dispatch({ type: 'error', message: 'broken' } as FromWorker);
+    expect(output.error).toHaveBeenCalledWith('broken');
+    expect(lab().status).toBe('ready');
+    // Neither a broken nor a closed second side holds the first back.
+    tick();
+    expect(advances(worker).length).toBeGreaterThan(held);
+    second.dispose();
+    expect(other.terminated).toBe(true);
+    const count = other.sent.length;
+    runtime!.restart();
+    expect(other.sent).toHaveLength(count);
   });
 
   it('disposes a renderer that resolves after detach', async () => {
@@ -465,6 +588,110 @@ describe('LabRuntime.attach with an async renderer', () => {
     vi.stubGlobal('navigator', { hardwareConcurrency: 8 });
     await runtime!.attach(fakeCanvas(), () => fakeRenderer());
     expect(runtime!.governorState().capFps).toBe(0);
+  });
+
+  it('runs on when the 3D view of a comparison cannot start, also after a reload', async () => {
+    const loops: ((t: number) => void)[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((f: (t: number) => void) => loops.push(f)),
+    );
+    const tick = () => {
+      now += 100;
+      for (const f of loops.splice(0)) f(now);
+    };
+    const advances = () => worker.sent.filter((m) => m.type === 'advance' && m.dt > 0).length;
+    const fake = fakeRenderer();
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(null);
+    lab().setPlaying(true);
+    await runtime!.attach(fakeCanvas(), () => fake);
+    const unsupported = vi.fn();
+    const second = new LabRuntime({
+      lead: runtime!,
+      variant: (e) => e,
+      order: (cmd) => cmd,
+      output: {
+        telemetry: new TelemetryHistory(),
+        loaded: vi.fn(),
+        oceanHs: vi.fn(),
+        frame: vi.fn(),
+        error: vi.fn(),
+        unsupported,
+        renderScale: vi.fn(),
+        ready: () => true,
+        lastFrame: () => null,
+      },
+    });
+    const other = FakeWorker.instances.at(-1)!;
+    await second.attach(fakeCanvas(), () => Promise.reject(new Error('no second context')));
+    expect(unsupported).toHaveBeenCalledWith('no second context');
+    for (let run = 0; run < 2; run++) {
+      loadReply(0);
+      other.dispatch(LOADED);
+      other.dispatch(frame(0));
+      worker.dispatch(frame(0.6)); // further ahead than a working second side allows
+      const before = advances();
+      tick();
+      expect(advances()).toBe(before + 1);
+      runtime!.restart();
+    }
+    second.dispose();
+  });
+
+  it('cuts the sea again when a paused cross-section is closed and reopened', async () => {
+    const loops: ((t: number) => void)[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((f: (t: number) => void) => loops.push(f)),
+    );
+    const tick = () => {
+      now += 100;
+      for (const f of loops.splice(0)) f(now);
+    };
+    const fake = fakeRenderer();
+    const cut = { x: 0, y: 0, section: { x: 0, y: 0, dirX: 1, dirY: 0, length: 100, depth: 20 } };
+    const asked = () => worker.sent.filter((m) => m.type === 'advance' && m.cameraProbe?.section);
+    loadReply(0);
+    lab().setPlaying(false);
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(cut);
+    await runtime!.attach(fakeCanvas(), () => fake);
+    tick();
+    worker.dispatch(frame(0));
+    tick();
+    expect(asked()).toHaveLength(1);
+    // Closed, seen from high above a light sea: there is nothing to ask for.
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(null);
+    tick();
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(cut);
+    tick();
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('asks a paused simulation for a frame after a weather edit', async () => {
+    const loops: ((t: number) => void)[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((f: (t: number) => void) => loops.push(f)),
+    );
+    const tick = () => {
+      now += 100;
+      for (const f of loops.splice(0)) f(now);
+    };
+    const fake = fakeRenderer();
+    vi.mocked(fake.cameraProbePoint).mockReturnValue(null);
+    loadReply(0);
+    lab().setPlaying(false);
+    await runtime!.attach(fakeCanvas(), () => fake);
+    tick();
+    const advances = () => worker.sent.filter((m) => m.type === 'advance');
+    expect(advances()).toHaveLength(0);
+    lab().updateExperiment((d) => void (d.weather.cloudCover = 1), { reload: false });
+    expect(worker.sent.at(-1)!.type).toBe('weather');
+    tick();
+    expect(advances()).toEqual([{ type: 'advance', dt: 0 }]);
+    worker.dispatch(frame(0));
+    tick();
+    expect(advances()).toHaveLength(1);
   });
 
   it('reports a rejected renderer import as unsupported', async () => {

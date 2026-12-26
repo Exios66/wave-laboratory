@@ -11,6 +11,8 @@
 import * as THREE from 'three';
 import { deriveSeed, Pcg32 } from '../../core/rng';
 import { smoothstep } from '../../core/mathUtil';
+import { foamRingTexture, SPRAY_SPRITE_GLSL, sprayTexture } from '../scene/effects';
+import { modelsOf, packMaps, showInstances, type SpriteLibrary, type SpritePack } from './sprites';
 import type { SceneryFrame, SceneryLayer, SceneryVessel } from './types';
 
 const G = 9.81;
@@ -301,6 +303,8 @@ export interface Animal {
   size: number;
   /** Colour shade, about 1. */
   shade: number;
+  /** Which of the species' designs it wears (see `LOOKS`). */
+  look: number;
   // Motion state.
   heading: number;
   speed: number;
@@ -425,6 +429,7 @@ function newAnimal(): Animal {
     flip: 0,
     size: 1,
     shade: 1,
+    look: 0,
     heading: 0,
     speed: 0,
     turn: 0,
@@ -480,6 +485,8 @@ export class WildlifeSim {
   private readonly rand: Rand = () => this.rng.nextFloat();
   private particleCursor = 0;
   private ringCursor = 0;
+  /** Pods, whales and turtles met so far, so the designs come round in turn. */
+  private readonly met: Record<Species, number> = { dolphin: 0, whale: 0, turtle: 0, fish: 0 };
   private surfaceY = 0.05;
   private windX = 0;
   private windZ = 0;
@@ -654,8 +661,9 @@ export class WildlifeSim {
     return -1;
   }
 
-  private initAnimal(a: Animal, group: number): void {
+  private initAnimal(a: Animal, group: number, look: number): void {
     a.alive = true;
+    a.look = look;
     a.group = group;
     a.y = -5;
     a.pitch = 0;
@@ -748,10 +756,11 @@ export class WildlifeSim {
     g.age = 0;
     g.leaving = false;
     g.flying = false;
+    const look = this.met.dolphin++;
     const calf = n >= 4 && this.rng.nextFloat() < 0.5;
     for (let i = 0; i < n; i++) {
       const a = this.freeAnimal('dolphin')!;
-      this.initAnimal(a, gi);
+      this.initAnimal(a, gi, look);
       const isCalf = calf && i === n - 1;
       a.size = isCalf ? 0.6 : this.range(0.9, 1.1);
       if (isCalf) {
@@ -816,7 +825,7 @@ export class WildlifeSim {
     if (!a) return;
     if (!spawnPoint(this.rand, inp.focusX, inp.focusZ, inp.camX, inp.camZ, 150, 450, 220, 600, pt))
       return;
-    this.initAnimal(a, -1);
+    this.initAnimal(a, -1, this.met.whale++);
     a.x = pt.x;
     a.z = pt.z;
     a.y = -10;
@@ -835,7 +844,7 @@ export class WildlifeSim {
     if (!a) return;
     if (!spawnPoint(this.rand, inp.focusX, inp.focusZ, inp.camX, inp.camZ, 8, 70, 15, 250, pt))
       return;
-    this.initAnimal(a, -1);
+    this.initAnimal(a, -1, this.met.turtle++);
     a.x = pt.x;
     a.z = pt.z;
     a.y = -2;
@@ -870,9 +879,11 @@ export class WildlifeSim {
     g.age = 0;
     g.life = 1e9;
     g.leaving = false;
+    // The two flying fish by turns; schools that only jump are mackerel.
+    const look = flying ? this.met.fish++ % 2 : 2;
     for (let i = 0; i < n; i++) {
       const a = this.freeAnimal('fish')!;
-      this.initAnimal(a, gi);
+      this.initAnimal(a, gi, look);
       a.size = flying ? this.range(0.85, 1.1) : this.range(0.9, 1.4);
       a.offAlong = this.range(-4, 4);
       a.offSide = this.range(-3, 3);
@@ -1633,15 +1644,25 @@ function fishGeometry(): THREE.BufferGeometry {
   return m.build();
 }
 
-/** Lit, flat-shaded creature material that bends its mesh per instance (aBend). */
-function creatureMaterial(tailStart: number, tailLen: number): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.5,
-    metalness: 0,
-    side: THREE.DoubleSide,
-  });
+/**
+ * Lit creature material that bends its mesh per instance (aBend): smooth and painted with a
+ * sprite pack's atlas, or flat-shaded vertex colours for the simple shapes.
+ */
+function creatureMaterial(
+  tailStart: number,
+  tailLen: number,
+  pack?: SpritePack,
+): THREE.MeshStandardMaterial {
+  const mat = pack
+    ? new THREE.MeshStandardMaterial({ ...packMaps(pack), roughness: 0.42, metalness: 0 })
+    : new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.5,
+        metalness: 0,
+        side: THREE.DoubleSide,
+      });
+  const rigged = pack !== undefined;
   const uTail = { value: new THREE.Vector2(tailStart, tailLen) };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTail = uTail;
@@ -1650,7 +1671,7 @@ function creatureMaterial(tailStart: number, tailLen: number): THREE.MeshStandar
         '#include <common>',
         `#include <common>
 attribute vec4 aBend;
-attribute float aFlip;
+attribute ${rigged ? 'vec3 aRig' : 'float aFlip'};
 uniform vec2 uTail;`,
       )
       .replace(
@@ -1663,18 +1684,63 @@ uniform vec2 uTail;`,
   transformed.y += aBend.x * position.x * position.x + aBend.y * tail;
   transformed.z += aBend.w * tail;
   float reach = max(abs(position.z) - 0.25, 0.0);
-  transformed.y += aFlip * sign(position.z) * sign(aFlip) * reach * 0.8 * sin(aBend.z);
-  transformed.x += abs(aFlip) * reach * 0.35 * cos(aBend.z);
+  ${rigged ? 'float flipper = aRig.x;' : 'float flipper = aFlip * sign(position.z) * sign(aFlip);'}
+  transformed.y += flipper * reach * 0.8 * sin(aBend.z);
+  transformed.x += abs(flipper) * reach * 0.35 * cos(aBend.z);
 }`,
       );
   };
+  mat.customProgramCacheKey = () => `creature-${rigged ? 'pack' : 'simple'}`;
   return mat;
 }
 
-/** Unlit spray material with a per-instance alpha (aAlpha). */
-function sprayMaterial(): THREE.MeshBasicMaterial {
+/**
+ * Splashes as painted sprites that turn to face the camera. `aSpray` is the opacity, a random
+ * number that picks the picture, and which row of the sheet it comes from (0 drops, 1 mist).
+ */
+function splashMaterial(): THREE.MeshBasicMaterial {
   const mat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSprayTex = { value: sprayTexture() };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute vec3 aSpray;\nvarying vec3 vSpray;\nvarying vec2 vAt;',
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vSpray = aSpray;
+vAt = position.xy;
+vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+mvPosition.xy += position.xy * length(instanceMatrix[0].xyz);
+gl_Position = projectionMatrix * mvPosition;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nvarying vec3 vSpray;\nvarying vec2 vAt;\n${SPRAY_SPRITE_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+vec4 art = spraySprite(vAt, vSpray.y, vSpray.z);
+diffuseColor.rgb *= art.r;
+diffuseColor.a *= vSpray.x * art.a * smoothstep(1.0, 0.85, length(vAt));`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'wildlife-splash';
+  return mat;
+}
+
+/** Rings of lace foam lying on the sea; the foam breaks into holes as `aAlpha` runs out. */
+function foamMaterial(): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: foamRingTexture(),
     transparent: true,
     depthWrite: false,
   });
@@ -1687,8 +1753,13 @@ function sprayMaterial(): THREE.MeshBasicMaterial {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vAlpha;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vAlpha;');
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+diffuseColor.a = smoothstep(0.75 * (1.0 - vAlpha), 1.0, diffuseColor.a) * min(1.0, 1.6 * vAlpha);`,
+      );
   };
+  mat.customProgramCacheKey = () => 'wildlife-foam';
   return mat;
 }
 
@@ -1698,10 +1769,28 @@ function sprayMaterial(): THREE.MeshBasicMaterial {
 
 interface CreatureMesh {
   species: Species;
+  /** Which of the species' designs this draws, and out of how many. */
+  look: number;
+  looks: number;
   mesh: THREE.InstancedMesh;
   bend: THREE.InstancedBufferAttribute;
-  base: THREE.Color;
 }
+
+/** The sculpted designs of each species in the `sea` sprite pack, in the order they turn up. */
+export const LOOKS: Record<Species, readonly string[]> = {
+  dolphin: ['dolphin-common', 'dolphin-bottlenose', 'dolphin-spotted'],
+  whale: ['whale-humpback', 'whale-blue', 'whale-right'],
+  turtle: ['turtle-green', 'turtle-loggerhead', 'turtle-leatherback'],
+  fish: ['fish-blue', 'fish-spotted', 'fish-mackerel'],
+};
+
+/** Where the tail starts to bend, and over what length [m], for each species. */
+const TAIL: Record<Species, readonly [number, number]> = {
+  dolphin: [0.3, 1.0],
+  whale: [2.0, 5.4],
+  turtle: [9, 1],
+  fish: [0.0, 0.25],
+};
 
 /** Seed used when none is given: the same sea life every session, unless the caller varies it. */
 export const DEFAULT_WILDLIFE_SEED = 0x51ea11fe;
@@ -1711,6 +1800,7 @@ export class WildlifeLayer implements SceneryLayer {
   readonly sim: WildlifeSim;
 
   private readonly creatures: CreatureMesh[] = [];
+  private sprites: SpriteLibrary | null = null;
   private readonly spray: THREE.InstancedMesh;
   private readonly sprayAlpha: THREE.InstancedBufferAttribute;
   private readonly rings: THREE.InstancedMesh;
@@ -1750,36 +1840,20 @@ export class WildlifeLayer implements SceneryLayer {
       focusZ: 0,
       vessels: this.wildVessels,
     };
-    const make = (
-      species: Species,
-      geo: THREE.BufferGeometry,
-      mat: THREE.Material,
-      base: number,
-    ): void => {
-      const cap = CAPACITY[species];
-      const bend = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
-      bend.setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute('aBend', bend);
-      const mesh = new THREE.InstancedMesh(geo, mat, cap);
-      mesh.name = `wildlife-${species}`;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
-      mesh.count = 0;
-      const c = new THREE.Color(1, 1, 1);
-      for (let i = 0; i < cap; i++) mesh.setColorAt(i, c);
-      this.object.add(mesh);
-      this.creatures.push({ species, mesh, bend, base: new THREE.Color(base) });
+    const simple: Record<Species, THREE.BufferGeometry> = {
+      dolphin: dolphinGeometry(),
+      whale: whaleGeometry(),
+      turtle: turtleGeometry(),
+      fish: fishGeometry(),
     };
-    make('dolphin', dolphinGeometry(), creatureMaterial(0.3, 1.0), 0xffffff);
-    make('whale', whaleGeometry(), creatureMaterial(2.0, 5.4), 0xffffff);
-    make('turtle', turtleGeometry(), creatureMaterial(9, 1), 0xffffff);
-    make('fish', fishGeometry(), creatureMaterial(0.0, 0.25), 0xffffff);
+    for (const s of ALL_SPECIES)
+      this.addCreature(s, 0, 1, simple[s], creatureMaterial(...TAIL[s]), `wildlife-${s}`);
 
-    this.sprayMat = sprayMaterial();
-    const sprayGeo = new THREE.IcosahedronGeometry(1, 0);
-    this.sprayAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES), 1);
+    this.sprayMat = splashMaterial();
+    const sprayGeo = new THREE.PlaneGeometry(2, 2);
+    this.sprayAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
     this.sprayAlpha.setUsage(THREE.DynamicDrawUsage);
-    sprayGeo.setAttribute('aAlpha', this.sprayAlpha);
+    sprayGeo.setAttribute('aSpray', this.sprayAlpha);
     this.spray = new THREE.InstancedMesh(sprayGeo, this.sprayMat, MAX_PARTICLES);
     this.spray.name = 'wildlife-spray';
     this.spray.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1788,8 +1862,8 @@ export class WildlifeLayer implements SceneryLayer {
     this.spray.renderOrder = 2;
     this.object.add(this.spray);
 
-    this.ringMat = sprayMaterial();
-    const ringGeo = new THREE.RingGeometry(0.8, 1, 28, 1);
+    this.ringMat = foamMaterial();
+    const ringGeo = new THREE.PlaneGeometry(2.3, 2.3);
     ringGeo.rotateX(-Math.PI / 2);
     this.ringAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MAX_RINGS), 1);
     this.ringAlpha.setUsage(THREE.DynamicDrawUsage);
@@ -1801,6 +1875,49 @@ export class WildlifeLayer implements SceneryLayer {
     this.rings.count = 0;
     this.rings.renderOrder = 1;
     this.object.add(this.rings);
+  }
+
+  private addCreature(
+    species: Species,
+    look: number,
+    looks: number,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    name: string,
+  ): void {
+    const cap = CAPACITY[species];
+    const bend = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
+    bend.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aBend', bend);
+    const mesh = new THREE.InstancedMesh(geo, mat, cap);
+    mesh.name = name;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.visible = false;
+    const c = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < cap; i++) mesh.setColorAt(i, c);
+    this.object.add(mesh);
+    this.creatures.push({ species, look, looks, mesh, bend });
+  }
+
+  /** Use the sculpted animals once their pack has loaded. */
+  setSprites(library: SpriteLibrary): void {
+    this.sprites = library;
+  }
+
+  /** Swap the simple shapes for the sculpted designs as soon as the pack is there. */
+  private adoptSprites(): void {
+    const pack = this.sprites?.get('sea');
+    if (!pack) return;
+    this.sprites = null;
+    this.disposeCreatures();
+    for (const s of ALL_SPECIES) {
+      const mat = creatureMaterial(...TAIL[s], pack);
+      modelsOf(pack, LOOKS[s]).forEach((g, i) =>
+        this.addCreature(s, i, LOOKS[s].length, g.clone(), mat, `wildlife-${LOOKS[s][i]!}`),
+      );
+    }
   }
 
   setVessels(vessels: readonly SceneryVessel[]): void {
@@ -1815,6 +1932,7 @@ export class WildlifeLayer implements SceneryLayer {
 
   update(frame: SceneryFrame): void {
     if (!this.object.visible) return;
+    this.adoptSprites();
     const inp = this.input;
     const cam = frame.camera;
     cam.getWorldDirection(this.dir);
@@ -1884,7 +2002,7 @@ export class WildlifeLayer implements SceneryLayer {
       let k = 0;
       const arr = cm.bend.array as Float32Array;
       for (const a of this.sim.animals) {
-        if (!a.alive || a.species !== cm.species) continue;
+        if (!a.alive || a.species !== cm.species || a.look % cm.looks !== cm.look) continue;
         if (!frame.underwater && animalTop(a) < -0.6) continue;
         this.p.set(a.x, a.y, a.z);
         this.e.set(a.roll, a.yaw, a.pitch, 'YZX');
@@ -1892,7 +2010,7 @@ export class WildlifeLayer implements SceneryLayer {
         this.s.setScalar(a.size);
         this.m.compose(this.p, this.q, this.s);
         cm.mesh.setMatrixAt(k, this.m);
-        this.color.copy(cm.base).multiplyScalar(a.shade);
+        this.color.setScalar(a.shade);
         cm.mesh.setColorAt(k, this.color);
         const o = k * 4;
         arr[o] = a.bend;
@@ -1902,6 +2020,7 @@ export class WildlifeLayer implements SceneryLayer {
         k++;
       }
       cm.mesh.count = k;
+      showInstances(cm.mesh);
       if (k > 0) {
         cm.mesh.instanceMatrix.needsUpdate = true;
         if (cm.mesh.instanceColor) cm.mesh.instanceColor.needsUpdate = true;
@@ -1912,14 +2031,18 @@ export class WildlifeLayer implements SceneryLayer {
     const ident = this.q.identity();
     let k = 0;
     const sa = this.sprayAlpha.array as Float32Array;
-    for (const pa of this.sim.particles) {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const pa = this.sim.particles[i]!;
       if (!pa.alive) continue;
       const f = pa.age / pa.life;
       this.p.set(pa.x, pa.y, pa.z);
-      this.s.setScalar(pa.kind === 1 ? pa.size : pa.size * (1 - 0.5 * f));
+      // Drops are drawn as clusters, wider than the droplet the simulation throws.
+      this.s.setScalar(pa.kind === 1 ? 1.5 * pa.size : pa.size * (2.6 + 1.2 * f));
       this.m.compose(this.p, ident, this.s);
       this.spray.setMatrixAt(k, this.m);
-      sa[k] = pa.kind === 1 ? 0.42 * (1 - f) * (1 - f) : 0.9 * (1 - f * f);
+      sa[3 * k] = pa.kind === 1 ? 0.6 * (1 - f) * (1 - f) : 0.95 * (1 - f * f);
+      sa[3 * k + 1] = (i * 0.618034) % 1;
+      sa[3 * k + 2] = pa.kind === 1 ? 1 : 0;
       k++;
     }
     this.spray.count = k;
@@ -1951,13 +2074,18 @@ export class WildlifeLayer implements SceneryLayer {
     this.ringMat.color.setScalar(light * 0.95);
   }
 
-  dispose(): void {
+  private disposeCreatures(): void {
     for (const cm of this.creatures) {
       cm.mesh.geometry.dispose();
       (cm.mesh.material as THREE.Material).dispose();
       cm.mesh.dispose();
+      this.object.remove(cm.mesh);
     }
     this.creatures.length = 0;
+  }
+
+  dispose(): void {
+    this.disposeCreatures();
     this.spray.geometry.dispose();
     this.sprayMat.dispose();
     this.spray.dispose();

@@ -1,6 +1,6 @@
 # Scenery models
 
-All models are from [Poly Haven](https://polyhaven.com) and released under
+The models in this table are from [Poly Haven](https://polyhaven.com) and released under
 [CC0](https://polyhaven.com/license) (public domain). They were simplified, their textures resized
 and re-encoded, and their meshes compressed by `scripts/fetch-models.mjs`.
 
@@ -14,3 +14,17 @@ and re-encoded, and their meshes compressed by `scripts/fetch-models.mjs`.
 | `crate.glb`          | [wooden_crate_01](https://polyhaven.com/a/wooden_crate_01)       |
 | `lantern.glb`        | [Lantern_01](https://polyhaven.com/a/Lantern_01)                 |
 | `tall-ship.glb`      | [dutch_ship_medium](https://polyhaven.com/a/dutch_ship_medium)   |
+
+## Sprite packs
+
+The animals, people and dressing are original work of this project, sculpted and painted by the
+code in `scripts/sprites/` and written by `scripts/build-sprites.mjs`. They use no outside assets.
+
+| File         | What it holds                                                             |
+| ------------ | ------------------------------------------------------------------------- |
+| `sea.glb`    | Dolphins, whales, turtles and flying fish                                 |
+| `birds.glb`  | Gulls, a skua, a tern, a gannet, a pelican, albatrosses and a frigatebird |
+| `crew.glb`   | Ships' crews: outfits, faces, hair, beards, hats and what they carry      |
+| `reef.glb`   | Reef fish, shoaling fish, tuna, barracuda, sharks, rays and jellyfish     |
+| `seabed.glb` | Rocks, corals, sponges, kelp, seagrass, sea-floor animals and two wrecks  |
+| `shore.glb`  | Palms, bushes and the ships that pass in the distance                     |

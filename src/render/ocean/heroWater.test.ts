@@ -15,8 +15,17 @@ import { GPU_SPRAY_FRAG, GPU_SPRAY_VERT, OCEAN_FRAG, OCEAN_VERT, SKY_FRAG } from
 import * as THREE from 'three';
 import { SkyLighting } from '../scenery/lighting';
 
-// COAST is resolved too (off): with no coast the programs must be the open sea's, byte for byte.
-const HERO = new Set(['HERO_WATER', 'HERO_CINEMATIC', 'MIST', 'COAST']);
+// COAST, SECTION and BASIN are resolved too (off): with none, the programs must be the whole open
+// sea's, byte for byte.
+const HERO = new Set([
+  'HERO_WATER',
+  'HERO_CINEMATIC',
+  'MIST',
+  'COAST',
+  'SECTION',
+  'BASIN',
+  'SPRITE',
+]);
 
 async function sha256(s: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));

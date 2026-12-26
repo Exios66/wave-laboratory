@@ -4,8 +4,15 @@
  */
 import type { Environment, OceanQuality, WaveSystem } from '../schema/experiment';
 import { buildCascadeSpectrum, cascadeSpecs, visualGridSize } from './cascades';
+import type { SeaGains, SeaMix } from './seaMix';
 import { type CoastBand, regularBand } from './coast/bands';
-import { resolveSea, type ResolvedNonlinearWave, type ResolvedRegularWave } from './systems';
+import {
+  mainWaveDirection,
+  resolveSea,
+  systemOf,
+  type ResolvedNonlinearWave,
+  type ResolvedRegularWave,
+} from './systems';
 
 /** Analytic (regular, focused, long-swell) components the renderer's shader has slots for. */
 export const MAX_REGULAR = 48;
@@ -56,6 +63,8 @@ export interface GpuCascade {
 }
 
 export interface GpuOceanData {
+  /** The same sea with other wave heights (a scheduled change under way): keep the foam. */
+  ramp?: boolean;
   cascades: GpuCascade[];
   regular: ResolvedRegularWave[];
   /** Stokes 5 / cnoidal / solitary waves drawn by the nonlinear shader path. */
@@ -63,10 +72,14 @@ export interface GpuOceanData {
   depth: number;
   gravity: number;
   choppiness: number;
+  /** Whether the frames bring second-order bound waves to add (OceanField.boundSnapshots). */
+  secondOrder?: boolean;
   /** Expected significant wave height of everything represented [m]. */
   hs: number;
   /** Spectral mean period Tm01 = 2π m0 / m1 of everything represented [s]; 0 for a flat sea. */
   meanPeriod: number;
+  /** Unit direction (x east, y north) the main waves run toward; null on a flat sea. */
+  mainDirection: [number, number] | null;
   /**
    * Coast band of each analytic wave the view draws (`gpuRegular(regular, MAX_REGULAR)`, in that
    * order): the band whose height factor scales it. All 0 on the open sea.
@@ -104,15 +117,27 @@ export function buildGpuOceanData(
   env: Environment,
   quality: OceanQuality,
   coastBands: readonly CoastBand[] | null = null,
+  /** A scheduled sea: its spectra kept apart by system (one mix per quality), and the time. */
+  scheduled: { mix: SeaMix; gains: SeaGains; t: number } | null = null,
 ): GpuOceanData {
   const sea = resolveSea(waves, env);
+  if (scheduled) {
+    const { mix, gains, t } = scheduled;
+    mix.setTime(t);
+    sea.regular = sea.regular.map((r) => ({
+      ...r,
+      amplitude: r.amplitude * gains.at(systemOf(r), t),
+    }));
+  }
   const n = visualGridSize(quality);
   let variance = 0;
   // Energy-weighted angular frequency, for the mean period.
   let m0 = 0;
   let m1 = 0;
   const cascades = cascadeSpecs().map((spec) => {
-    const c = buildCascadeSpectrum(spec, n, sea.spectral, sea.dispersion);
+    const c = scheduled
+      ? scheduled.mix.cascades[spec.index]!
+      : buildCascadeSpectrum(spec, n, sea.spectral, sea.dispersion);
     variance += c.variance;
     const h0 = new Float32Array(4 * n * n);
     let e0 = 0;
@@ -167,8 +192,10 @@ export function buildGpuOceanData(
     depth: env.depth,
     gravity: env.gravity,
     choppiness: env.choppiness,
+    ...(env.secondOrder ? { secondOrder: true } : {}),
     hs: 4 * Math.sqrt(variance),
     meanPeriod: m1 > 0 ? (2 * Math.PI * m0) / m1 : 0,
+    mainDirection: mainWaveDirection(sea),
     regularBand: Uint8Array.from(gpuRegular(sea.regular, MAX_REGULAR), (r) =>
       coastBands ? regularBand((2 * Math.PI) / r.omega, coastBands) : 0,
     ),

@@ -877,7 +877,7 @@ const GLOW_MAGENTA: V3 = [0.9, 0.15, 0.85];
  * A piece's glow colour and whether only its tips carry it (the swaying vertices, by their sway
  * weight), or `null` where the kind does not glow. Fans and anemones are cyan or magenta by phase.
  */
-function glowOf(kind: LifeKind, phase: number): { rgb: V3; tips: boolean } | null {
+export function glowOf(kind: LifeKind, phase: number): { rgb: V3; tips: boolean } | null {
   switch (kind) {
     case 'brain':
     case 'table':

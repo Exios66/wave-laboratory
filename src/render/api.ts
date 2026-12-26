@@ -3,6 +3,8 @@
  * `LabRenderer.ts`; nothing outside `src/render` may import Three.js directly.
  */
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BasinInfo } from '../ocean/basin/basin';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { Environment, OceanQuality, ProbeConfig, Weather } from '../schema/experiment';
 import type { CameraProbe, CameraSurface, SimFrame } from '../sim/types';
@@ -11,9 +13,12 @@ import type { AmbienceSettings } from './scenery/types';
 import type { GpuPass } from './gpuTimer';
 import type { RideView } from './rideViews';
 import type { AircraftKind } from './scenery/planes';
+import type { SectionSettings } from './section/settings';
 
 export type { AmbienceSettings } from './scenery/types';
 export { DAY_LENGTH_RANGE, DEFAULT_AMBIENCE } from './scenery/types';
+export type { SectionAlign, SectionField, SectionSettings } from './section/settings';
+export { DEFAULT_SECTION } from './section/settings';
 
 /** Display preferences for the HDR post chain (not experiment data). */
 export interface PostSettings {
@@ -68,6 +73,16 @@ export interface NavigationView {
   explore: { x: number; y: number } | null;
 }
 
+/** How the viewer has turned the camera, whatever it looks at: two views can share it. */
+export interface ViewState {
+  yaw: number;
+  polar: number;
+  radius: number;
+  /** Turned or zoomed by hand, so the view no longer frames the fleet by itself. */
+  userMoved: boolean;
+  explore: { x: number; y: number } | null;
+}
+
 /** An island as the minimap draws it. */
 export interface MapIsland {
   key: string;
@@ -109,6 +124,11 @@ export interface RendererStats {
   water: WaterStats;
   /** Close-up ship detail as of the last frame, for the quality-switch tests. */
   ship: ShipStats;
+  /**
+   * The cross-section as drawn: size [m], and the elevation [m] and speed [m/s] at the ends of its
+   * colour scale. Null while it is off.
+   */
+  section: { length: number; depth: number; height: number; velocity: number } | null;
   /** Chance events in the sky as of the last frame (render/sky). */
   events: EventStats;
   /**
@@ -118,7 +138,7 @@ export interface RendererStats {
   seabedLife: number;
   /** Of `seabedLife`, the reef's fans, sponges, corals and rock (High and Ultra). */
   reefLife: number;
-  /** Draw calls the underwater scenery makes (at most `UNDERWATER_BUDGET` for its tier). */
+  /** Draw calls the underwater scenery makes (at most `UNDERWATER_SPRITE_BUDGET` for its tier). */
   underwaterDraws: number;
   /** Shader programs compiled and alive (three's `renderer.info.programs`). */
   programs: number;
@@ -182,6 +202,10 @@ export interface LabRendererApi {
   setOcean(data: GpuOceanData): void;
   /** The coast window round the camera (sim worker), or null for the open sea. */
   setCoast(window: CoastWindow | null): void;
+  /** Second-order bound waves round the current time, as the physics steps on (SimFrame.bound). */
+  setBoundWaves(bound: readonly BoundSnapshot[]): void;
+  /** A walled basin with water of its own (its water comes with the frames), or null. */
+  setBasin(basin: BasinInfo | null): void;
   setEnvironment(env: Environment): void;
   /** Viewer preferences: day:night cycle, islands, sea life, sailors. */
   setAmbience(settings: AmbienceSettings): void;
@@ -212,6 +236,8 @@ export interface LabRendererApi {
   setOverlayArrows(on: boolean): void;
   /** Depth under the mean surface [m] the pressure overlay is evaluated at (default 0). */
   setOverlayDepth(depth: number): void;
+  /** The cross-section view: a vertical cut through the sea, in the Orbit and Follow views. */
+  setSection(settings: SectionSettings): void;
   setCamera(mode: CameraMode, targetId?: string | null): void;
   setSelection(id: string | null): void;
   /**
@@ -243,6 +269,9 @@ export interface LabRendererApi {
    * null goes back to the fleet. Follow and bridge views clear it.
    */
   setExplorePoint(point: { x: number; y: number } | null): void;
+  /** The orbit the viewer has set, to give to another view of the same scene. */
+  viewState(): ViewState;
+  setViewState(view: ViewState): void;
   /** Easter egg: draw every hull as a rubber duck. The physics is unchanged. */
   setDuckMode(on: boolean): void;
   readonly stats: RendererStats;

@@ -13,6 +13,8 @@ import { WHITECAP_CAL, type WhitecapCal } from './foamGate';
 import { FOAM_MARGIN, FoamSim, foamShares, MAX_FOAM_CASCADES } from './foamSim';
 import { gpuVerifyWanted } from './gpuVerify';
 import { CoastWater } from './coastWater';
+import { BoundWaves } from './boundWaves';
+import type { BoundSnapshot } from '../../ocean/oceanField';
 import type { CoastWindow } from '../../ocean/coast/coastField';
 import {
   COMBINE_FRAG,
@@ -135,6 +137,8 @@ export class GpuOcean {
   private surfaceSize = 256;
   /** The coast window round the camera (coastWater.ts); its uniforms join `uniforms`. */
   private readonly coast: CoastWater;
+  /** Second-order bound waves from the physics worker, added to one cascade's spectrum. */
+  private readonly bound = new BoundWaves();
 
   constructor(renderer: THREE.WebGLRenderer, texType: THREE.TextureDataType = THREE.FloatType) {
     this.renderer = renderer;
@@ -236,6 +240,8 @@ export class GpuOcean {
       uLambda: { value: 1 },
       uField: { value: 0 },
       uDepthBelow: { value: 0 },
+      uBound: { value: this.black },
+      uBoundN: { value: 0 },
     });
     this.combineMat = this.passMaterial(COMBINE_FRAG, {
       uHeight: { value: this.black },
@@ -256,13 +262,22 @@ export class GpuOcean {
   }
 
   setData(data: GpuOceanData): void {
-    this.disposeSources();
+    // Heights that change on a schedule: the same waves, so the foam and the checks carry on.
+    const ramp = data.ramp === true && data.cascades[0]?.n === this.n && this.data !== null;
+    if (!ramp) this.disposeSources();
     this.data = data;
     this.lambda = data.choppiness;
     this.depth = data.depth;
+    if (!data.secondOrder) this.bound.clear();
     const n = data.cascades[0]?.n ?? 0;
     if (n !== this.n) this.allocate(n);
     data.cascades.slice(0, MAX_CASCADES).forEach((c, i) => {
+      const old = this.sources[i];
+      if (ramp && old) {
+        old.image.data = c.h0;
+        old.needsUpdate = true;
+        return;
+      }
       const tex = new THREE.DataTexture(c.h0, c.n, c.n, THREE.RGBAFormat, THREE.FloatType);
       tex.colorSpace = THREE.NoColorSpace;
       tex.flipY = false;
@@ -292,9 +307,10 @@ export class GpuOcean {
     this.coast.setRegularBands(data.regularBand);
     this.coast.setNonlinearBands(data.nonlinearBand);
     this.setSlopes(data);
+    this.dirty = true;
+    if (ramp) return;
     this.foam.setCount(Math.min(this.foamWanted, count));
     this.foam.reset();
-    this.dirty = true;
     this.verified = false;
     this.velocityVerified = false;
     this.lastT = Number.NaN;
@@ -467,7 +483,7 @@ export class GpuOcean {
         continue;
       }
       this.live[i] = true;
-      this.synthesize(this.sources[i]!, c.size, t, out);
+      this.synthesize(this.sources[i]!, c.size, t, out, this.bound.at(c.index, t));
       this.gradientMat.uniforms.uDisp!.value = out.texture;
       this.gradientMat.uniforms.uN!.value = this.n;
       this.gradientMat.uniforms.uTexel!.value = c.size / this.n;
@@ -512,7 +528,8 @@ export class GpuOcean {
     }
     u.uFoamCascades!.value = foamCount;
     this.renderer.setRenderTarget(null);
-    if (!this.verified) {
+    // A second-order sea is checked once its bound waves have arrived with the first frame.
+    if (!this.verified && !(this.data.secondOrder && this.bound.empty)) {
       if (gpuVerifyWanted()) this.verify(t);
       else this.verified = true;
     }
@@ -535,6 +552,7 @@ export class GpuOcean {
     this.gradientMat.dispose();
     this.quad.geometry.dispose();
     this.coast.dispose();
+    this.bound.dispose();
   }
 
   /** Whether a coast window is loaded: programs reading the sea want the `COAST` define. */
@@ -547,11 +565,17 @@ export class GpuOcean {
     this.coast.setWindow(window);
   }
 
+  /** Second-order spectra of the sea, as the physics steps on. */
+  addBound(snapshots: readonly BoundSnapshot[]): void {
+    if (this.data?.secondOrder && this.bound.add(snapshots)) this.dirty = true;
+  }
+
   private synthesize(
     h0: THREE.Texture,
     size: number,
     t: number,
     out: THREE.WebGLRenderTarget,
+    bound: { texture: THREE.Texture; n: number } | null = null,
   ): void {
     const spec = this.spec!;
     const complexH = this.complexH!;
@@ -563,6 +587,8 @@ export class GpuOcean {
     this.spectrumMat.uniforms.uDepth!.value = this.depth;
     this.spectrumMat.uniforms.uLambda!.value = this.lambda;
     this.spectrumMat.uniforms.uField!.value = 0;
+    this.spectrumMat.uniforms.uBound!.value = bound?.texture ?? this.black;
+    this.spectrumMat.uniforms.uBoundN!.value = bound?.n ?? 0;
     this.blit(this.spectrumMat, spec);
     this.ifft(spec, complexH);
     this.spectrumMat.uniforms.uField!.value = 1;
@@ -694,6 +720,7 @@ export class GpuOcean {
     const cascade = data?.cascades[0];
     if (!data || !out || !cascade || cascade.variance < 1e-8 || cascade.n !== this.n) return;
     const evolved = evolveSpectra(cascade.h0, this.n, cascade.size, t, this.depth, this.lambda);
+    this.bound.addTo(evolved.height, this.n, cascade.index, t);
     if (!this.fftCpu || this.fftCpu.n !== this.n) this.fftCpu = new FFT(this.n);
     this.fftCpu.inverse2D(evolved.height);
     this.fftCpu.inverse2D(evolved.packedDisp);

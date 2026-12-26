@@ -22,8 +22,12 @@ import {
   trafficNear,
   lanePoint,
   markerModel,
+  SHIP_LOOKS,
+  shipLook,
+  type TrafficKind,
 } from './traffic';
 import { ModelLibrary } from './models';
+import type { SpriteLibrary } from './sprites';
 import type { SceneryFrame } from './types';
 
 function makeFrame(overrides: Partial<SceneryFrame> = {}): SceneryFrame {
@@ -560,5 +564,57 @@ describe('TrafficLayer', () => {
     layer.dispose();
     lib.dispose();
     warn.mockRestore();
+  });
+});
+
+describe('ships from the sprite pack', () => {
+  const names = Object.values(SHIP_LOOKS).flat();
+  const pack = {
+    models: new Map(
+      names.flatMap((n) => [n, `${n}-far`]).map((n) => [n, new THREE.BoxGeometry()] as const),
+    ),
+    map: new THREE.Texture(),
+    normalMap: null,
+  };
+
+  it('gives a ship the same model every time, and every model to some ship', () => {
+    const met = new Set<string>();
+    for (const kind of Object.keys(SHIP_LOOKS) as TrafficKind[])
+      for (let i = 0; i < 60; i++) {
+        const look = shipLook(`${kind}:${i}:3:0`, kind);
+        expect(shipLook(`${kind}:${i}:3:0`, kind)).toBe(look);
+        if (kind === 'pirate') expect(look).toBeNull();
+        else expect(SHIP_LOOKS[kind]).toContain(look);
+        if (look) met.add(look);
+      }
+    expect(met.size).toBe(names.length);
+    expect(shipLook('escort:1:2:1', 'patrol')).toBe('ship-patrol');
+  });
+
+  it('draws every ship once, as its own model, when the pack arrives', () => {
+    let ready = false;
+    const layer = new TrafficLayer();
+    layer.setSprites({ get: () => (ready ? pack : null) } as unknown as SpriteLibrary);
+    const spec = Array.from({ length: 30 }, (_, i) => trafficInCell(i - 15, 7)).find(
+      (c) => c.length > 0,
+    )![0]!;
+    const f = makeFrame();
+    f.camera.position.set(spec.cx, 20, -spec.cy);
+    const drawn = () => {
+      const out: string[] = [];
+      for (const o of layer.object.children as THREE.InstancedMesh[])
+        if (o.isInstancedMesh && o.name.startsWith('traffic-') && o.count > 0)
+          out.push(...Array.from({ length: o.count }, () => o.name));
+      return out;
+    };
+    layer.update(f);
+    expect(drawn()).toHaveLength(layer.ships.length);
+    expect(drawn().some((n) => n.startsWith('traffic-ship-'))).toBe(false);
+    ready = true;
+    layer.update(f);
+    expect(layer.ships.length).toBeGreaterThan(0);
+    expect(drawn()).toHaveLength(layer.ships.length);
+    expect(drawn().every((n) => n.startsWith('traffic-ship-'))).toBe(true);
+    layer.dispose();
   });
 });

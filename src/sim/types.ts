@@ -2,8 +2,12 @@
 import type { CoastWindow } from '../ocean/coast/coastField';
 import type { CrestSpot } from './crestSpots';
 import type { GpuOceanData } from '../ocean/gpuData';
+import type { BasinFrame, BasinInfo } from '../ocean/basin/basin';
+import type { BoundSnapshot } from '../ocean/oceanField';
 import type { SampleBlock } from './recorder';
-import type { Experiment, OceanQuality, Weather } from '../schema/experiment';
+import type { SectionRequest, SectionSlice } from './section';
+import type { Atmosphere } from './schedule';
+import type { Environment, Experiment, OceanQuality, Weather } from '../schema/experiment';
 import type { VesselCommand, VesselDefinition, VesselTelemetry } from '../vessel/api';
 
 export interface ProbeReading {
@@ -36,7 +40,22 @@ export interface SimFrame {
    * throws breaking-crest spray and spindrift from.
    */
   crests?: CrestSpot[];
+  /** Second-order bound waves round time t that no earlier frame carried (absent when off). */
+  bound?: BoundSnapshot[];
+  /** H_s of the sea now [m], when scheduled events change it. */
+  hs?: number;
+  /** The water in the basin, when there is one. */
+  basin?: BasinFrame;
+  /** Scheduled events that began since the previous frame, in order. */
+  events?: { id: string; t: number }[];
+  /** The mean wind and weather now, when scheduled events change them. */
+  conditions?: Conditions;
+  /** The cross-section the probe asked for (absent unless it did). */
+  section?: SectionSlice;
 }
+
+/** What the schedule makes of the experiment's wind and weather at one time. */
+export type Conditions = Pick<Environment, 'windSpeed' | 'windDirectionDeg'> & Atmosphere;
 
 /** Surface height [m] and its rate of change [m/s] at the point the camera asked about. */
 export interface CameraSurface {
@@ -52,6 +71,8 @@ export interface CameraProbe {
   crests?: { x: number; y: number };
   /** World-plane point [m] to centre the coast window on; the probe point itself without it. */
   coast?: { x: number; y: number };
+  /** A vertical slice through the sea to sample for the cross-section view. */
+  section?: SectionRequest;
 }
 
 /** One vessel-to-vessel impact. */
@@ -89,6 +110,13 @@ export interface SeaDiagnostics {
   systems: { id: string; hs: number; tp: number; wavelength: number; note?: string }[];
   /** Validity warnings (e.g. steepness beyond the breaking limit). */
   warnings: string[];
+  /** The second-order bound waves, when they are on (ocean/secondOrder.ts). */
+  secondOrder?: {
+    /** Share of the spectral sea's energy whose interactions are summed, 0–1. */
+    share: number;
+    /** rms of the second-order part against the linear sea's, as added. */
+    ratio: number;
+  };
 }
 
 /** Messages main thread → worker. */
@@ -109,6 +137,8 @@ export type FromWorker =
       diagnostics: SeaDiagnostics;
       /** The first coast window, null on the open sea: it arrives with the sea it belongs to. */
       coast: CoastWindow | null;
+      /** The basin to draw, when the experiment has one. */
+      basin: BasinInfo | null;
     }
   | { type: 'ocean'; ocean: GpuOceanData }
   /** The coast field round the camera for the view; null: the open sea (drop any window). */

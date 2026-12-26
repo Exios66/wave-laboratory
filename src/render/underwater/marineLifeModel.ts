@@ -39,7 +39,7 @@ export const MARINE_MAX_DEPTH = 60;
 const FLOOR_MARGIN = 0.8;
 
 export interface MarineBudget {
-  /** Extra draw calls (one per species with instances). */
+  /** Extra draw calls: one per look (kind of fish) with instances. */
   drawCalls: number;
   /** Instance cap per species; absent species are not drawn on this tier. */
   caps: Partial<Record<MarineSpecies, number>>;
@@ -47,12 +47,61 @@ export interface MarineBudget {
 
 export const MARINE_BUDGET: Record<SceneryTier, MarineBudget> = {
   full: {
-    drawCalls: 6,
+    drawCalls: 16,
     caps: { baitfish: 320, reef: 160, tuna: 40, ray: 6, jelly: 24, shark: 2 },
   },
-  mid: { drawCalls: 3, caps: { baitfish: 150, reef: 80, jelly: 12 } },
-  lite: { drawCalls: 1, caps: { jelly: 8 } },
+  mid: { drawCalls: 10, caps: { baitfish: 150, reef: 80, jelly: 12 } },
+  lite: { drawCalls: 2, caps: { jelly: 8 } },
 };
+
+/** One kind of fish: its model in the reef sprite pack and its size against the school's. */
+export interface MarineLook {
+  model: string;
+  scale: number;
+}
+
+/** The kinds each species group is made of. */
+export const MARINE_LOOKS: Record<MarineSpecies, readonly MarineLook[]> = {
+  baitfish: [
+    { model: 'bait-sardine', scale: 0.9 },
+    { model: 'bait-fusilier', scale: 1 },
+  ],
+  reef: [
+    { model: 'reef-butterfly', scale: 0.8 },
+    { model: 'reef-tang', scale: 1 },
+    { model: 'reef-clown', scale: 0.62 },
+    { model: 'reef-angel', scale: 1.05 },
+    { model: 'reef-parrot', scale: 1.25 },
+    { model: 'reef-grouper', scale: 1.7 },
+  ],
+  tuna: [
+    { model: 'tuna-bluefin', scale: 1 },
+    { model: 'tuna-barracuda', scale: 0.85 },
+  ],
+  ray: [
+    { model: 'ray-manta', scale: 1 },
+    { model: 'ray-eagle', scale: 0.62 },
+  ],
+  shark: [
+    { model: 'shark-reef', scale: 0.85 },
+    { model: 'shark-hammerhead', scale: 1.1 },
+  ],
+  jelly: [
+    { model: 'jelly-moon', scale: 0.8 },
+    { model: 'jelly-compass', scale: 1 },
+  ],
+};
+
+/**
+ * Which look fish `i` of a school has. A school keeps to one kind, except on a reef, where every
+ * third fish or so is a neighbour of another kind.
+ */
+export function marineLook(s: Pick<SchoolSpec, 'species' | 'seed'>, i: number): number {
+  const n = MARINE_LOOKS[s.species].length;
+  const own = Math.floor(unitHash(s.seed, 41) * n) % n;
+  if (s.species !== 'reef' || unitHash(s.seed, i * 7 + 96) > 0.35) return own;
+  return Math.floor(unitHash(s.seed, i * 7 + 97) * n) % n;
+}
 
 /** Total instances a tier may draw. */
 export function marineInstanceCap(tier: SceneryTier): number {

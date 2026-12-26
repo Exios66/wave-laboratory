@@ -93,6 +93,7 @@ export function Minimap() {
   const frameRef = useRef<MapFrame | null>(null);
   const lastNavText = useRef(0);
   const revision = useLab((s) => s.revision);
+  const compare = useLab((s) => s.compare);
   const islandsOn = useLab((s) => s.ambience.islands);
 
   const update = useCallback((patch: Partial<MapPrefs>) => {
@@ -108,7 +109,7 @@ export function Minimap() {
   }, [prefs]);
 
   // Without a saved choice, a narrow 3D view (side panels open at a medium window width, or a
-  // phone) starts with the chart folded so it does not cover the view. One measurement of the
+  // phone, or half of a split screen) starts with the chart folded so it does not cover the view. One measurement of the
   // laid-out view, delivered before the first paint; not saved, so it stays a default.
   useEffect(() => {
     const view = document.getElementById('viewport');
@@ -116,12 +117,12 @@ export function Minimap() {
     const ro = new ResizeObserver(([entry]) => {
       ro.disconnect();
       if (!entry || hasSavedOpen()) return;
-      const open = mapStartsOpen(entry.contentRect.width);
+      const open = mapStartsOpen(entry.contentRect.width / (compare ? 2 : 1));
       setPrefs((p) => (p.open === open ? p : { ...p, open }));
     });
     ro.observe(view);
     return () => ro.disconnect();
-  }, []);
+  }, [compare]);
 
   // A new experiment starts fresh tracks; toggling the islands re-reads the chart.
   useEffect(() => {
@@ -484,6 +485,32 @@ function draw(
 
   const lab = useLab.getState();
   const frame = lab.frame;
+
+  // The walls of a basin.
+  const basin = lab.experiment.basin;
+  if (basin) {
+    const a = (basin.headingDeg * Math.PI) / 180;
+    const [sin, cos] = [Math.sin(a), Math.cos(a)];
+    ctx.strokeStyle = COLORS.ringText;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const [l, w] of [
+      [-0.5, -0.5],
+      [0.5, -0.5],
+      [0.5, 0.5],
+      [-0.5, 0.5],
+    ] as const) {
+      const [along, across] = [l * basin.length, w * basin.width];
+      const p = worldToMap(
+        f,
+        basin.x + sin * along - cos * across,
+        basin.y + cos * along + sin * across,
+      );
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
 
   // Lab origin and wave gauges.
   const o = worldToMap(f, 0, 0);

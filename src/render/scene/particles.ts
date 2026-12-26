@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { OceanQuality } from '../../schema/experiment';
+import { sprayTexture } from './effects';
 import { RAIN_FRAG, RAIN_VERT, SPRAY_FRAG, SPRAY_VERT } from '../ocean/shaders';
 
 export class RainField {
@@ -248,6 +249,7 @@ export class SprayPool {
     );
     this.material = new THREE.ShaderMaterial({
       uniforms: {
+        uSprayTex: { value: sprayTexture() },
         uPixelScale: { value: 400 },
         uColor: { value: new THREE.Color(0.92, 0.95, 0.97) },
       },

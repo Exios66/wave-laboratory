@@ -219,6 +219,26 @@ profiles matched it to within 0.5–3.3 % of H for Ursell numbers of 200 to 800 
 the error grows with H/h because the theory is first order), and the solitary profile to within
 5 % at H/h = 0.15.
 
+## Second-order bound waves (`src/ocean/secondOrder.ts`)
+
+With `environment.secondOrder` on, the waves of an irregular sea also force each other. Every pair
+of free waves (i, j) carries two bound waves, one at the sum and one at the difference of their
+wavenumbers and frequencies:
+
+    η₂ = Σ_{i<j} a_i a_j [S⁺ cos(θ_i + θ_j) + S⁻ cos(θ_i − θ_j)] + ½ Σ_i a_i² S⁺_ii cos 2θ_i
+
+S^± is the finite-depth kernel of Sharma & Dean (1981) and Dalzell (1999). The choppy surface
+already carries +C on the sums and −C on the differences, so only S^± ∓ C is added and nothing
+counts twice. The pairs are summed inside each of the two longest cascades, over at most 512 of
+their most energetic waves, and added to that cascade's spectrum before the inverse FFT, by the
+physics and the view alike. The inspector says what share of the sea's energy those waves hold (95 %
+in the `second-order-storm` preset, where η₂ is 8 % of η₁ in rms).
+
+**Limits.** Regular waves, focused groups, long swells, Stokes 5, cnoidal and solitary waves take no
+part. Horizontal water velocities and the surface overlays stay linear. A coast scales the bound
+waves with their band. η₂ is held at a quarter of η₁ in rms: beyond that the sea is too steep or too
+shallow for the expansion, and the inspector says so.
+
 ## Focused (rogue) waves
 
 A `focused` wave system is a NewWave group (Tromans, Anaturk & Hagemeijer 1991): 40 linear
@@ -479,6 +499,45 @@ seabed under her (the coast's, not the experiment's depth) as a wreck, not agrou
 **Limits.** No refraction (directions never turn toward the shore), no wavelength change in
 shallow water (the drawn and felt waves keep their deep-water lengths), no set-up, run-up or
 currents from breaking, and no refloating or damage when a surface ship is aground.
+
+## Basin (`src/ocean/basin/`)
+
+`experiment.basin` is a walled rectangle whose water is solved on a grid. For depth h, discharges
+P and Q and a bed at height z:
+
+    h_t + P_x + Q_y = 0
+    P_t + (P²/h + g h²/2)_x + (PQ/h)_y = −g h z_x − friction      (and the same for Q)
+
+They are solved by finite volumes: limited third-order reconstruction, hydrostatic reconstruction at
+the faces (Audusse et al. 2004), HLL fluxes, Manning friction and wet and dry fronts. Water at rest
+stays at rest over any bed. Time steps are SSP-RK2. The **Boussinesq** model adds the dispersive
+terms of Madsen & Sørensen (1992) with B = 1/15 and steps with SSP-RK3; where a wave breaks
+(η > 0.8 d) they are switched off and the front runs on as a shock (Tonelli & Petti 2009). One side
+can be open: the sea outside comes in there and the basin's waves leave, with no dispersion in the
+four cells next to it.
+
+| Check                                           | Result                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------- |
+| V5, dam break against Ritter, three grids       | L1 error 3.1, 1.5, 0.72 × 10⁻³ (first order, as a shock allows) |
+| V6, run-up on a beach (Synolakis), cells 0.05 d | 3.8 % and 4.5 % low (9.4 % and 8.5 % at 0.2 d)                  |
+| Wave period against Airy, k d = 0.5, 1, 2, 3    | 0.9998, 0.9997, 0.9946, 0.9765 (Boussinesq)                     |
+| Solitary wave over 60 depths                    | keeps 97.7 % of its height (Boussinesq)                         |
+
+**Limits.** One basin per experiment. The coupling goes one way: the sea outside does not feel the
+basin, and ships do not push its water. Inside, pressure is hydrostatic and the flow the same at every
+depth, so ships in short waves feel too much below the surface. Ships pass through the walls. The Berkhoff
+shoal (V7) is not validated, because the repository does not have the published measurements.
+
+## Event schedule (`src/sim/schedule.ts`)
+
+`experiment.events` changes the run at set times: the mean wind and the weather go to new values
+over a ramp, a wave system grows or falls to a multiple of its height, a rogue wave comes to a focus,
+a ship gets an order. All but the orders are pure functions of time, so a run repeats exactly.
+Waves keep their phases while they change height.
+
+**Limits.** More wind does not raise the sea by itself; schedule the waves with it. The heights of
+Stokes 5, cnoidal, solitary, focused and breather waves cannot be scheduled. Gust patterns and the speed
+of squalls keep to the wind at the start. A change to the schedule starts the run again.
 
 ## Wind loads and sails (`src/vessel/windLoads.ts`)
 
