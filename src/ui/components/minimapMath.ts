@@ -80,10 +80,12 @@ export function compassPoint(deg: number): (typeof POINTS)[number] {
 
 /** Below this 3D-view width [px] the chart starts folded so it does not cover the view. */
 export const MAP_OPEN_MIN_WIDTH = 700;
+/** The same for its height: a phone on its side is wide, but the chart would fill it top to bottom. */
+export const MAP_OPEN_MIN_HEIGHT = 380;
 
-/** Whether the chart starts open in a 3D view `viewWidth` pixels wide (no saved choice). */
-export function mapStartsOpen(viewWidth: number): boolean {
-  return viewWidth >= MAP_OPEN_MIN_WIDTH;
+/** Whether the chart starts open in a 3D view of this size [px] (no saved choice). */
+export function mapStartsOpen(viewWidth: number, viewHeight: number): boolean {
+  return viewWidth >= MAP_OPEN_MIN_WIDTH && viewHeight >= MAP_OPEN_MIN_HEIGHT;
 }
 
 /**

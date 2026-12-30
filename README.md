@@ -164,6 +164,7 @@ heave, pitch and roll against wave period.
 
 - **Cross-section** (<kbd>X</kbd>) cuts the sea open and shows the pressure or
   the speed of the water below, with drifting particles that trace the orbits.
+  On a phone its settings fold into the colour scale; tap it to open them.
 - **Split screen** (<kbd>S</kbd>) runs another version of the scene beside
   yours, on the same clock and camera: linear waves, a lighter or deeper ship,
   no coast, the other basin model, or the scene as it was when you pinned it.
@@ -294,7 +295,9 @@ pnpm dev          # http://localhost:5173
    line, fog bank) or tune gustiness, squalls, rain, cloud, visibility and
    lightning. Drag the edges of the 3D view to resize panels, hide a panel
    from its header, or press <kbd>V</kbd> to give the ocean the rest of the
-   window (playback stays on a strip). On a phone, tapping a vessel or gauge
+   window (playback stays on a strip). On a phone the 3D view has the screen: **View** opens
+   its cameras and tools, and the tabs below open the panels (tap again to fold them away).
+   Tapping a vessel or gauge
    opens the inspector.
 3. Use the **dock** to play, pause, step or change speed, and to view time
    series, spectra and statistics. Chart legends sit under each plot.

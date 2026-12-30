@@ -44,7 +44,8 @@ function hasSavedOpen(): boolean {
 
 function readPrefs(): MapPrefs {
   // A first guess from the window; the 3D view's own width settles it once mounted.
-  const open = typeof window === 'undefined' || mapStartsOpen(window.innerWidth);
+  const open =
+    typeof window === 'undefined' || mapStartsOpen(window.innerWidth, window.innerHeight);
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<MapPrefs>;
     return {
@@ -117,7 +118,10 @@ export function Minimap() {
     const ro = new ResizeObserver(([entry]) => {
       ro.disconnect();
       if (!entry || hasSavedOpen()) return;
-      const open = mapStartsOpen(entry.contentRect.width / (compare ? 2 : 1));
+      const open = mapStartsOpen(
+        entry.contentRect.width / (compare ? 2 : 1),
+        entry.contentRect.height,
+      );
       setPrefs((p) => (p.open === open ? p : { ...p, open }));
     });
     ro.observe(view);
