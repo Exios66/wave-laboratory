@@ -164,6 +164,7 @@ heave, pitch and roll against wave period.
 
 - **Cross-section** (<kbd>X</kbd>) cuts the sea open and shows the pressure or
   the speed of the water below, with drifting particles that trace the orbits.
+  On a phone its settings fold into the colour scale; tap it to open them.
 - **Split screen** (<kbd>S</kbd>) runs another version of the scene beside
   yours, on the same clock and camera: linear waves, a lighter or deeper ship,
   no coast, the other basin model, or the scene as it was when you pinned it.

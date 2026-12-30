@@ -1305,6 +1305,75 @@ input[type='range'] {
   gap: 2px;
   font-size: 11px;
 }
+.section-card__bar {
+  display: none;
+}
+@container viewport (max-width: 620px) {
+  .hud__corner:has(.section-card) {
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  .hud__corner:has(.section-card):has(figure.legend) {
+    flex-wrap: wrap;
+  }
+  .hud__card.section-card {
+    flex: 0 1 286px;
+    min-width: 0;
+    margin-right: auto;
+    padding: 0 8px;
+  }
+  .hud__corner > :not(.section-card) {
+    flex-shrink: 0;
+  }
+  /* Open, it lies over the view's other controls and scrolls, so a small phone reaches it all. */
+  .hud__card.section-card[data-open='true'] {
+    position: absolute;
+    left: var(--space-2);
+    bottom: var(--space-2);
+    z-index: 1;
+    width: min(286px, 100% - 2 * var(--space-2));
+    max-height: calc(100% - 2 * var(--space-2));
+    overflow-y: auto;
+  }
+  .section-card__selects :is(label, select) {
+    min-width: 0;
+  }
+  .section-card__bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .section-card__bar .legend__bar {
+    flex: 1;
+    min-width: 24px;
+  }
+  /* Closed, the arrow points up, the way the settings open. */
+  .section-card:not([data-open='true']) .section-card__bar svg {
+    transform: rotate(180deg);
+  }
+  .section-card:not([data-open='true']) .section-card__settings {
+    display: none;
+  }
+  .section-card__settings {
+    min-width: 0;
+    padding-bottom: 6px;
+  }
+  /* The bar above already shows the scale. */
+  .section-card__settings > :is(.legend__bar, .legend__ticks) {
+    display: none;
+  }
+}
 .legend__ticks {
   display: flex;
   justify-content: space-between;

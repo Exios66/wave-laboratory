@@ -53,6 +53,81 @@ test.describe('mobile layout', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the cross-section leaves the cut in view and opens its settings on a tap', async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const errors = trackErrors(page);
+    await ready(page);
+    await page.getByRole('button', { name: 'Cross-section' }).tap();
+    const card = page.getByRole('region', { name: 'Cross-section' });
+    const view = (await page.locator('#viewport-canvas').boundingBox())!;
+    const chart = page.getByRole('button', { name: 'Show chart' });
+    const share = async () => {
+      const box = (await card.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(view.x + view.width);
+      return (box.width * box.height) / (view.width * view.height);
+    };
+    // Closed, it is the colour scale alone: a slim bar, easy to tap.
+    const bar = card.getByRole('button', { name: /^Colour scale and settings/ });
+    await expect(bar).toHaveAttribute('aria-expanded', 'false');
+    await expect(bar).toContainText('kPa');
+    expect((await bar.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await share()).toBeLessThan(0.12);
+    expect((await bar.locator('.legend__bar').boundingBox())!.width).toBeGreaterThan(80);
+    // The chart's button beside it keeps its whole icon.
+    expect((await chart.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(14);
+    await expect(card.getByLabel('Colour by')).toBeHidden();
+
+    const before = (await chart.boundingBox())!.x;
+    await bar.tap();
+    await expect(bar).toHaveAttribute('aria-expanded', 'true');
+    expect((await chart.boundingBox())!.x).toBeCloseTo(before, 0);
+    await card.getByLabel('Colour by').selectOption('speed');
+    await expect(card.getByTestId('section-size')).toBeVisible();
+    await share();
+    const axe = await new AxeBuilder({ page })
+      .include('.section-card')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    expect(axe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+
+    await bar.tap();
+    await expect(card.getByLabel('Colour by')).toBeHidden();
+    await expect(bar).toContainText('m/s');
+    await expectNoHorizontalScroll(page);
+
+    // An overlay's own legend takes a row of its own instead of pushing the bar off the view.
+    const overlay = page.getByRole('combobox', { name: /overlay/i });
+    await overlay.selectOption('velocity');
+    await share();
+    expect((await bar.boundingBox())!.width).toBeGreaterThan(200);
+    await overlay.selectOption('none');
+
+    // Upright, on the smallest phone and on its side, every setting can be reached.
+    for (const size of [
+      { width: 390, height: 844 },
+      { width: 320, height: 568 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(size);
+      await bar.tap();
+      const inside = await card.evaluate((el) => {
+        const hud = el.closest('.hud')!.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const past = [...el.querySelectorAll('select, p, input')].filter(
+          (c) => c.getBoundingClientRect().right > box.right,
+        );
+        return { fits: box.top >= hud.top && box.bottom <= hud.bottom, past: past.length };
+      });
+      expect(inside).toEqual({ fits: true, past: 0 });
+      await card.getByRole('checkbox').tap();
+      await bar.tap();
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('underwater view renders on a phone without errors', async ({ page }) => {
     const errors = trackErrors(page);
     await ready(page);
