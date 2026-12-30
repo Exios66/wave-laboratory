@@ -275,11 +275,6 @@ function ViewControls({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!open) return;
-    const chosen = () => {
-      const s = useLab.getState();
-      return [s.camera, s.cameraTarget, s.overlay, s.section.on, s.compare].join();
-    };
-    const before = chosen();
     const close = () => {
       if (sheet.current?.contains(document.activeElement)) button.current?.focus();
       setOpen(false);
@@ -293,13 +288,18 @@ function ViewControls({ children }: { children: ReactNode }) {
       e.stopPropagation(); // closes only the sheet, not the selection behind it
       close();
     };
-    const unsubscribe = useLab.subscribe(() => {
-      if (chosen() !== before) close();
-    });
+    // Any button or menu choice closes it, the camera already in use included.
+    const choices = sheet.current;
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element).closest('button')) close();
+    };
+    choices?.addEventListener('click', onClick);
+    choices?.addEventListener('change', close);
     document.addEventListener('pointerdown', onPointer);
     document.addEventListener('keydown', onKey, true);
     return () => {
-      unsubscribe();
+      choices?.removeEventListener('click', onClick);
+      choices?.removeEventListener('change', close);
       document.removeEventListener('pointerdown', onPointer);
       document.removeEventListener('keydown', onKey, true);
     };

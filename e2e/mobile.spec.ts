@@ -73,6 +73,9 @@ test.describe('mobile layout', () => {
     await page.locator('#viewport-canvas').tap({ position: { x: 20, y: 420 } });
     await expect(top).toBeHidden();
     await openView(page);
+    await sheet.getByRole('radio', { name: 'Orbit' }).tap(); // the camera already in use
+    await expect(top).toBeHidden();
+    await openView(page);
     await sheet.getByRole('button', { name: 'Cross-section' }).tap();
     await expect(top).toBeHidden();
     await expect(page.getByRole('region', { name: 'Cross-section' })).toBeVisible();
@@ -110,6 +113,14 @@ test.describe('mobile layout', () => {
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await page.getByRole('button', { name: 'Pause' }).tap();
     await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+
+    // A message leaves play and the tabs free.
+    await page.getByRole('button', { name: 'More actions' }).tap();
+    await page.getByRole('menuitem', { name: 'Share link' }).tap();
+    const message = page.locator('.notices > *').first();
+    await expect(message).toBeVisible();
+    const box = (await message.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual((await data.boundingBox())!.y);
 
     // Open, the panel still leaves the scene the larger half, and every tab is in sight.
     await data.tap();

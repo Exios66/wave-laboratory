@@ -2125,6 +2125,10 @@ kbd {
     width: auto;
     bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
   }
+  /* Clear of the bar that holds play and the tabs. */
+  .app[data-mobile-panel='none'] ~ .notices {
+    bottom: calc(var(--space-3) + 48px + env(safe-area-inset-bottom));
+  }
 
   dialog.dialog {
     width: calc(100vw - 16px);
