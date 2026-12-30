@@ -2077,6 +2077,19 @@ kbd {
   figure.legend:not([data-open]) > :is(.legend__note, .legend__toggle, .legend__depth) {
     display: none;
   }
+  /* Closed, the whole card is the button: the arrow alone is small to tap. */
+  figure.legend {
+    position: relative;
+  }
+  figure.legend:not([data-open]) .legend__more::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+  .legend__more {
+    min-width: 44px;
+    justify-content: flex-end;
+  }
   .minimap {
     width: 164px;
     padding: 4px 6px 6px;

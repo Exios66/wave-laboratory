@@ -85,7 +85,10 @@ test.describe('mobile layout', () => {
     await expect(page.getByText('Orbital speed at the surface')).toBeVisible();
     await expect(arrows).toBeHidden();
     expect(await sceneShare(page)).toBeGreaterThan(0.6);
-    await page.getByRole('button', { name: 'Details of this scale' }).tap();
+    // The whole closed scale opens it, not only the small arrow.
+    const scale = (await page.locator('figure.legend').boundingBox())!;
+    expect(scale.height).toBeGreaterThanOrEqual(44);
+    await page.touchscreen.tap(scale.x + 24, scale.y + scale.height - 8);
     await expect(arrows).toBeVisible();
 
     // What is on stays in sight as an icon: one tap turns it off.
