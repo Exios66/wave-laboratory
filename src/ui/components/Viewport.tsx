@@ -10,7 +10,6 @@ import {
 } from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
 import { legendSpec } from '../overlayLegend';
-import { SectionCard } from './SectionCard';
 import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../../render/rideViews';
 import { errorText, isChunkLoadError } from '../errorText';
 import { getRuntime } from '../runtime';
@@ -25,6 +24,7 @@ import { ExpandViewButton, RevealButtons } from './Splitters';
 
 /** The second view and everything only it needs. */
 const ComparePane = lazy(() => import('./ComparePane'));
+const SectionCard = lazy(() => import('./SectionCard'));
 
 const CAMERAS: { mode: CameraMode; label: string; needsVessel: boolean }[] = [
   { mode: 'orbit', label: 'Orbit', needsVessel: false },
@@ -165,7 +165,7 @@ function HudStats() {
   const weather = useLab((s) => s.frame?.weather);
   return (
     <dl className="hud__stats">
-      <div>
+      <div data-minor>
         <dt>t</dt>
         <dd>{fmt(t, 1, 's')}</dd>
       </div>
@@ -177,7 +177,8 @@ function HudStats() {
         <div title={`Wind from ${weather.windFromDeg.toFixed(0)}° (at the origin)`}>
           <dt>Wind</dt>
           <dd>
-            {fmt(weather.windSpeed, 0, 'm/s')} · Bf {beaufortFromWind(weather.windSpeed)}
+            {fmt(weather.windSpeed, 0, 'm/s')}
+            <span data-minor> · Bf {beaufortFromWind(weather.windSpeed)}</span>
             {weather.squall > 0.3 ? ' · squall' : weather.rainMmH > 0.5 ? ' · rain' : ''}
           </dd>
         </div>
@@ -257,8 +258,72 @@ function HudToggle(props: {
       onClick={props.onClick}
     >
       <Icon name={props.icon} size={16} />
-      {props.children}
+      <span>{props.children}</span>
     </button>
+  );
+}
+
+/**
+ * The view's buttons. In a wide window they stand in a row. On a phone they are a sheet behind one
+ * button, which closes once something is chosen; closed, only the buttons that are on stay in
+ * sight, as icons, to turn them off again.
+ */
+function ViewControls({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const chosen = () => {
+      const s = useLab.getState();
+      return [s.camera, s.cameraTarget, s.overlay, s.section.on, s.compare].join();
+    };
+    const before = chosen();
+    const close = () => {
+      if (sheet.current?.contains(document.activeElement)) button.current?.focus();
+      setOpen(false);
+    };
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!sheet.current?.contains(t) && !button.current?.contains(t)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // closes only the sheet, not the selection behind it
+      close();
+    };
+    const unsubscribe = useLab.subscribe(() => {
+      if (chosen() !== before) close();
+    });
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      unsubscribe();
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="hud__plane hud__view mobile-only"
+        aria-label="View controls"
+        aria-expanded={open}
+        aria-controls="view-controls"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="camera" size={16} />
+        View
+        <Icon name="chevron-down" size={14} />
+      </button>
+      <div ref={sheet} id="view-controls" className="hud__controls" data-open={open || undefined}>
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -277,7 +342,7 @@ function Hud() {
         <div className="hud__card">
           <HudStats />
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <ViewControls>
           <CameraPicker />
           <HudToggle
             icon="plane"
@@ -321,7 +386,7 @@ function Hud() {
               </option>
             ))}
           </select>
-        </div>
+        </ViewControls>
       </div>
       <div className="hud__row" style={{ alignItems: 'flex-end' }}>
         <div
@@ -336,7 +401,13 @@ function Hud() {
         {camera === 'plane' && <RideHud />}
         <DepthBadge />
         <div className="hud__corner">
-          {sectionOn && <SectionCard />}
+          {sectionOn && (
+            <ErrorBoundary area="section">
+              <Suspense fallback={null}>
+                <SectionCard />
+              </Suspense>
+            </ErrorBoundary>
+          )}
           {overlay !== 'none' && <Legend mode={overlay} />}
           <Minimap />
         </div>
@@ -442,7 +513,7 @@ function HudClock() {
   if (!on) return null;
   const moon = phase === 'night';
   return (
-    <div className="hud__clock" title="Time of day (Settings → Day & night)">
+    <div className="hud__clock" data-minor title="Time of day (Settings → Day & night)">
       <dt>
         <svg
           viewBox="0 0 16 16"
@@ -485,9 +556,21 @@ function Legend({ mode }: { mode: Exclude<OverlayMode, 'none'> }) {
   const maxDepth = Math.max(0, Math.min(200, waterDepth));
   const depth = Math.min(requested, maxDepth);
   const spec = legendSpec(mode, { hs, rho, g, depth });
+  const [open, setOpen] = useState(false);
   return (
-    <figure className="hud__card legend" style={{ margin: 0 }}>
-      <figcaption>{spec.title}</figcaption>
+    <figure className="hud__card legend" style={{ margin: 0 }} data-open={open || undefined}>
+      <figcaption className="legend__title">
+        {spec.title}
+        <button
+          type="button"
+          className="legend__more mobile-only"
+          aria-label="Details of this scale"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name="chevron-down" size={16} />
+        </button>
+      </figcaption>
       <div className="legend__bar" style={{ background: spec.gradient }} aria-hidden="true" />
       <div className="legend__ticks">
         {spec.ticks.map((t, i) => (

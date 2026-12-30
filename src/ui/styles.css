@@ -1038,6 +1038,23 @@ input[type='range'] {
   pointer-events: auto;
 }
 
+.hud__row > * {
+  pointer-events: auto;
+}
+/* Gaps between the controls let a drag through to the scene. */
+.hud > .hud__row,
+.hud .hud__corner {
+  pointer-events: none;
+}
+.hud__corner > * {
+  pointer-events: auto;
+}
+.hud__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .hud__row {
   display: flex;
   justify-content: space-between;
@@ -1148,7 +1165,7 @@ input[type='range'] {
   opacity: 0.75;
   font-size: 12px;
 }
-@media (max-width: 640px) {
+@media (max-width: 640px), (pointer: coarse) {
   .hud__ride-tip {
     display: none;
   }
@@ -1281,6 +1298,23 @@ input[type='range'] {
   font-size: 11px;
   line-height: 1.3;
 }
+.legend__title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.legend__more {
+  align-items: center;
+  margin: -4px -8px -4px 0;
+  padding: 0 12px;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}
+.legend__more[aria-expanded='false'] svg {
+  transform: rotate(180deg);
+}
 .legend__depth {
   display: grid;
   gap: 2px;
@@ -1308,11 +1342,20 @@ input[type='range'] {
 .section-card__bar {
   display: none;
 }
-@container viewport (max-width: 620px) {
+@container viewport (max-width: 620px) or (max-height: 380px) {
+  /* Kept at the bottom, over the view's buttons if need be, so the open chart cannot push it out. */
+  .hud__row:has(.section-card) {
+    position: absolute;
+    inset: auto var(--space-2) var(--space-2);
+  }
   .hud__corner:has(.section-card) {
     flex: 1;
     justify-content: flex-end;
     min-width: 0;
+  }
+  .section-card ~ figure.legend {
+    flex: 1 1 0;
+    max-width: 300px;
   }
   .hud__corner:has(.section-card):has(figure.legend) {
     flex-wrap: wrap;
@@ -1329,11 +1372,11 @@ input[type='range'] {
   /* Open, it lies over the view's other controls and scrolls, so a small phone reaches it all. */
   .hud__card.section-card[data-open='true'] {
     position: absolute;
-    left: var(--space-2);
-    bottom: var(--space-2);
+    left: 0;
+    bottom: 0;
     z-index: 1;
-    width: min(286px, 100% - 2 * var(--space-2));
-    max-height: calc(100% - 2 * var(--space-2));
+    width: min(286px, 100%);
+    max-height: calc(100cqh - 2 * var(--space-2));
     overflow-y: auto;
   }
   .section-card__selects :is(label, select) {
@@ -1371,6 +1414,18 @@ input[type='range'] {
   }
   /* The bar above already shows the scale. */
   .section-card__settings > :is(.legend__bar, .legend__ticks) {
+    display: none;
+  }
+}
+/* The split screen gives these controls the upper half. */
+@container viewport (max-width: 620px) {
+  .viewport[data-compare] .hud__card.section-card[data-open='true'] {
+    max-height: calc(50cqh - 2 * var(--space-2));
+  }
+}
+/* The smallest phones with the chart open: the scale's far end is label enough. */
+@container viewport (max-width: 350px) {
+  .hud__corner:has(.minimap__canvas) .section-card__bar > .visually-hidden + span {
     display: none;
   }
 }
@@ -1783,7 +1838,7 @@ kbd {
   display: none !important;
 }
 
-.mobile-tabs {
+.mobile-bar {
   display: none;
 }
 
@@ -1813,9 +1868,15 @@ kbd {
     --header-h: 52px;
     height: 100%;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(220px, 50%) auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(220px, 1fr) auto minmax(0, 40%);
     grid-template-areas: 'header' 'viewport' 'mtabs' 'panel';
     padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* Folded, the panel leaves the scene the whole screen. */
+  .app[data-mobile-panel='none'] {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'header' 'viewport' 'mtabs';
   }
 
   .splitter,
@@ -1834,6 +1895,7 @@ kbd {
   }
   .topbar__name {
     min-width: 0;
+    max-width: none;
   }
 
   .app__scene.panel,
@@ -1851,13 +1913,32 @@ kbd {
     display: flex;
   }
 
-  .mobile-tabs {
+  .mobile-bar {
     grid-area: mtabs;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    display: flex;
     background: var(--bg-elev);
     border-top: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
+  }
+  .mobile-bar__button {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    background: transparent;
+    border: none;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .mobile-bar__button:disabled {
+    color: var(--text-muted);
+  }
+  .mobile-bar__button[aria-expanded='false'] svg {
+    transform: rotate(180deg);
+  }
+  .mobile-tabs {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
   }
   .mobile-tabs [role='tab'] {
     min-height: 44px;
@@ -1876,12 +1957,16 @@ kbd {
   .transport {
     flex-wrap: wrap;
   }
-  /* All four data tabs fit on a phone (a scrolled row hid "Statistics" off-screen). */
+  /* Every data tab in sight: one row, or two even ones where the panel is narrowest. */
   .tabs {
     margin-left: 0;
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  @container dock (max-width: 360px) {
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   .tabs [role='tab'] {
     padding: 6px 2px;
@@ -1899,8 +1984,98 @@ kbd {
     font-size: 12px;
     padding: 4px 8px;
   }
+  /* One slim line over the scene: the sea, what is switched on, and the button for the rest. */
+  .hud__row:first-child {
+    flex-wrap: nowrap;
+  }
+  .hud__stats {
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+  }
+  .hud__stats [data-minor] {
+    display: none;
+  }
+  .hud__view {
+    order: 1;
+    flex: none;
+  }
+  .hud__controls {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .hud__controls:not([data-open]) > :not([aria-pressed='true']) {
+    display: none;
+  }
+  /* The icon alone in sight; screen readers still get the name. */
+  .hud__controls:not([data-open]) > [aria-pressed='true'] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .hud__controls:not([data-open]) > [aria-pressed='true'] {
+    justify-content: center;
+    min-width: 44px;
+  }
+  .hud__controls[data-open] {
+    position: absolute;
+    top: calc(var(--space-2) + 50px);
+    right: var(--space-2);
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    width: min(320px, 100% - 2 * var(--space-2));
+    max-height: calc(100% - 50px - 2 * var(--space-2));
+    padding: 10px;
+    overflow-y: auto;
+    border: 1px solid rgb(148 163 184 / 0.35);
+    border-radius: var(--radius);
+    background: rgb(8 14 26 / 0.94);
+  }
+  .hud__controls[data-open] > .segmented {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    background: none;
+  }
+  .hud__controls[data-open] > .segmented > button {
+    grid-column: span 2;
+    border: 0;
+  }
+  .hud__controls[data-open] > .segmented > button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+  .hud__controls[data-open] > .hud__plane {
+    grid-column: span 2;
+    flex-direction: column;
+    justify-content: center;
+    padding: 6px 2px;
+    font-size: 12px;
+  }
+  .hud__controls[data-open] > label {
+    position: static !important;
+    grid-column: 1 / -1;
+    width: auto;
+    height: auto;
+    margin: 0 0 -4px;
+    clip: auto;
+    font-size: 12px;
+    color: #a9b6cc;
+  }
+  .hud__controls[data-open] > select {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
   .legend {
     min-width: 150px;
+  }
+  /* The scale alone, until its details are asked for. */
+  figure.legend:not([data-open]) > :is(.legend__note, .legend__toggle, .legend__depth) {
+    display: none;
   }
   .minimap {
     width: 164px;
@@ -1950,6 +2125,10 @@ kbd {
     grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr);
     grid-template-areas: 'header header' 'viewport mtabs' 'viewport panel';
+    --header-h: 46px;
+  }
+  .app[data-mobile-panel='none'] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1982,25 +2161,19 @@ kbd {
   }
 }
 
-/* Camera and overlay controls sit on the 3D view, so they stay shorter than form fields. */
 @media (max-width: 900px) and (pointer: coarse) {
-  .hud .segmented button,
-  .hud__plane {
-    min-height: 32px;
-    padding: 2px 8px;
-    font-size: 13px;
+  .minimap__title {
+    display: none;
   }
-  .hud select {
-    min-height: 32px;
-    padding: 2px 8px;
-    font-size: 16px;
+  .minimap__tools {
+    justify-content: space-between;
+    width: 100%;
   }
-}
-
-/* The Plane view's own controls are the main thing to tap while riding: full touch size. */
-@media (pointer: coarse) {
-  .hud .hud__ride .segmented button,
-  .hud .hud__ride .hud__plane {
+  .minimap__tools button {
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .minimap__show {
     min-height: 44px;
   }
 }

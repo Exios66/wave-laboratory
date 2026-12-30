@@ -87,10 +87,15 @@ describe('minimap controls and labels', () => {
 
 describe('mapStartsOpen', () => {
   it('folds the chart away in a 3D view narrower than 700 px', () => {
-    expect(mapStartsOpen(699)).toBe(false);
-    expect(mapStartsOpen(428)).toBe(false);
-    expect(mapStartsOpen(700)).toBe(true);
-    expect(mapStartsOpen(1200)).toBe(true);
+    expect(mapStartsOpen(699, 800)).toBe(false);
+    expect(mapStartsOpen(428, 800)).toBe(false);
+    expect(mapStartsOpen(700, 800)).toBe(true);
+    expect(mapStartsOpen(1200, 800)).toBe(true);
+  });
+
+  it('folds it away on a phone held sideways, which is wide but not tall', () => {
+    expect(mapStartsOpen(844, 292)).toBe(false);
+    expect(mapStartsOpen(844, 380)).toBe(true);
   });
 });
 

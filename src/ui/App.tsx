@@ -14,6 +14,7 @@ import { useEasterEggs } from './easterEggs';
 import { experimentFromLocation } from './fileOps';
 import { layoutCssVars } from './layout';
 import { getRuntime } from './runtime';
+import { Icon } from './components/icons';
 import { useLab, type MobilePanel } from './store';
 import './styles.css';
 
@@ -232,9 +233,44 @@ const MOBILE_PANELS: { id: MobilePanel; label: string; controls: string }[] = [
   { id: 'data', label: 'Data', controls: 'dock' },
 ];
 
-/** Panel switcher shown under the 3D view on narrow screens (hidden on desktop). */
+/**
+ * The bar under the 3D view on narrow screens (hidden on desktop): play, the panel switcher, and
+ * a button that folds the panel away. Tapping the open panel's tab folds it too.
+ */
+function MobileBar() {
+  const panel = useLab((s) => s.mobilePanel);
+  const open = useLab((s) => s.mobilePanelOpen);
+  const playing = useLab((s) => s.playing);
+  const ready = useLab((s) => s.status === 'ready');
+  return (
+    <div className="mobile-bar">
+      <button
+        type="button"
+        className="mobile-bar__button"
+        aria-label={playing ? 'Pause' : 'Play'}
+        disabled={!ready}
+        onClick={() => useLab.getState().setPlaying(!playing)}
+      >
+        <Icon name={playing ? 'pause' : 'play'} />
+      </button>
+      <MobileTabs />
+      <button
+        type="button"
+        className="mobile-bar__button"
+        aria-label="Panel"
+        aria-expanded={open}
+        title={open ? 'Fold the panel away' : 'Open the panel'}
+        onClick={() => useLab.getState().setMobilePanel(panel, !open)}
+      >
+        <Icon name="chevron-down" />
+      </button>
+    </div>
+  );
+}
+
 function MobileTabs() {
   const panel = useLab((s) => s.mobilePanel);
+  const open = useLab((s) => s.mobilePanelOpen);
   const set = useLab.getState().setMobilePanel;
   return (
     <div className="mobile-tabs" role="tablist" aria-label="Panels">
@@ -244,10 +280,10 @@ function MobileTabs() {
           id={`mtab-${p.id}`}
           type="button"
           role="tab"
-          aria-selected={panel === p.id}
+          aria-selected={open && panel === p.id}
           aria-controls={p.controls}
           tabIndex={panel === p.id ? 0 : -1}
-          onClick={() => set(p.id)}
+          onClick={() => set(p.id, !(open && panel === p.id))}
           onKeyDown={(e) => {
             const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
             if (!d) return;
@@ -271,7 +307,7 @@ export function App() {
   useLayoutChrome();
   useInitialExperimentFromUrl();
   useDocumentTitle();
-  const mobilePanel = useLab((s) => s.mobilePanel);
+  const mobilePanel = useLab((s) => (s.mobilePanelOpen ? s.mobilePanel : 'none'));
   return (
     <>
       <a className="skip-link" href="#viewport-canvas">
@@ -289,7 +325,7 @@ export function App() {
           <Viewport />
         </ErrorBoundary>
         <Splitters />
-        <MobileTabs />
+        <MobileBar />
         <ErrorBoundary area="inspector" className="panel app__inspector">
           <Inspector />
         </ErrorBoundary>

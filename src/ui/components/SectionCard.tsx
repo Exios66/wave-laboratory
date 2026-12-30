@@ -22,7 +22,7 @@ function sameDrawn(a: Drawn | null, b: Drawn | null): boolean {
  * the styles show the slim colour scale alone, and it opens the rest, so the card does not hide
  * the cut it explains.
  */
-export function SectionCard() {
+export default function SectionCard() {
   const { align, field, orbits } = useLab((s) => s.section);
   const hasShip = useLab((s) => s.experiment.vessels.length > 0);
   const hs = useLab((s) => s.oceanHs);
@@ -51,7 +51,8 @@ export function SectionCard() {
         onClick={() => setOpen(!open)}
       >
         <span className="visually-hidden">Colour scale and settings: </span>
-        <span>{spec.ticks[0]}</span>
+        {/* The unit stands at the other end. */}
+        <span>{spec.ticks[0]!.split(' ')[0]}</span>
         <span className="legend__bar" style={{ background: spec.gradient }} />
         <span>{spec.ticks.at(-1)}</span>
         <Icon name="chevron-down" size={16} />

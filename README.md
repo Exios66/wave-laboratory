@@ -295,7 +295,9 @@ pnpm dev          # http://localhost:5173
    line, fog bank) or tune gustiness, squalls, rain, cloud, visibility and
    lightning. Drag the edges of the 3D view to resize panels, hide a panel
    from its header, or press <kbd>V</kbd> to give the ocean the rest of the
-   window (playback stays on a strip). On a phone, tapping a vessel or gauge
+   window (playback stays on a strip). On a phone the 3D view has the screen: **View** opens
+   its cameras and tools, and the tabs below open the panels (tap again to fold them away).
+   Tapping a vessel or gauge
    opens the inspector.
 3. Use the **dock** to play, pause, step or change speed, and to view time
    series, spectra and statistics. Chart legends sit under each plot.

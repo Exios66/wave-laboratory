@@ -114,6 +114,8 @@ export interface LabState {
   renderScale: number;
   dockTab: DockTab;
   mobilePanel: MobilePanel;
+  /** On a phone the panel folds away, so the scene has the screen. */
+  mobilePanelOpen: boolean;
   dialog: 'help' | 'presets' | 'settings' | null;
   notices: Notice[];
   /** Easter egg: hulls drawn as rubber ducks. Session only, never saved in the experiment. */
@@ -146,7 +148,7 @@ export interface LabState {
   setTimeOfDay(hours: number): void;
   setRenderScale(scale: number): void;
   setDockTab(tab: DockTab): void;
-  setMobilePanel(panel: MobilePanel): void;
+  setMobilePanel(panel: MobilePanel, open?: boolean): void;
   openDialog(dialog: LabState['dialog']): void;
   notify(tone: Notice['tone'], message: string): void;
   dismissNotice(id: number): void;
@@ -302,6 +304,7 @@ export const useLab = create<LabState>()((set, get) => ({
   renderScale: 1,
   dockTab: 'gauges',
   mobilePanel: 'data',
+  mobilePanelOpen: false,
   dialog: null,
   notices: [],
   duckMode: false,
@@ -398,7 +401,9 @@ export const useLab = create<LabState>()((set, get) => ({
         selection && s.layout.inspectorCollapsed && isDesktopLayout()
           ? persistLayout({ ...s.layout, inspectorCollapsed: false })
           : s.layout;
-      return selection ? { selection, mobilePanel: 'inspector' as const, layout } : { selection };
+      return selection
+        ? { selection, mobilePanel: 'inspector' as const, mobilePanelOpen: true, layout }
+        : { selection };
     });
   },
   setPlaying(playing) {
@@ -502,8 +507,8 @@ export const useLab = create<LabState>()((set, get) => ({
   setDockTab(dockTab) {
     set({ dockTab });
   },
-  setMobilePanel(mobilePanel) {
-    set({ mobilePanel });
+  setMobilePanel(mobilePanel, mobilePanelOpen = true) {
+    set({ mobilePanel, mobilePanelOpen });
   },
   openDialog(dialog) {
     set({ dialog });
