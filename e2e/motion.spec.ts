@@ -41,8 +41,10 @@ test.describe('motion and overlays', () => {
     expect(moves).toContain('tabs::before left');
     expect(moves.join()).toContain('dock__panel settle');
 
-    // At rest it lies exactly under the choice.
+    // At rest it lies exactly under the choice, which has no light of its own: that would show
+    // before the marker arrives.
     for (const choice of [top, stats]) {
+      await expect(choice).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect
         .poll(() =>
           choice.evaluate((el) => {

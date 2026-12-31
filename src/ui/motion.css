@@ -270,7 +270,8 @@ input[type='range']:disabled {
   :is(.tabs, .mobile-tabs) > [aria-selected='true'] {
     anchor-name: --on;
   }
-  .segmented > [aria-checked='true'],
+  /* The marker alone lights the choice, or it would be lit before the marker reaches it. */
+  .segmented > button[aria-checked='true'],
   :is(.tabs, .mobile-tabs) > [role='tab'][aria-selected='true'] {
     background: transparent;
     box-shadow: none;
