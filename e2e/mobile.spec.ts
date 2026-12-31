@@ -337,5 +337,12 @@ test.describe('mobile layout', () => {
     await expect(page.locator('#viewport-canvas')).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `test-results/mobile-landscape-${info.project.name}.png` });
+    // Every way of looking at the scene fits above the bar, without scrolling.
+    await page.getByRole('button', { name: 'View controls' }).tap();
+    const sheet = page.locator('#view-controls');
+    await expect(sheet.getByRole('combobox', { name: 'Surface overlay' })).toBeInViewport({
+      ratio: 1,
+    });
+    expect(await sheet.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
   });
 });

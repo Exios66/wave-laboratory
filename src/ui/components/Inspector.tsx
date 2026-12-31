@@ -113,7 +113,9 @@ export function Inspector() {
           <HidePanelButton axis="inspector" label="inspector" />
         </div>
       </div>
-      <div className="panel__body">{body}</div>
+      <div className="panel__body" key={selection ? JSON.stringify(selection) : 'sea'}>
+        {body}
+      </div>
     </aside>
   );
 }

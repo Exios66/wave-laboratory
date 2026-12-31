@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import type { CameraMode, OverlayMode, RideTelemetry } from '../../render/api';
@@ -14,6 +15,7 @@ import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../../render/rideViews';
 import { errorText, isChunkLoadError } from '../errorText';
 import { getRuntime } from '../runtime';
 import { useLab } from '../store';
+import { useLinger } from '../useLinger';
 import { dayPhase, formatClock } from './clock';
 import { ErrorBoundary } from './ErrorBoundary';
 import { fmt } from './fields';
@@ -44,6 +46,13 @@ const OVERLAYS: { mode: OverlayMode; label: string }[] = [
   { mode: 'pressure', label: 'Dynamic pressure' },
   { mode: 'energy', label: 'Energy density' },
 ];
+
+/** The overlay's own colours, for the swatch beside its name where the browser can draw one. */
+function swatch(mode: OverlayMode): CSSProperties | undefined {
+  if (mode === 'none') return undefined;
+  const { gradient } = legendSpec(mode, { hs: 1, rho: 1025, g: 9.81, depth: 0 });
+  return { '--swatch': gradient } as CSSProperties;
+}
 
 export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -272,6 +281,7 @@ function ViewControls({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
+  const shown = useLinger(open);
 
   useEffect(() => {
     if (!open) return;
@@ -320,7 +330,13 @@ function ViewControls({ children }: { children: ReactNode }) {
         View
         <Icon name="chevron-down" size={14} />
       </button>
-      <div ref={sheet} id="view-controls" className="hud__controls" data-open={open || undefined}>
+      <div
+        ref={sheet}
+        id="view-controls"
+        className="hud__controls"
+        data-open={shown || undefined}
+        data-leaving={(shown && !open) || undefined}
+      >
         {children}
       </div>
     </>
@@ -381,7 +397,7 @@ function Hud() {
             onChange={(e) => lab().setOverlay(e.target.value as OverlayMode)}
           >
             {OVERLAYS.map((o) => (
-              <option key={o.mode} value={o.mode}>
+              <option key={o.mode} value={o.mode} style={swatch(o.mode)}>
                 {o.label}
               </option>
             ))}
@@ -556,14 +572,15 @@ function Legend({ mode }: { mode: Exclude<OverlayMode, 'none'> }) {
   const maxDepth = Math.max(0, Math.min(200, waterDepth));
   const depth = Math.min(requested, maxDepth);
   const spec = legendSpec(mode, { hs, rho, g, depth });
-  const [open, setOpen] = useState(false);
+  // A phone starts with the scale alone; a wide window has room for what it means.
+  const [open, setOpen] = useState(() => window.innerWidth > 900);
   return (
     <figure className="hud__card legend" style={{ margin: 0 }} data-open={open || undefined}>
       <figcaption className="legend__title">
         {spec.title}
         <button
           type="button"
-          className="legend__more mobile-only"
+          className="legend__more"
           aria-label="Details of this scale"
           aria-expanded={open}
           onClick={() => setOpen(!open)}

@@ -2,7 +2,7 @@ import { useId, useRef } from 'react';
 import { presetExperiment } from '../../schema/presets';
 import { readExperimentFile, saveExperiment, shareUrl } from '../fileOps';
 import { PERFORMANCE_LABELS, PERFORMANCE_MODES, type PerformanceMode } from '../deviceProfile';
-import { useLab, type ThemePreference } from '../store';
+import { useLab } from '../store';
 import { Icon } from './icons';
 import { Menu } from './Menu';
 
@@ -10,12 +10,10 @@ export function TopBar() {
   const name = useLab((s) => s.experiment.name);
   const canUndo = useLab((s) => s.past.length > 0);
   const canRedo = useLab((s) => s.future.length > 0);
-  const theme = useLab((s) => s.theme);
   const performance = useLab((s) => s.performance);
   const perfId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const nameId = useId();
-  const themeId = useId();
   const lab = useLab.getState;
 
   const onOpen = async (file: File | undefined) => {
@@ -159,20 +157,7 @@ export function TopBar() {
               </option>
             ))}
           </select>
-          <label htmlFor={themeId} className="visually-hidden">
-            Colour theme
-          </label>
-          <select
-            id={themeId}
-            className="select topbar__wide-only"
-            style={{ width: 'auto' }}
-            value={theme}
-            onChange={(e) => lab().setTheme(e.target.value as ThemePreference)}
-          >
-            <option value="system">System theme</option>
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-          </select>
+          <ThemeButton />
           <button
             type="button"
             className="btn btn--icon"
@@ -222,5 +207,26 @@ export function TopBar() {
         />
       </nav>
     </header>
+  );
+}
+
+/** Swaps light and dark. Settings also offers following the system. */
+function ThemeButton() {
+  const theme = useLab((s) => s.theme);
+  const dark =
+    theme === 'system'
+      ? !window.matchMedia('(prefers-color-scheme: light)').matches
+      : theme === 'dark';
+  const label = `Switch to ${dark ? 'light' : 'dark'} theme`;
+  return (
+    <button
+      type="button"
+      className="btn btn--icon theme-toggle topbar__wide-only"
+      aria-label={label}
+      title={label}
+      onClick={() => useLab.getState().setTheme(dark ? 'light' : 'dark')}
+    >
+      <Icon key={String(dark)} name={dark ? 'sun' : 'moon'} />
+    </button>
   );
 }
