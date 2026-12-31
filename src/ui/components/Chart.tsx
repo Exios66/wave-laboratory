@@ -8,6 +8,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { telemetry } from '../telemetry';
 import { useLab } from '../store';
+import { useSystemLight } from '../systemTheme';
 
 export interface ChartSeries {
   label: string;
@@ -109,6 +110,7 @@ export default function Chart({
     marksRef.current = marks;
   });
   const theme = useLab((s) => s.theme);
+  const systemLight = useSystemLight();
   const seriesKey = series.map((s) => s.label).join('|');
 
   useEffect(() => {
@@ -174,7 +176,7 @@ export default function Chart({
       plotRef.current = null;
     };
     // Rebuild when the series set, axes or theme change.
-  }, [seriesKey, xLabel, yLabel, logX, logY, theme, series]);
+  }, [seriesKey, xLabel, yLabel, logX, logY, theme, systemLight, series]);
 
   useEffect(() => {
     if (revision !== undefined) plotRef.current?.setData(getDataRef.current() as uPlot.AlignedData);

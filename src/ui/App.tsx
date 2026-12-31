@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { CameraMode, OverlayMode } from '../render/api';
 import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../render/rideViews';
 import { Dialogs } from './components/Dialogs';
@@ -216,7 +216,8 @@ let themeTimer = 0;
 function useTheme(): void {
   const theme = useLab((s) => s.theme);
   const last = useRef(theme);
-  useEffect(() => {
+  // Before the graphs' own effects, which read the new colours from the page.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     // The surfaces cross-fade for this long; the rest of the time they change at once.
     if (last.current !== theme) {
