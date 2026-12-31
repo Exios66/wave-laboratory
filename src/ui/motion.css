@@ -674,9 +674,10 @@ dialog.dialog[open]::backdrop {
   transition-duration: var(--motion-fast);
 }
 @starting-style {
+  /* Short enough to stay clear of the phone's bar all the way in. */
   .notice {
     opacity: 0;
-    transform: translateY(14px);
+    transform: translateY(8px);
   }
 }
 /* This line is the timer (Notices.tsx), so it runs its six seconds under reduced motion too, unseen. */
