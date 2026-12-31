@@ -641,6 +641,7 @@ dialog.dialog[open]::backdrop {
 
 /* Messages slide in, wait while they are being read, and leave. */
 .notice {
+  --tone: var(--accent);
   position: relative;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -658,9 +659,6 @@ dialog.dialog[open]::backdrop {
   height: 8px;
   border-radius: 50%;
   background: var(--tone);
-}
-.notice {
-  --tone: var(--accent);
 }
 .notice--success {
   --tone: var(--success);
