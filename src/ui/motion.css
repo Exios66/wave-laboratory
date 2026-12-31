@@ -276,6 +276,10 @@ input[type='range']:disabled {
     background: transparent;
     box-shadow: none;
   }
+  /* Its dark text waits for the marker too: dark on dark glass cannot be read. */
+  .segmented > button[aria-checked='true'] {
+    transition: color 60ms linear 80ms;
+  }
   .segmented::before,
   .tabs::before,
   .mobile-tabs::before {
