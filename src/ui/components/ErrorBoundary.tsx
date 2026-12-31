@@ -1,7 +1,8 @@
 import { Component, type ReactNode } from 'react';
 import { errorText, isChunkLoadError } from '../errorText';
 
-export type ErrorArea = 'charts' | 'viewport' | 'inspector' | 'scene' | 'comparison' | 'section';
+export type ErrorArea =
+  'charts' | 'viewport' | 'inspector' | 'scene' | 'comparison' | 'section' | 'dialog';
 
 const AREA_LABEL: Record<ErrorArea, string> = {
   charts: 'The chart',
@@ -10,6 +11,7 @@ const AREA_LABEL: Record<ErrorArea, string> = {
   scene: 'The scene panel',
   comparison: 'The comparison',
   section: 'The cross-section’s card',
+  dialog: 'This window',
 };
 
 interface Props {

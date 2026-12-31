@@ -1,24 +1,30 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useLab, type Notice } from '../store';
+import { LEAVE_MS } from '../useLinger';
 import { Icon } from './icons';
 
 function NoticeItem({ notice }: { notice: Notice }) {
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
-    if (notice.tone === 'error') return;
-    const t = setTimeout(() => useLab.getState().dismissNotice(notice.id), 6000);
+    if (!leaving) return;
+    const t = setTimeout(() => useLab.getState().dismissNotice(notice.id), LEAVE_MS);
     return () => clearTimeout(t);
-  }, [notice]);
+  }, [leaving, notice.id]);
   return (
-    <li className={`notice notice--${notice.tone}`}>
+    <li className={`notice notice--${notice.tone}`} data-leaving={leaving || undefined}>
       <p>{notice.message}</p>
       <button
         type="button"
         className="btn btn--ghost btn--icon"
         aria-label="Dismiss notification"
-        onClick={() => useLab.getState().dismissNotice(notice.id)}
+        onClick={() => setLeaving(true)}
       >
         <Icon name="close" size={16} />
       </button>
+      {/* The line that runs out is the timer: it waits while the pointer or focus is on a message. */}
+      {notice.tone !== 'error' && (
+        <span className="notice__life" aria-hidden="true" onAnimationEnd={() => setLeaving(true)} />
+      )}
     </li>
   );
 }

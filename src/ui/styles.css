@@ -1312,9 +1312,6 @@ input[type='range'] {
   color: inherit;
   cursor: pointer;
 }
-.legend__more[aria-expanded='false'] svg {
-  transform: rotate(180deg);
-}
 .legend__depth {
   display: grid;
   gap: 2px;
@@ -1780,19 +1777,9 @@ kbd {
   align-items: flex-start;
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--accent);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
   box-shadow: var(--shadow);
-}
-.notice--success {
-  border-left-color: var(--success);
-}
-.notice--warning {
-  border-left-color: var(--warning);
-}
-.notice--error {
-  border-left-color: var(--danger);
 }
 .notice p {
   margin: 0;
@@ -2072,10 +2059,6 @@ kbd {
   }
   .legend {
     min-width: 150px;
-  }
-  /* The scale alone, until its details are asked for. */
-  figure.legend:not([data-open]) > :is(.legend__note, .legend__toggle, .legend__depth) {
-    display: none;
   }
   /* Closed, the whole card is the button: the arrow alone is small to tap. */
   figure.legend {

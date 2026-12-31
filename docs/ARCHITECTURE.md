@@ -269,6 +269,11 @@ by JavaScript, so there are no per-frame allocation hot spots worth touching. Dr
   playback/data region; plus skip links.
 - All controls have programmatic labels and units. Numeric inputs pair a slider with a text
   box. Invalid input is announced with `role="alert"`.
+- Motion lives in `src/ui/motion.css`: one easing curve and one set of durations (shared with the
+  author's portfolio site), and only opacity, transforms and colours move, because every new size of
+  the 3D view rebuilds the renderer's buffers. Newer browser features (anchor positioning for the
+  sliding marker, starting styles, styled selects) are extras: without them, or with reduced motion,
+  a control changes at once and still shows its state. `src/ui/tooltips.ts` draws every `title`.
 - Composite widgets follow the WAI-ARIA Authoring Practices: tabs, radio groups, menu buttons
   and modal dialogs on native `<dialog>`.
 - The 3D view is keyboard operable (arrow keys, + and −, Home). Everything it shows is also

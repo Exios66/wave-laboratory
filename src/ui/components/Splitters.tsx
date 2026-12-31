@@ -72,7 +72,7 @@ export function ExpandViewButton({ className = 'hud__plane' }: { className?: str
       onClick={() => useLab.getState().toggleExpandedView()}
     >
       <Icon name={expanded ? 'compress' : 'expand'} size={16} />
-      {expanded ? 'Panels' : 'Enlarge view'}
+      <span>{expanded ? 'Panels' : 'Enlarge view'}</span>
     </button>
   );
 }

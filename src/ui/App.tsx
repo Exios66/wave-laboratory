@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { CameraMode, OverlayMode } from '../render/api';
 import { RIDE_VIEW_LABELS, RIDE_VIEWS } from '../render/rideViews';
 import { Dialogs } from './components/Dialogs';
@@ -17,6 +17,7 @@ import { getRuntime } from './runtime';
 import { Icon } from './components/icons';
 import { useLab, type MobilePanel } from './store';
 import './styles.css';
+import './motion.css';
 
 const CAMERA_CYCLE: CameraMode[] = ['orbit', 'top', 'follow', 'bridge', 'underwater', 'plane'];
 const OVERLAY_CYCLE: OverlayMode[] = [
@@ -169,6 +170,24 @@ function useGlobalShortcuts(): void {
   }, []);
 }
 
+/** Styled tooltips. Without them (a chunk that did not load) the browser shows its own. */
+function useTooltips(): void {
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    import('./tooltips').then(
+      (m) => {
+        if (!gone) stop = m.installTooltips();
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+}
+
 function useLayoutChrome(): void {
   const layout = useLab((s) => s.layout);
   useEffect(() => {
@@ -192,10 +211,20 @@ function useLayoutChrome(): void {
   }, [layout]);
 }
 
+let themeTimer = 0;
+
 function useTheme(): void {
   const theme = useLab((s) => s.theme);
+  const last = useRef(theme);
   useEffect(() => {
     const root = document.documentElement;
+    // The surfaces cross-fade for this long; the rest of the time they change at once.
+    if (last.current !== theme) {
+      last.current = theme;
+      root.classList.add('theme-switching');
+      clearTimeout(themeTimer);
+      themeTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 320);
+    }
     if (theme === 'system') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', theme);
   }, [theme]);
@@ -304,6 +333,7 @@ export function App() {
   useGlobalShortcuts();
   useEasterEggs();
   useTheme();
+  useTooltips();
   useLayoutChrome();
   useInitialExperimentFromUrl();
   useDocumentTitle();

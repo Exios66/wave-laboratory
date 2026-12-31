@@ -16,6 +16,17 @@ async function expectNoHorizontalScroll(page: Page): Promise<void> {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
+/** The place and size of something once it, and whatever it sits in, has finished moving. */
+async function boxAtRest(item: Locator) {
+  await item.evaluate(async (el) => {
+    const moving = document
+      .getAnimations()
+      .filter((a) => (a.effect as KeyframeEffect).target?.contains(el));
+    await Promise.allSettled(moving.map((a) => a.finished));
+  });
+  return (await item.boundingBox())!;
+}
+
 /** Opens the sheet that holds the view's cameras, tools and overlays on a phone. */
 async function openView(page: Page): Promise<Locator> {
   const button = page.getByRole('button', { name: 'View controls' });
@@ -27,7 +38,7 @@ async function openView(page: Page): Promise<Locator> {
 /** Share of the whole screen the scene has, less the cards and buttons that lie on it. */
 async function sceneShare(page: Page): Promise<number> {
   const area = async (item: Locator) => {
-    const box = (await item.boundingBox())!;
+    const box = await boxAtRest(item);
     return box.width * box.height;
   };
   let left = await area(page.locator('#viewport-canvas'));
@@ -55,7 +66,7 @@ test.describe('mobile layout', () => {
     ];
     expect(controls).toHaveLength(9);
     for (const control of controls) {
-      const box = (await control.boundingBox())!;
+      const box = await boxAtRest(control);
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -89,7 +100,7 @@ test.describe('mobile layout', () => {
     await expect(arrows).toBeHidden();
     expect(await sceneShare(page)).toBeGreaterThan(0.6);
     // The whole closed scale opens it, not only the small arrow.
-    const scale = (await page.locator('figure.legend').boundingBox())!;
+    const scale = await boxAtRest(page.locator('figure.legend'));
     expect(scale.height).toBeGreaterThanOrEqual(44);
     await page.touchscreen.tap(scale.x + 24, scale.y + scale.height - 8);
     await expect(arrows).toBeVisible();
@@ -104,7 +115,7 @@ test.describe('mobile layout', () => {
   test('folds the panel away and brings it back', async ({ page }) => {
     test.setTimeout(90_000);
     await ready(page);
-    const height = async () => (await page.locator('#viewport-canvas').boundingBox())!.height;
+    const height = async () => (await boxAtRest(page.locator('#viewport-canvas'))).height;
     const tall = await height();
     const data = page.getByRole('tab', { name: 'Data' });
     const fold = page.getByRole('button', { name: 'Panel', exact: true });
@@ -119,8 +130,9 @@ test.describe('mobile layout', () => {
     await page.getByRole('menuitem', { name: 'Share link' }).tap();
     const message = page.locator('.notices > *').first();
     await expect(message).toBeVisible();
+    // Measured while it still slides in, on purpose.
     const box = (await message.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual((await data.boundingBox())!.y);
+    expect(box.y + box.height).toBeLessThanOrEqual((await boxAtRest(data)).y);
 
     // Open, the panel still leaves the scene the larger half, and every tab is in sight.
     await data.tap();
@@ -167,10 +179,10 @@ test.describe('mobile layout', () => {
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     for (const radio of await card.getByRole('radio').all()) {
-      expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await boxAtRest(radio)).height).toBeGreaterThanOrEqual(44);
     }
     expect(
-      (await card.getByRole('button', { name: 'Next aircraft' }).boundingBox())!.height,
+      (await boxAtRest(card.getByRole('button', { name: 'Next aircraft' }))).height,
     ).toBeGreaterThanOrEqual(44);
     await expectNoHorizontalScroll(page);
     expect(errors).toEqual([]);
@@ -184,10 +196,10 @@ test.describe('mobile layout', () => {
     await ready(page);
     await (await openView(page)).getByRole('button', { name: 'Cross-section' }).tap();
     const card = page.getByRole('region', { name: 'Cross-section' });
-    const view = (await page.locator('#viewport-canvas').boundingBox())!;
+    const view = await boxAtRest(page.locator('#viewport-canvas'));
     const chart = page.getByRole('button', { name: 'Show chart' });
     const share = async () => {
-      const box = (await card.boundingBox())!;
+      const box = await boxAtRest(card);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(view.x + view.width);
       return (box.width * box.height) / (view.width * view.height);
@@ -196,17 +208,17 @@ test.describe('mobile layout', () => {
     const bar = card.getByRole('button', { name: /^Colour scale and settings/ });
     await expect(bar).toHaveAttribute('aria-expanded', 'false');
     await expect(bar).toContainText('kPa');
-    expect((await bar.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await boxAtRest(bar)).height).toBeGreaterThanOrEqual(44);
     expect(await share()).toBeLessThan(0.12);
-    expect((await bar.locator('.legend__bar').boundingBox())!.width).toBeGreaterThan(80);
+    expect((await boxAtRest(bar.locator('.legend__bar'))).width).toBeGreaterThan(80);
     // The chart's button beside it keeps its whole icon.
-    expect((await chart.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(14);
+    expect((await boxAtRest(chart.locator('svg'))).width).toBeGreaterThanOrEqual(14);
     await expect(card.getByLabel('Colour by')).toBeHidden();
 
-    const before = (await chart.boundingBox())!.x;
+    const before = (await boxAtRest(chart)).x;
     await bar.tap();
     await expect(bar).toHaveAttribute('aria-expanded', 'true');
-    expect((await chart.boundingBox())!.x).toBeCloseTo(before, 0);
+    expect((await boxAtRest(chart)).x).toBeCloseTo(before, 0);
     await card.getByLabel('Colour by').selectOption('speed');
     await expect(card.getByTestId('section-size')).toBeVisible();
     await share();
@@ -226,7 +238,7 @@ test.describe('mobile layout', () => {
     await openView(page);
     await overlay.selectOption('velocity');
     await share();
-    expect((await bar.boundingBox())!.width).toBeGreaterThan(200);
+    expect((await boxAtRest(bar)).width).toBeGreaterThan(200);
     await openView(page);
     await overlay.selectOption('none');
 
@@ -327,6 +339,25 @@ test.describe('mobile layout', () => {
     expect(results.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
   });
 
+  test('the View sheet lets go of the keyboard as soon as it starts to close', async ({ page }) => {
+    await ready(page);
+    const sheet = await openView(page);
+    // Escape, then where the focus can go in the same instant.
+    const reached = await sheet.evaluate(async (el) => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+      while (!el.hasAttribute('data-leaving')) await new Promise(requestAnimationFrame);
+      const first = el.querySelector('button')!;
+      first.focus();
+      return document.activeElement === first;
+    });
+    expect(reached).toBe(false);
+    // Opened again, it takes the focus as before.
+    await openView(page);
+    await sheet.getByRole('radio', { name: 'Orbit' }).focus();
+    await expect(sheet.getByRole('radio', { name: 'Orbit' })).toBeFocused();
+  });
+
   test('works in landscape', async ({ page }, info) => {
     const vp = page.viewportSize()!;
     await page.setViewportSize({
@@ -337,5 +368,12 @@ test.describe('mobile layout', () => {
     await expect(page.locator('#viewport-canvas')).toBeVisible();
     await expectNoHorizontalScroll(page);
     await page.screenshot({ path: `test-results/mobile-landscape-${info.project.name}.png` });
+    // Every way of looking at the scene fits above the bar, without scrolling.
+    await page.getByRole('button', { name: 'View controls' }).tap();
+    const sheet = page.locator('#view-controls');
+    await expect(sheet.getByRole('combobox', { name: 'Surface overlay' })).toBeInViewport({
+      ratio: 1,
+    });
+    expect(await sheet.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
   });
 });

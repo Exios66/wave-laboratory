@@ -4,7 +4,7 @@
  * Values are committed when the interaction ends (slider release, Enter, blur) so expensive
  * re-simulations are not triggered on every intermediate value.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 interface NumberFieldProps {
   label: string;
@@ -100,6 +100,7 @@ export function NumberField({
             max={max}
             step={step}
             value={draft}
+            style={{ '--fill': `${(100 * (draft - min)) / (max - min || 1)}%` } as CSSProperties}
             disabled={disabled}
             aria-describedby={describedBy || undefined}
             onChange={(e) => {

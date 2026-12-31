@@ -51,7 +51,7 @@ export function Menu({ label, ariaLabel, items, className = 'btn' }: MenuProps) 
         aria-label={ariaLabel}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        aria-controls={id}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
@@ -62,55 +62,55 @@ export function Menu({ label, ariaLabel, items, className = 'btn' }: MenuProps) 
       >
         {label}
       </button>
-      {open && (
-        <div
-          id={id}
-          ref={listRef}
-          className="menu__list"
-          role="menu"
-          tabIndex={-1}
-          aria-label={ariaLabel}
-          onKeyDown={(e) => {
-            const els = Array.from(
-              listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
-            );
-            const i = els.indexOf(document.activeElement as HTMLButtonElement);
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              focusItem(i + 1);
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              focusItem(i - 1);
-            } else if (e.key === 'Home') {
-              e.preventDefault();
-              focusItem(0);
-            } else if (e.key === 'End') {
-              e.preventDefault();
-              focusItem(els.length - 1);
-            } else if (e.key === 'Escape' || e.key === 'Tab') {
-              e.preventDefault();
-              // Escape closes only the menu, not the selection behind it.
-              if (e.key === 'Escape') e.stopPropagation();
+      {/* Always there, so that it can fade; `hidden` takes it from sight, focus and screen readers. */}
+      <div
+        id={id}
+        ref={listRef}
+        className="menu__list"
+        hidden={!open}
+        role="menu"
+        tabIndex={-1}
+        aria-label={ariaLabel}
+        onKeyDown={(e) => {
+          const els = Array.from(
+            listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+          );
+          const i = els.indexOf(document.activeElement as HTMLButtonElement);
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            focusItem(i + 1);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            focusItem(i - 1);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            focusItem(0);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            focusItem(els.length - 1);
+          } else if (e.key === 'Escape' || e.key === 'Tab') {
+            e.preventDefault();
+            // Escape closes only the menu, not the selection behind it.
+            if (e.key === 'Escape') e.stopPropagation();
+            close();
+          }
+        }}
+      >
+        {items.map((it) => (
+          <button
+            key={it.label}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => {
               close();
-            }
-          }}
-        >
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              onClick={() => {
-                close();
-                it.onSelect();
-              }}
-            >
-              {it.label}
-            </button>
-          ))}
-        </div>
-      )}
+              it.onSelect();
+            }}
+          >
+            {it.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

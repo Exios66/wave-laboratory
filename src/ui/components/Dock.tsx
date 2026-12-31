@@ -109,6 +109,7 @@ export function Dock() {
         <HidePanelButton axis="dock" label="data charts" />
       </div>
       <div
+        key={tab}
         className="dock__panel"
         role="tabpanel"
         id={`panel-${tab}`}

@@ -1,0 +1,964 @@
+/* Motion and surfaces: how controls and overlays respond, arrive and leave.
+   One scale and one curve for everything, the ones the author's portfolio site uses, so both feel
+   like one system. Rules:
+   - Only opacity, transforms and colours move. Nothing here resizes the 3D view while it moves:
+     every new size makes the renderer rebuild its buffers.
+   - What closes leaves faster than it arrived, and stops taking clicks at once.
+   - Without support (anchors, starting styles, styled selects) the control still works and still
+     shows its state; it just changes at once. Reduced motion does the same (styles.css). */
+
+:root {
+  --motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion-fast: 150ms;
+  --motion-med: 320ms;
+  --motion-slow: 420ms;
+  --motion-theme: 280ms;
+
+  /* Surfaces over the 3D view: dark glass in both themes, dense enough for text over white foam. */
+  --glass: rgb(8 14 26 / 0.78);
+  --glass-line: rgb(148 163 184 / 0.28);
+  --glass-hover: rgb(148 163 184 / 0.18);
+  --glass-on: #38bdf8;
+  --glass-on-text: #04263a;
+  --glass-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --glass-blur: saturate(1.4) blur(12px);
+
+  /* The soft pill behind a chosen tab or row. */
+  --pill: color-mix(in srgb, var(--accent) 16%, transparent);
+  --pill-line: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+/* A blur over a moving scene costs a phone more than it is worth there. */
+@media (pointer: coarse) {
+  :root {
+    --glass: rgb(8 14 26 / 0.84);
+    --glass-blur: none;
+  }
+}
+
+/* ------------------------------------------------------------------ controls */
+
+.btn,
+.hud__plane,
+.segmented button,
+.tabs [role='tab'],
+.mobile-tabs [role='tab'],
+.mobile-bar__button,
+.minimap :is(.minimap__tools button, .minimap__recentre),
+.minimap__show,
+.layout-reveal,
+.tree__select,
+.menu__list [role='menuitem'],
+.preset-card,
+.input,
+.select,
+.hud select {
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    box-shadow 200ms var(--motion-ease),
+    transform 200ms var(--motion-ease);
+}
+
+.btn {
+  border-radius: 999px;
+}
+.btn:not(.btn--icon, .btn--chip) {
+  padding-inline: 14px;
+}
+/* Icons alone (styles.css hides the labels here) need no more room than an icon button. */
+@media (max-width: 1400px) {
+  .topbar .btn:not(.btn--icon) {
+    padding-inline: 10px;
+  }
+}
+.btn:hover:not(:disabled, .btn--ghost) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -12px color-mix(in srgb, var(--accent) 80%, black);
+}
+.btn--primary:hover:not(:disabled) {
+  box-shadow: 0 10px 24px -10px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+:is(.btn, .hud__plane, .segmented button, .mobile-bar__button, .minimap__show):active:not(
+    :disabled
+  ) {
+  transform: scale(0.96);
+  transition-duration: 60ms;
+}
+
+.tree__item > .btn:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.theme-toggle:hover:not(:disabled) svg {
+  transform: rotate(-18deg);
+}
+.theme-toggle svg {
+  transition: transform var(--motion-med) var(--motion-ease);
+  animation: turn-in var(--motion-med) var(--motion-ease);
+}
+@keyframes turn-in {
+  from {
+    opacity: 0;
+    transform: rotate(-90deg) scale(0.6);
+  }
+}
+
+/* The ring eases out from the control. */
+:is(a, button, input, select, summary):focus-visible {
+  animation: ring-ease var(--motion-fast) var(--motion-ease);
+}
+@keyframes ring-ease {
+  from {
+    outline-offset: 0;
+  }
+}
+
+/* Arrows turn with what they open. */
+:is(.hud__view, .legend__more, .section-card__bar, .mobile-bar__button) svg {
+  transition: transform var(--motion-med) var(--motion-ease);
+}
+.hud__view[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+
+/* Slider: a filled track, and a thumb that grows a halo under the hand. */
+input[type='range'] {
+  --fill: 0%;
+  --track: color-mix(in srgb, var(--text-faint) 45%, var(--bg-elev));
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent) var(--fill), var(--track) var(--fill));
+}
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 3px solid var(--bg-elev);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  transition: box-shadow var(--motion-fast) var(--motion-ease);
+}
+input[type='range']:hover:not(:disabled)::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 6px var(--pill);
+}
+input[type='range']:active:not(:disabled)::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 9px var(--pill);
+}
+input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+input[type='range']::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 3px solid var(--bg-elev);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  transition: box-shadow var(--motion-fast) var(--motion-ease);
+}
+input[type='range']:hover:not(:disabled)::-moz-range-thumb {
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 6px var(--pill);
+}
+input[type='range']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.switch__track,
+.switch__thumb {
+  transition:
+    background-color 200ms var(--motion-ease),
+    transform 200ms var(--motion-ease),
+    width 200ms var(--motion-ease);
+}
+.switch:active:not(:disabled) .switch__thumb {
+  width: 20px;
+}
+.switch[aria-checked='true']:active:not(:disabled) .switch__thumb {
+  transform: translateX(12px);
+}
+
+.splitter::after {
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+
+/* ------------------------------------------------------------------ the sliding pill */
+
+/* Cameras and tabs: one marker that travels to the choice, instead of a fill that jumps. */
+.segmented,
+.tabs,
+.mobile-tabs {
+  position: relative;
+  isolation: isolate;
+}
+.segmented {
+  overflow: visible;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+}
+.segmented button {
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 4px 11px;
+}
+.segmented button + button {
+  border-left: 0;
+}
+.segmented button:hover:not(:disabled, [aria-checked='true']) {
+  background: var(--glass-hover);
+}
+.tabs [role='tab'],
+.mobile-tabs [role='tab'] {
+  border: 0;
+  border-radius: 999px;
+}
+.tabs [role='tab']:hover:not([aria-selected='true']),
+.mobile-tabs [role='tab']:hover:not([aria-selected='true']) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.tabs [role='tab'][aria-selected='true'],
+.mobile-tabs [role='tab'][aria-selected='true'] {
+  background: var(--pill);
+  box-shadow: var(--pill-line);
+}
+.mobile-tabs {
+  gap: 2px;
+}
+.mobile-tabs [role='tab'] {
+  min-height: 44px;
+  margin-block: 2px;
+}
+
+@media (pointer: coarse) {
+  .segmented button {
+    min-height: 44px;
+  }
+}
+
+@supports (anchor-scope: --on) {
+  .segmented,
+  .tabs,
+  .mobile-tabs {
+    anchor-scope: --on;
+  }
+  .segmented > [aria-checked='true'],
+  :is(.tabs, .mobile-tabs) > [aria-selected='true'] {
+    anchor-name: --on;
+  }
+  /* The marker alone lights the choice, or it would be lit before the marker reaches it. */
+  .segmented > button[aria-checked='true'],
+  :is(.tabs, .mobile-tabs) > [role='tab'][aria-selected='true'] {
+    background: transparent;
+    box-shadow: none;
+  }
+  /* Its dark text waits for the marker too: dark on dark glass cannot be read. */
+  .segmented > button[aria-checked='true'] {
+    transition: color 60ms linear 80ms;
+  }
+  .segmented::before,
+  .tabs::before,
+  .mobile-tabs::before {
+    content: '';
+    position: absolute;
+    position-anchor: --on;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    z-index: -1;
+    border-radius: 999px;
+    pointer-events: none;
+    transition: inset var(--motion-med) var(--motion-ease);
+  }
+  .segmented::before {
+    background: var(--glass-on);
+  }
+  .tabs::before,
+  .mobile-tabs::before {
+    background: var(--pill);
+    box-shadow: var(--pill-line);
+  }
+}
+
+/* ------------------------------------------------------------------ over the 3D view */
+
+.hud__card,
+.minimap__show,
+.compare__bar select,
+.compare__table,
+.compare__error,
+.layout-reveal {
+  background: var(--glass);
+  border-color: var(--glass-line);
+  backdrop-filter: var(--glass-blur);
+}
+.hud__card {
+  border-radius: 14px;
+  box-shadow: var(--glass-shadow);
+}
+.hud__card:has(> .hud__stats) {
+  border-radius: 18px;
+  padding-inline: 14px;
+}
+.minimap__show {
+  border-radius: 999px;
+}
+.minimap__tools button,
+.minimap__recentre {
+  border-color: transparent;
+  border-radius: 999px;
+}
+.minimap__tools button:hover:not(:disabled, [aria-pressed='true']),
+.minimap__recentre:hover {
+  background: var(--glass-hover);
+}
+.hud__plane {
+  background: var(--glass);
+  border-color: var(--glass-line);
+  border-radius: 999px;
+}
+.hud__plane:hover:not([aria-pressed='true']) {
+  background: color-mix(in srgb, var(--glass) 80%, #94a3b8);
+}
+.layout-reveal:hover {
+  background: color-mix(in srgb, var(--glass) 75%, var(--glass-on));
+}
+
+/* Wide windows: every way of looking at the scene in one bar. */
+@media (min-width: 901px) {
+  .hud__controls {
+    border-radius: 24px;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--glass-line);
+    background: var(--glass);
+    box-shadow: var(--glass-shadow);
+    backdrop-filter: var(--glass-blur);
+  }
+  .hud__controls > .segmented {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .hud__controls > .hud__plane {
+    padding: 4px 11px;
+    border: 0;
+    background: transparent;
+  }
+  .hud__controls > .hud__plane:hover:not([aria-pressed='true']) {
+    background: var(--glass-hover);
+  }
+  .hud__controls > .hud__plane[aria-pressed='true'] {
+    background: var(--glass-on);
+    color: var(--glass-on-text);
+  }
+  /* A hairline between the cameras, the views and the overlay. */
+  .hud__controls > .segmented,
+  .hud__controls > .hud__plane:nth-last-of-type(1) {
+    margin-right: 9px;
+  }
+  .hud__controls > .segmented::after {
+    content: '';
+    position: absolute;
+    top: 5px;
+    right: -6px;
+    bottom: 5px;
+    width: 1px;
+    background: var(--glass-line);
+  }
+  .hud__controls > select {
+    border-color: transparent;
+    border-radius: 999px;
+    background-color: rgb(148 163 184 / 0.14);
+  }
+}
+@media (min-width: 901px) and (pointer: fine) {
+  .hud__controls > :is(.hud__plane, select) {
+    min-height: 28px;
+  }
+}
+/* Half the width: the bar wraps, and a line at the end of a row divides nothing. */
+.viewport[data-compare] .hud__controls > .segmented::after {
+  display: none;
+}
+/* Where they would wrap, the views show as icons. Their names stay for screen readers, and the
+   tooltip says what each does; one that is on spells its name out. */
+@container viewport (max-width: 1040px) {
+  .hud__controls:not([data-open]) > .hud__plane:not([aria-pressed='true']) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* ------------------------------------------------------------------ arriving and leaving */
+
+/* Cards over the scene grow out of the edge they sit at. */
+.hud__corner > :is(.minimap, .minimap__show, .legend, .section-card),
+.hud__ride,
+.layout-reveal {
+  transform-origin: bottom right;
+  transition:
+    opacity var(--motion-med) var(--motion-ease),
+    transform var(--motion-med) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
+}
+@starting-style {
+  .hud__corner > :is(.minimap, .minimap__show, .legend, .section-card),
+  .hud__ride {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  .layout-reveal {
+    opacity: 0;
+  }
+}
+.section-card__settings,
+.legend > :is(.legend__note, .legend__toggle, .legend__depth) {
+  transition: opacity var(--motion-med) var(--motion-ease);
+}
+@starting-style {
+  .section-card__settings,
+  .legend > :is(.legend__note, .legend__toggle, .legend__depth) {
+    opacity: 0;
+  }
+}
+figure.legend {
+  max-width: 284px;
+}
+figure.legend .legend__more svg {
+  transform: rotate(0);
+}
+figure.legend .legend__more[aria-expanded='false'] svg {
+  transform: rotate(180deg);
+}
+figure.legend:not([data-open]) > :is(.legend__note, .legend__toggle, .legend__depth) {
+  display: none;
+}
+
+/* Menu: opens out of its button. */
+.menu__list {
+  border-radius: 14px;
+  padding: 6px;
+  transform-origin: top right;
+  transition:
+    opacity 200ms var(--motion-ease),
+    transform 200ms var(--motion-ease),
+    display 200ms allow-discrete;
+}
+.menu__list[hidden] {
+  display: none;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.96);
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+@starting-style {
+  .menu__list:not([hidden]) {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+}
+
+/* The View sheet on phones. */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+}
+@keyframes sheet-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+@media (max-width: 900px) {
+  .hud__controls[data-open] {
+    border-radius: 18px;
+    transform-origin: top right;
+    animation: sheet-in 240ms var(--motion-ease);
+  }
+  .hud__controls[data-leaving] {
+    pointer-events: none;
+    animation: sheet-out var(--motion-fast) var(--motion-ease) forwards;
+  }
+  .hud__controls[data-open] > .segmented {
+    border: 0;
+    padding: 0;
+  }
+  .hud__controls[data-open] > .hud__plane {
+    border-radius: 14px;
+  }
+  .hud__controls[data-open] > .hud__plane:not([aria-pressed='true']) {
+    background: rgb(148 163 184 / 0.12);
+  }
+}
+
+/* A phone on its side is short: all cameras share one row, so the sheet fits without scrolling. */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  .hud__controls[data-open] {
+    width: min(430px, 100% - 2 * var(--space-2));
+  }
+  .hud__controls[data-open] > .segmented {
+    grid-template-columns: repeat(5, auto);
+  }
+  .hud__controls[data-open] > .segmented > button:nth-child(n) {
+    grid-column: auto;
+    padding-inline: 6px;
+  }
+}
+
+/* Dialogs rise in; the scene behind dims with them. */
+dialog.dialog {
+  border-radius: 18px;
+  opacity: 0;
+  transform: translateY(8px) scale(0.985);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+dialog.dialog:not([open]) {
+  pointer-events: none;
+}
+dialog.dialog[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--motion-med);
+}
+dialog.dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+dialog.dialog[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--motion-med);
+}
+@starting-style {
+  dialog.dialog[open] {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  dialog.dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+.dialog__header {
+  z-index: 1;
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  backdrop-filter: var(--glass-blur);
+}
+@media (pointer: coarse) {
+  .dialog__header {
+    background: var(--bg-elev);
+  }
+}
+
+/* Presets lift under the pointer, and follow each other in. */
+.preset-grid {
+  margin-top: var(--space-4);
+}
+.preset-card {
+  border-radius: 14px;
+  padding: var(--space-4);
+}
+.preset-card:is(:hover, :focus-visible) {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+  box-shadow: 0 16px 32px -18px color-mix(in srgb, var(--accent) 55%, black);
+}
+.preset-card:active {
+  transform: translateY(-1px);
+}
+.preset-card strong {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  transition: color var(--motion-fast) var(--motion-ease);
+}
+.preset-card:is(:hover, :focus-visible) strong {
+  color: var(--accent-strong);
+}
+.preset-card strong::after {
+  content: '→' / '';
+  opacity: 0;
+  transform: translateX(-6px);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+.preset-card:is(:hover, :focus-visible) strong::after {
+  opacity: 1;
+  transform: none;
+}
+.preset-grid > li {
+  transition:
+    opacity var(--motion-slow) var(--motion-ease),
+    transform var(--motion-slow) var(--motion-ease);
+}
+.preset-grid > li:nth-child(3n + 2) {
+  transition-delay: 40ms;
+}
+.preset-grid > li:nth-child(3n) {
+  transition-delay: 80ms;
+}
+@starting-style {
+  .preset-grid > li {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+/* Messages slide in, wait while they are being read, and leave. */
+.notice {
+  --tone: var(--accent);
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  align-items: center;
+  transition:
+    opacity var(--motion-med) var(--motion-ease),
+    transform var(--motion-med) var(--motion-ease);
+}
+.notice::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.notice--success {
+  --tone: var(--success);
+}
+.notice--warning {
+  --tone: var(--warning);
+}
+.notice--error {
+  --tone: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+.notice[data-leaving] {
+  opacity: 0;
+  transform: translateX(16px);
+  pointer-events: none;
+  transition-duration: var(--motion-fast);
+}
+@starting-style {
+  /* Short enough to stay clear of the phone's bar all the way in. */
+  .notice {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* This line is the timer (Notices.tsx), so it runs its six seconds under reduced motion too, unseen. */
+.notice__life {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--tone);
+  opacity: 0.7;
+  transform-origin: left;
+  animation: run-out 6s linear forwards !important;
+}
+@keyframes run-out {
+  to {
+    transform: scaleX(0);
+  }
+}
+.notices:focus-within .notice__life {
+  animation-play-state: paused !important;
+}
+@media (hover: hover) {
+  .notices:hover .notice__life {
+    animation-play-state: paused !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice__life {
+    opacity: 0;
+  }
+}
+
+/* Panels: what a tab or a selection brings up settles in; side panels come from their side. */
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+@keyframes from-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+.dock__panel,
+.app__inspector > .panel__body {
+  animation: settle var(--motion-med) var(--motion-ease);
+}
+@media (min-width: 901px) {
+  .app[data-scene-collapsed='false'] > .app__scene {
+    animation: from-left var(--motion-med) var(--motion-ease);
+  }
+  .app[data-inspector-collapsed='false'] > .app__inspector {
+    animation: from-right var(--motion-med) var(--motion-ease);
+  }
+}
+@media (max-width: 900px) {
+  .app > :is(.app__scene, .app__inspector, .app__dock).panel {
+    transition:
+      opacity var(--motion-med) var(--motion-ease),
+      transform var(--motion-med) var(--motion-ease);
+  }
+  @starting-style {
+    .app > :is(.app__scene, .app__inspector, .app__dock).panel {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+  }
+}
+
+.tree__select {
+  border-radius: 10px;
+}
+.tree__item > .btn {
+  opacity: 0.75;
+}
+.tree__item:is(:hover, :focus-within) > .btn {
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------------ selects */
+
+/* The browser's own select, dressed: same keyboard, same screen reader, our list. Touch screens keep
+   the system picker, which is better under a thumb. */
+@supports (appearance: base-select) {
+  @media (pointer: fine) {
+    :is(.select, .hud select, .compare__bar select) {
+      --list: var(--bg-elev);
+      --list-text: var(--text);
+      --list-line: var(--border);
+      --list-hover: var(--bg-elev-2);
+      --list-on: var(--pill);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    :is(.hud, .compare__bar) select {
+      --list: rgb(10 17 31 / 0.96);
+      --list-text: #e6edf7;
+      --list-line: var(--glass-line);
+      --list-hover: var(--glass-hover);
+      --list-on: rgb(56 189 248 / 0.22);
+      padding-inline: 12px 8px;
+    }
+    #overlay-select {
+      width: 164px;
+    }
+    :is(.select, .hud select, .compare__bar select),
+    :is(.select, .hud select, .compare__bar select)::picker(select) {
+      appearance: base-select;
+    }
+    :is(.select, .hud select, .compare__bar select)::picker-icon {
+      content: '';
+      flex: none;
+      width: 7px;
+      height: 7px;
+      margin: -3px 4px 0 0;
+      border: solid currentColor;
+      border-width: 0 1.5px 1.5px 0;
+      opacity: 0.75;
+      transform: rotate(45deg);
+      transition: transform var(--motion-med) var(--motion-ease);
+    }
+    :is(.select, .hud select, .compare__bar select):open::picker-icon {
+      transform: translateY(3px) rotate(225deg);
+    }
+    :is(.select, .hud select, .compare__bar select)::picker(select) {
+      margin-block: 6px;
+      padding: 5px;
+      border: 1px solid var(--list-line);
+      border-radius: 14px;
+      background: var(--list);
+      color: var(--list-text);
+      box-shadow: var(--shadow);
+      opacity: 0;
+      transform: translateY(-6px);
+      transition:
+        opacity var(--motion-fast) var(--motion-ease),
+        transform var(--motion-fast) var(--motion-ease),
+        overlay var(--motion-fast) allow-discrete,
+        display var(--motion-fast) allow-discrete;
+    }
+    :is(.select, .hud select, .compare__bar select):open::picker(select) {
+      opacity: 1;
+      transform: none;
+      transition-duration: 220ms;
+    }
+    @starting-style {
+      :is(.select, .hud select, .compare__bar select):open::picker(select) {
+        opacity: 0;
+        transform: translateY(-6px);
+      }
+    }
+    :is(.select, .hud select, .compare__bar select) option {
+      gap: 8px;
+      min-height: 30px;
+      padding: 5px 12px 5px 8px;
+      border-radius: 9px;
+      color: var(--list-text);
+      transition: background-color var(--motion-fast) var(--motion-ease);
+    }
+    :is(.select, .hud select, .compare__bar select) option:is(:hover, :focus-visible) {
+      background: var(--list-hover);
+      outline: none;
+    }
+    :is(.select, .hud select, .compare__bar select) option:focus-visible {
+      box-shadow: inset 0 0 0 2px var(--focus);
+    }
+    :is(.select, .hud select, .compare__bar select) option:checked {
+      background: var(--list-on);
+      font-weight: 600;
+    }
+    :is(.select, .hud select, .compare__bar select) option:disabled {
+      opacity: 0.5;
+    }
+    /* Overlays show the colours they paint the sea with. */
+    #overlay-select option::before {
+      content: '';
+      flex: none;
+      width: 26px;
+      height: 10px;
+      border-radius: 5px;
+      background: var(--swatch, linear-gradient(90deg, #0b3b66, #2f7fb5, #cfe8f5));
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ tooltip */
+
+.tooltip {
+  position: fixed;
+  inset: auto;
+  max-width: 280px;
+  margin: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-wrap: pretty;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+.tooltip[data-above='true'] {
+  transform: translateY(4px);
+}
+.tooltip:popover-open {
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .tooltip:popover-open {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.tooltip kbd {
+  margin-left: 8px;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ theme */
+
+/* The surfaces cross-fade when the theme changes (App.tsx sets the class for a moment). */
+html.theme-switching
+  :is(
+    body,
+    .panel,
+    .topbar,
+    .panel__header,
+    .btn,
+    .input,
+    .select,
+    .fieldset,
+    .readout > div,
+    .dialog,
+    .dialog__header,
+    .mobile-bar,
+    .transport
+  ) {
+  transition:
+    background-color var(--motion-theme) ease,
+    color var(--motion-theme) ease,
+    border-color var(--motion-theme) ease;
+}
+
+/* ------------------------------------------------------------------ forced colours */
+
+@media (forced-colors: active) {
+  .segmented::before,
+  .tabs::before,
+  .mobile-tabs::before {
+    display: none;
+  }
+  .segmented > button[aria-checked='true'],
+  :is(.tabs, .mobile-tabs) > [role='tab'][aria-selected='true'],
+  .hud .hud__plane[aria-pressed='true'] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+  input[type='range'] {
+    appearance: auto;
+  }
+}
