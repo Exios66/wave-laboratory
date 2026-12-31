@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, useSyncExternalStore } from 'react';
 import { presetExperiment } from '../../schema/presets';
 import { readExperimentFile, saveExperiment, shareUrl } from '../fileOps';
 import { PERFORMANCE_LABELS, PERFORMANCE_MODES, type PerformanceMode } from '../deviceProfile';
@@ -210,13 +210,18 @@ export function TopBar() {
   );
 }
 
+const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+const onSystemTheme = (changed: () => void) => {
+  systemLight.addEventListener('change', changed);
+  return () => systemLight.removeEventListener('change', changed);
+};
+
 /** Swaps light and dark. Settings also offers following the system. */
 function ThemeButton() {
   const theme = useLab((s) => s.theme);
-  const dark =
-    theme === 'system'
-      ? !window.matchMedia('(prefers-color-scheme: light)').matches
-      : theme === 'dark';
+  // Systems change theme by themselves, often at sunset.
+  const light = useSyncExternalStore(onSystemTheme, () => systemLight.matches);
+  const dark = theme === 'system' ? !light : theme === 'dark';
   const label = `Switch to ${dark ? 'light' : 'dark'} theme`;
   return (
     <button
