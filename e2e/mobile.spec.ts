@@ -339,6 +339,25 @@ test.describe('mobile layout', () => {
     expect(results.violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([]);
   });
 
+  test('the View sheet lets go of the keyboard as soon as it starts to close', async ({ page }) => {
+    await ready(page);
+    const sheet = await openView(page);
+    // Escape, then where the focus can go in the same instant.
+    const reached = await sheet.evaluate(async (el) => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+      while (!el.hasAttribute('data-leaving')) await new Promise(requestAnimationFrame);
+      const first = el.querySelector('button')!;
+      first.focus();
+      return document.activeElement === first;
+    });
+    expect(reached).toBe(false);
+    // Opened again, it takes the focus as before.
+    await openView(page);
+    await sheet.getByRole('radio', { name: 'Orbit' }).focus();
+    await expect(sheet.getByRole('radio', { name: 'Orbit' })).toBeFocused();
+  });
+
   test('works in landscape', async ({ page }, info) => {
     const vp = page.viewportSize()!;
     await page.setViewportSize({

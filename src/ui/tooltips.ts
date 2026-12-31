@@ -60,8 +60,18 @@ export function installTooltips(): () => void {
   let timer = 0;
   let closedAt = -Infinity;
 
+  // Some titles change while they show, such as a ship's health.
+  const changes = new MutationObserver(() => {
+    if (!anchor?.title) return;
+    title = anchor.title;
+    anchor.removeAttribute('title');
+    if (tip.matches(':popover-open')) show();
+    else tip.textContent = title;
+  });
+
   const release = () => {
     clearTimeout(timer);
+    changes.disconnect();
     if (!anchor) return;
     // React may have written a new title in the meantime: that one stays.
     if (!anchor.hasAttribute('title')) anchor.title = title;
@@ -89,7 +99,7 @@ export function installTooltips(): () => void {
       kbd.textContent = key;
       tip.append(kbd);
     }
-    tip.showPopover();
+    if (!tip.matches(':popover-open')) tip.showPopover();
     const at = placeTip(
       anchor.getBoundingClientRect(),
       { width: tip.offsetWidth, height: tip.offsetHeight },
@@ -118,6 +128,7 @@ export function installTooltips(): () => void {
       next.setAttribute('aria-describedby', own ? `${own} ${tip.id}` : tip.id);
     }
     tip.textContent = title;
+    changes.observe(next, { attributeFilter: ['title'] });
     timer = window.setTimeout(show, performance.now() - closedAt < 300 ? 0 : DELAY_MS);
   };
 

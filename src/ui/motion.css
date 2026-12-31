@@ -951,9 +951,9 @@ html.theme-switching
   .mobile-tabs::before {
     display: none;
   }
-  .segmented > [aria-checked='true'],
+  .segmented > button[aria-checked='true'],
   :is(.tabs, .mobile-tabs) > [role='tab'][aria-selected='true'],
-  .hud__plane[aria-pressed='true'] {
+  .hud .hud__plane[aria-pressed='true'] {
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;

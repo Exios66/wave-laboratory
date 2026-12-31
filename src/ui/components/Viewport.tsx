@@ -336,6 +336,7 @@ function ViewControls({ children }: { children: ReactNode }) {
         className="hud__controls"
         data-open={shown || undefined}
         data-leaving={(shown && !open) || undefined}
+        inert={shown && !open}
       >
         {children}
       </div>

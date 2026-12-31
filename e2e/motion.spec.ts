@@ -132,6 +132,43 @@ test.describe('motion and overlays', () => {
     await expect(cut).toHaveAttribute('aria-describedby', 'viewport-desc');
   });
 
+  test('an open tooltip follows its text, and gives the latest one back', async ({ page }) => {
+    await open(page);
+    const cut = page.getByRole('button', { name: 'Cross-section' });
+    await cut.hover();
+    const tip = page.getByRole('tooltip');
+    await expect(tip).toBeVisible();
+    await cut.evaluate((el) => el.setAttribute('title', 'Health 90 % (X)'));
+    await expect(tip).toHaveText('Health 90 %X');
+    await expect(cut).not.toHaveAttribute('title');
+    await page.mouse.move(700, 450);
+    await expect(tip).toBeHidden();
+    await expect(cut).toHaveAttribute('title', 'Health 90 % (X)');
+  });
+
+  test('high contrast mode still marks what is chosen', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await open(page);
+    const cut = page.getByRole('button', { name: 'Cross-section' });
+    await cut.click();
+    const system = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.cssText =
+        'forced-color-adjust: none; background: Highlight; color: HighlightText';
+      const { backgroundColor, color } = getComputedStyle(probe);
+      return { backgroundColor, color };
+    });
+    const chosen = [
+      page.getByRole('radio', { name: 'Orbit' }),
+      page.getByRole('tab', { selected: true }).first(),
+      cut,
+    ];
+    for (const control of chosen) {
+      await expect(control).toHaveCSS('background-color', system.backgroundColor);
+      await expect(control).toHaveCSS('color', system.color);
+    }
+  });
+
   test('messages wait while the pointer is on them, then leave', async ({ page }) => {
     await open(page);
     await page.locator('#viewport-canvas').focus();
