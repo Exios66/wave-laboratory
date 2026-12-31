@@ -67,6 +67,12 @@
 .btn:not(.btn--icon, .btn--chip) {
   padding-inline: 14px;
 }
+/* Icons alone (styles.css hides the labels here) need no more room than an icon button. */
+@media (max-width: 1400px) {
+  .topbar .btn:not(.btn--icon) {
+    padding-inline: 10px;
+  }
+}
 .btn:hover:not(:disabled, .btn--ghost) {
   transform: translateY(-1px);
   box-shadow: 0 8px 18px -12px color-mix(in srgb, var(--accent) 80%, black);
@@ -769,7 +775,6 @@ dialog.dialog[open]::backdrop {
       --list-line: var(--border);
       --list-hover: var(--bg-elev-2);
       --list-on: var(--pill);
-      display: inline-flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
