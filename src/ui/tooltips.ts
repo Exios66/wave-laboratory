@@ -65,7 +65,15 @@ export function installTooltips(): () => void {
     if (!anchor) return;
     // React may have written a new title in the meantime: that one stays.
     if (!anchor.hasAttribute('title')) anchor.title = title;
-    if (described) anchor.removeAttribute('aria-describedby');
+    if (described) {
+      // Take out this tooltip only; the element may have a description of its own.
+      const own = anchor
+        .getAttribute('aria-describedby')
+        ?.split(' ')
+        .filter((id) => id !== tip.id);
+      if (own?.length) anchor.setAttribute('aria-describedby', own.join(' '));
+      else anchor.removeAttribute('aria-describedby');
+    }
     anchor = null;
     if (!tip.matches(':popover-open')) return;
     tip.hidePopover();
@@ -104,8 +112,11 @@ export function installTooltips(): () => void {
     anchor = next;
     title = next.title;
     next.removeAttribute('title');
-    described = !next.hasAttribute('aria-describedby') && next.ariaLabel !== title;
-    if (described) next.setAttribute('aria-describedby', tip.id);
+    described = next.ariaLabel !== title;
+    if (described) {
+      const own = next.getAttribute('aria-describedby');
+      next.setAttribute('aria-describedby', own ? `${own} ${tip.id}` : tip.id);
+    }
     tip.textContent = title;
     timer = window.setTimeout(show, performance.now() - closedAt < 300 ? 0 : DELAY_MS);
   };

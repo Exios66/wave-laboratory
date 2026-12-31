@@ -117,6 +117,21 @@ test.describe('motion and overlays', () => {
     await expect(tip.locator('kbd')).toHaveText('?');
   });
 
+  test('a tooltip adds to the description an element already has', async ({ page }) => {
+    await open(page);
+    const cut = page.getByRole('button', { name: 'Cross-section' });
+    await cut.evaluate((el) => el.setAttribute('aria-describedby', 'viewport-desc'));
+    await cut.hover();
+    const tip = page.getByRole('tooltip');
+    await expect(tip).toBeVisible();
+    await expect(cut).toHaveAttribute(
+      'aria-describedby',
+      `viewport-desc ${await tip.getAttribute('id')}`,
+    );
+    await page.mouse.move(700, 450);
+    await expect(cut).toHaveAttribute('aria-describedby', 'viewport-desc');
+  });
+
   test('messages wait while the pointer is on them, then leave', async ({ page }) => {
     await open(page);
     await page.locator('#viewport-canvas').focus();
