@@ -225,6 +225,30 @@ test.describe('motion and overlays', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 
+  test('graphs change colour with the theme, chosen or from the system', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await open(page);
+    /** Whether the graph's grid is drawn in the colour the page's theme has now. */
+    const gridMatches = () =>
+      page.locator('.chart__plot canvas').evaluate((el: HTMLCanvasElement) => {
+        const probe = document.createElement('canvas').getContext('2d')!;
+        probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(
+          '--chart-grid',
+        );
+        probe.fillRect(0, 0, 1, 1);
+        const want = new Uint32Array(probe.getImageData(0, 0, 1, 1).data.buffer)[0];
+        const drawn = el.getContext('2d')!.getImageData(0, 0, el.width, el.height).data.buffer;
+        return new Uint32Array(drawn).filter((pixel) => pixel === want).length > 100;
+      });
+    await expect.poll(gridMatches).toBe(true);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect.poll(gridMatches).toBe(true);
+    await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+    await expect.poll(gridMatches).toBe(true);
+    await page.getByRole('button', { name: 'Switch to light theme' }).click();
+    await expect.poll(gridMatches).toBe(true);
+  });
+
   test('with reduced motion nothing slides, and messages still leave', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page);
